@@ -91,3 +91,4 @@ What becomes easier or more difficult because of this change?
 | [0055](0055-page-push-pop-slide.md) | The Page Push/Pop Slide (and the Bar That Left the Pages) | Accepted |
 | [0056](0056-overlapping-word-timed-lines.md) | Overlapping Word-by-Word Lines | Accepted |
 | [0057](0057-album-a-now-playing-track-opens.md) | The Album a Now-Playing Track Opens | Accepted |
+| [0058](0058-now-playing-overview-scrolls-over-its-cover.md) | The Now Playing Overview Scrolls Over Its Cover | Accepted |

@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 
 // MARK: - NowPlayingSidebarLayout
@@ -37,9 +38,15 @@ enum NowPlayingSidebarLayout {
     /// Side of the small artwork on the up-next row.
     static let rowArtworkSide: CGFloat = 40
 
-    /// What the fixed content below the artwork needs — title block, both section headers, the lyric
-    /// preview, the up-next row and the spacing between them — so the artwork can take what is left.
+    /// What the content below the artwork needs at rest — title block, both section headers, the lyric
+    /// preview, the up-next row and the spacing between them — so the artwork can take what is left of
+    /// the column and the rest scrolls rather than overflowing it.
     static let reservedHeight: CGFloat = 316
+
+    /// How far above the first row the rows' wash fades in, so the cover's own bottom fade continues into
+    /// the rows instead of being cut by a straight edge as they travel over it
+    /// (`NowPlayingSidebarView.rowsBackdrop`).
+    static let rowsBackdropFeather: CGFloat = 64
 
     /// Rounding of the cards that open into a page (`NowPlayingSidebarCard`) — and so of the window
     /// those pages grow out of, which starts as the card's own shape.
@@ -248,6 +255,10 @@ struct NowPlayingSidebarCard<Content: View>: View {
 /// The canvas is the same `CanvasVideoView` the fullscreen player uses, with the same readiness rule —
 /// the fade waits for the first *rendered* frame, never for "the item is ready", which a streaming
 /// canvas reports seconds before there is a picture.
+///
+/// The cover is the column's backdrop now: the rows scroll over it, and a scroll view in front of it takes
+/// every click in its bounds (measured), so the cover's own click-to-flip switch is not drawn here. It
+/// lives with the media's other controls, in front of the scroll view (`NowPlayingSidebarMediaControls`).
 @available(macOS 26.0, *)
 struct NowPlayingSidebarArtwork: View {
     let track: Song?
@@ -258,20 +269,12 @@ struct NowPlayingSidebarArtwork: View {
     var showsCanvas: Bool = true
     let height: CGFloat
     let reduceMotion: Bool
-    /// Height of the window's toolbar band the artwork runs behind, so the invisible switch over the
-    /// cover does not sit in that band and swallow the toolbar's own clicks.
-    var topInset: CGFloat = 0
-    /// Flips between the canvas and the still artwork. `nil` leaves the cover inert.
-    var onToggleCanvas: (() -> Void)?
 
     @State private var canvasReady = false
     @State private var canvasFailed = false
 
     var body: some View {
-        ZStack(alignment: .top) {
-            self.media
-            self.canvasSwitch
-        }
+        self.media
         .frame(maxWidth: .infinity)
         .frame(height: self.height)
         .clipped()
@@ -333,38 +336,6 @@ struct NowPlayingSidebarArtwork: View {
         .allowsHitTesting(false)
     }
 
-    /// The invisible switch over the cover: a click flips between the still artwork and the animated
-    /// canvas. Nothing is drawn, and it exists only when there is a canvas to switch to and the
-    /// player did not fail to load one, so the cover never carries a click that does nothing.
-    ///
-    /// Its top edge starts below the toolbar band (`topInset`): the cover runs behind the toolbar, and
-    /// a target over that band would take the toolbar's own clicks.
-    @ViewBuilder
-    private var canvasSwitch: some View {
-        if let onToggleCanvas, self.canvasURL != nil, !self.canvasFailed {
-            Button(action: onToggleCanvas) {
-                Color.clear.contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .padding(.top, self.topInset)
-            .accessibilityIdentifier(AccessibilityID.NowPlayingSidebar.canvasToggle)
-            .accessibilityLabel(self.canvasSwitchLabel)
-            .help(self.canvasSwitchHelp)
-        }
-    }
-
-    private var canvasSwitchLabel: String {
-        self.showsCanvas
-            ? String(localized: "Show Still Artwork")
-            : String(localized: "Show Animated Canvas")
-    }
-
-    private var canvasSwitchHelp: String {
-        self.showsCanvas
-            ? String(localized: "Show the still artwork")
-            : String(localized: "Play the animated canvas")
-    }
-
     /// The cover, drawn as an **overlay** on a flexible color rather than as a stack sibling.
     ///
     /// A `.resizable()` image with `aspectRatio(contentMode: .fill)` in a stack reports its *filled*
@@ -403,7 +374,147 @@ struct NowPlayingSidebarArtwork: View {
     }
 }
 
+// MARK: - NowPlayingSidebarScrollState
+
+/// How far the overview's rows have scrolled.
+///
+/// The media is the column's backdrop, but its controls have to be drawn *in front of* the scroll view — a
+/// scroll view takes every click in its bounds, the transparent band the cover shows through included
+/// (measured: a card behind one never hears the press). They must not sit over the rows either, so the
+/// scroll's own offset is published here and the small view that reads it trims its height as the rows
+/// pass. Nothing else in the column reads it, so a scroll re-renders the controls and nothing else.
+@available(macOS 26.0, *)
+@MainActor
+@Observable
+final class NowPlayingSidebarScrollState {
+    /// Points the rows have travelled up from the top of the scroll view. Negative while bouncing at the
+    /// top; the reader clamps it.
+    var offset: CGFloat = 0
+}
+
+// MARK: - NowPlayingSidebarMediaControls
+
+/// The fixed media's own controls, drawn in front of the rows that scroll over it.
+///
+/// The cover is a switch (a click flips between the still artwork and the track's canvas) and the media
+/// carries the video toggle. Both belong to the media, which now sits *behind* the scrolling rows — and a
+/// scroll view over the media hears every click in its bounds, so neither could be drawn down there. They
+/// are drawn here instead, above the scroll view, and only over the part of the media the rows have not
+/// reached: the moment the rows cover a control, that control is not in the way of their clicks.
+@available(macOS 26.0, *)
+struct NowPlayingSidebarMediaControls: View {
+    /// Height of the media these controls belong to: the video when one is showing, the cover otherwise.
+    let mediaHeight: CGFloat
+    /// AppKit's toolbar band: the cover runs behind it, so the invisible switch starts below it rather
+    /// than taking the toolbar's own clicks.
+    let topInset: CGFloat
+    /// How far the rows have scrolled over the media.
+    let scroll: NowPlayingSidebarScrollState
+    /// Whether a canvas is on hand to flip to. A canvas that failed to load is retried for the next track;
+    /// flipping visibility for it here does nothing visible, which is the price of the switch outliving it.
+    let canToggleCanvas: Bool
+    let showsCanvas: Bool
+    let onToggleCanvas: () -> Void
+    /// Whether the video toggle exists at all: a track without a video is artwork, full stop.
+    let showsVideoToggle: Bool
+    let isVideoShowing: Bool
+    let onToggleVideo: () -> Void
+
+    var body: some View {
+        // Only the part of the media the rows have not reached: everything below is theirs.
+        let visibleHeight = max(0, self.mediaHeight - max(0, self.scroll.offset))
+
+        ZStack(alignment: .bottomLeading) {
+            if self.canToggleCanvas, visibleHeight > self.topInset {
+                Button(action: self.onToggleCanvas) {
+                    Color.clear.contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                // Below the toolbar band, not over it.
+                .padding(.top, self.topInset)
+                .accessibilityIdentifier(AccessibilityID.NowPlayingSidebar.canvasToggle)
+                .accessibilityLabel(self.canvasSwitchLabel)
+                .help(self.canvasSwitchHelp)
+            }
+
+            // The toggle sits on the media's bottom edge, so it is only in front of the rows while nothing
+            // has reached that edge; once it has, the button belongs to the rows' surface, not to theirs.
+            if self.showsVideoToggle, visibleHeight >= self.mediaHeight - 1 {
+                NowPlayingSidebarVideoToggle(isVideoShowing: self.isVideoShowing, action: self.onToggleVideo)
+                    .padding(.bottom, 10)
+                    .padding(.leading, 8)
+            }
+        }
+        .frame(height: visibleHeight, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .top)
+    }
+
+    private var canvasSwitchLabel: String {
+        self.showsCanvas
+            ? String(localized: "Show Still Artwork")
+            : String(localized: "Show Animated Canvas")
+    }
+
+    private var canvasSwitchHelp: String {
+        self.showsCanvas
+            ? String(localized: "Show the still artwork")
+            : String(localized: "Play the animated canvas")
+    }
+}
+
+// MARK: - NowPlayingSidebarVideoToggle
+
+/// The media's video/artwork flip: a glass capsule on the media's bottom-leading corner.
+///
+/// It is drawn with the media's other controls, in front of the rows (`NowPlayingSidebarMediaControls`),
+/// because that is the only place a click on it can be heard. The bottom-*trailing* corner was never an
+/// option: it sits in the toolbar band the media runs behind, where the window's own trailing toolbar
+/// items would cover it.
+@available(macOS 26.0, *)
+private struct NowPlayingSidebarVideoToggle: View {
+    let isVideoShowing: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: self.action) {
+            // To video: icon + "Video" text; back to artwork: icon only.
+            Group {
+                if self.isVideoShowing {
+                    Image(systemName: "photo.fill")
+                        .frame(width: 30, height: 30)
+                } else {
+                    HStack(spacing: 6) {
+                        Image(systemName: "video.fill")
+                        Text(String(localized: "Video"))
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                }
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.95))
+            // The whole capsule is the button: without an explicit content shape only the glyphs
+            // themselves hit-test and the capsule edges are dead.
+            .contentShape(.capsule)
+            .glassEffect(.regular.tint(.black.opacity(0.25)).interactive(), in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(AccessibilityID.NowPlayingSidebar.videoToggle)
+        .accessibilityLabel(
+            self.isVideoShowing
+                ? String(localized: "Show Artwork")
+                : String(localized: "Show Video")
+        )
+        .help(
+            self.isVideoShowing
+                ? String(localized: "Show the artwork instead of the video")
+                : String(localized: "Watch the music video")
+        )
+    }
+}
+
 // MARK: - NowPlayingSidebarVideo
+
 
 /// The music video / video podcast in the right sidebar, shown in place of the artwork.
 ///
