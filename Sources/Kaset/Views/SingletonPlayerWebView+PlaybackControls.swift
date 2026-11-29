@@ -178,6 +178,11 @@ extension SingletonPlayerWebView {
                     } else {
                         video.pause();
                     }
+                    // The lyric poll waits for this seek rather than reporting the page's zero (see
+                    // `LyricsPollHandoff.PageLoadAction.startWithRestoredPosition`).
+                    if (window.__kasetLyricsPollRequested && typeof window.startLyricsPoll === 'function') {
+                        window.startLyricsPoll();
+                    }
                 }
 
                 const timer = setInterval(function() {

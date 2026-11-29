@@ -232,7 +232,7 @@ struct NowPlayingSidebarView: View {
     /// which is what a hosted test or a preview gets.
     var onOpen: (DetailNavigationRoute) -> Void = { _ in }
 
-    @State private var lastLoadedVideoId: String?
+    @State private var lastLoadedIdentity: String?
     @State private var lastLoadedSignature: String?
     @State private var loadTask: Task<Void, Never>?
 
@@ -1474,14 +1474,22 @@ struct NowPlayingSidebarView: View {
             self.loadTask = nil
             return
         }
-        // A new track, a refined metadata signature, or an explicit refresh all warrant a rerun; an
-        // unchanged track and metadata do not. Deciding that *before* cancelling matters: these callers
-        // are `onChange`s that fire while a search is still in flight (playback starting, the title
+        // A new song, a refined metadata signature, or an explicit refresh all warrant a rerun; the
+        // song that is already singing its lyrics does not — including when the page switches between
+        // the song and its video, which changes the title and duration but not the song (see
+        // `LyricsLoadDecision`). Deciding that *before* cancelling matters: these callers are
+        // `onChange`s that fire while a search is still in flight (playback starting, the title
         // settling), and cancelling one of those left the track with no search at all until a refresh.
-        guard forceRefresh
-            || videoId != self.lastLoadedVideoId
-            || self.lyricsSignature(for: videoId) != self.lastLoadedSignature
-        else { return }
+        let identity = self.playerService.lyricsEntryId(for: videoId)
+        guard LyricsLoadDecision.shouldSearch(
+            videoId: identity,
+            lastSearchedVideoId: self.lastLoadedIdentity,
+            signature: self.lyricsSignature(for: videoId),
+            lastSearchedSignature: self.lastLoadedSignature,
+            hasDisplayedLyrics: self.hasDisplayedLyrics(for: identity),
+            isSearching: self.syncedLyricsService.isLoading && self.lastLoadedIdentity == identity,
+            forceRefresh: forceRefresh
+        ) else { return }
 
         self.loadTask?.cancel()
         self.loadTask = Task { await self.loadLyricsWhenReady(for: videoId, forceRefresh: forceRefresh) }
@@ -1494,15 +1502,19 @@ struct NowPlayingSidebarView: View {
     @MainActor
     private func retryLyricsLoadIfMetadataImproved() {
         guard let videoId = self.playerService.currentTrack?.videoId,
-              self.playerService.hasObservedWebMetadata(for: videoId),
-              self.lyricsSignature(for: videoId) != self.lastLoadedSignature,
-              !self.hasDisplayedLyrics(for: videoId)
+              self.playerService.hasObservedWebMetadata(for: videoId)
         else { return }
-        self.startLyricsLoad(for: videoId, forceRefresh: self.lastLoadedVideoId == videoId)
+        let identity = self.playerService.lyricsEntryId(for: videoId)
+        guard self.lyricsSignature(for: videoId) != self.lastLoadedSignature,
+              !self.hasDisplayedLyrics(for: identity)
+        else { return }
+        self.startLyricsLoad(for: videoId, forceRefresh: self.lastLoadedIdentity == identity)
     }
 
-    private func hasDisplayedLyrics(for videoId: String) -> Bool {
-        self.syncedLyricsService.currentLyricsVideoId == videoId
+    /// Whether a found sheet for the queue entry is on screen — whichever page of it is playing.
+    private func hasDisplayedLyrics(for identity: String) -> Bool {
+        guard let loadedVideoId = self.syncedLyricsService.currentLyricsVideoId else { return false }
+        return self.playerService.lyricsEntryId(for: loadedVideoId) == identity
             && self.syncedLyricsService.currentLyrics.isAvailable
     }
 
@@ -1514,7 +1526,12 @@ struct NowPlayingSidebarView: View {
         let duration = self.playerService.duration > 0
             ? self.playerService.duration
             : (self.playerService.currentTrack?.duration ?? 0)
-        return "\(videoId)|\(metadata.title)|\(metadata.artist)|\(Int(duration.rounded()))"
+        return LyricsSearchSignature.make(
+            videoId: videoId,
+            title: metadata.title,
+            artist: metadata.artist,
+            duration: duration
+        )
     }
 
     @MainActor
@@ -1550,7 +1567,7 @@ struct NowPlayingSidebarView: View {
         guard let track = self.playerService.currentTrack, track.videoId == videoId else { return }
         guard let metadata = self.playerService.lyricsSearchMetadata(for: videoId) else { return }
 
-        self.lastLoadedVideoId = videoId
+        self.lastLoadedIdentity = self.playerService.lyricsEntryId(for: videoId)
         self.lastLoadedSignature = self.lyricsSignature(for: videoId)
 
         let info = LyricsSearchInfo(

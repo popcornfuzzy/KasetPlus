@@ -52,6 +52,53 @@ struct LyricsPollHandoffTests {
         ))
     }
 
+    @Test("A page load gives back the poll a surface had running")
+    func pageLoadRestoresThePoll() {
+        // An ordinary load starts from the top of a track, so the new page's own position is the one
+        // the sheet should follow straight away.
+        #expect(LyricsPollHandoff.pageLoadAction(
+            isPollRequested: true,
+            isWaitingForRestoredPosition: false
+        ) == .startNow)
+
+        // A variant switch reloads the page at zero and puts it back where the track was a moment
+        // later. Starting the poll here would report that zero first, and the karaoke clock reads a
+        // sample that far from its position as a seek — the sheet showing the same song would snap to
+        // its first line and back. The restore is what starts it.
+        #expect(LyricsPollHandoff.pageLoadAction(
+            isPollRequested: true,
+            isWaitingForRestoredPosition: true
+        ) == .startWithRestoredPosition)
+
+        // Nothing had the poll running: the new page must not start one.
+        #expect(LyricsPollHandoff.pageLoadAction(
+            isPollRequested: false,
+            isWaitingForRestoredPosition: false
+        ) == .none)
+        #expect(LyricsPollHandoff.pageLoadAction(
+            isPollRequested: false,
+            isWaitingForRestoredPosition: true
+        ) == .none)
+    }
+
+    @Test("The WebView remembers a poll a lyric surface asked for")
+    func webViewRemembersThePollRequest() {
+        // The poll is a timer inside the page, so the only record of whether it should be running on
+        // the next document is this side's. Losing it is what left a variant switch with a sheet that
+        // followed nothing until it was re-created.
+        let webView = SingletonPlayerWebView.shared
+        defer { webView.stopLyricsPoll() }
+
+        // Another hosted sheet may have started the shared poll before this test: the transitions are
+        // what this pins, not the process-wide starting point.
+        webView.stopLyricsPoll()
+        #expect(webView.isLyricsPollRequested == false)
+        webView.startLyricsPoll()
+        #expect(webView.isLyricsPollRequested)
+        webView.stopLyricsPoll()
+        #expect(webView.isLyricsPollRequested == false)
+    }
+
     @Test("A lyrics sheet is on screen when the reader's sidebar shows its lyrics card")
     func sidebarLyricsCardCountsAsAVisibleSheet() {
         // The column stays open behind the fullscreen player, so on the way out of the player it is the

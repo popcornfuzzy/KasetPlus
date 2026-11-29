@@ -52,6 +52,16 @@ on normalized title, artist overlap and duration. A title-equal, artist-equal, l
 is accepted; a same-title/different-artist result (a cover) is rejected. Results are cached by
 video id, and lookups that found nothing are remembered so a track is not retried on every pass.
 
+Two shapes are part of the comparison, not noise in it. YouTube Music titles many music videos
+`Artist – Song` ("2charm – making out (Official Video)") while the song row is just "Song", so a
+leading artist credit is dropped from both titles before they are compared. No particular label is
+assumed: title normalization already drops a bracketed or trailing one (`(Official Video)`, `[MV]`,
+`- Official Video`), and a video carrying none still compares equal to its song. And a music video runs
+longer than its song, so a candidate **shorter** than a video target costs no duration penalty —
+penalizing it rejected real pairs, e.g. the 361 s video `ojfzexsKPeI` against its 209 s song
+`hDY4t33zu5Q`, whose search results contain no counterpart at all. A candidate longer than the
+video is still penalized: that is a different cut, not the song.
+
 Resolution happens **ahead of playback**, for the next `variantResolutionWindow` (4) queue
 entries, so a video is swapped for its song before it starts. `play(song:)` also resolves the row
 that is about to play, and replaces that row in the queue, before it chooses a page: the track
@@ -59,13 +69,15 @@ starts exactly once, on the version that should play. If a lookup is already in 
 entry the starting row keeps its video for this play; it is still the same track, and the next
 track is prepared normally. Entries that arrive already paired cost no extra request.
 
-A row that carries only an id has no type to read. That is the case for a track played from a
-`music.youtube.com/watch?...` link: `AppDelegate` hands `play(song:)` the `"Loading..."`
-placeholder, which used to look like an ordinary song to the check above, so a linked music video
-played as a video even when its song version existed. `play(song:)` now asks for that track's
-record (`getSong`) before choosing a page when the row is a bare placeholder, then resolves it
-like any other video. The record is the request `fetchSongMetadata` makes after the load and the
-response is cached, so this moves that fetch ahead of the page choice rather than adding one.
+A row can also carry no type at all, and then it is indistinguishable from a song. That is the case
+for a track played from a `music.youtube.com/watch?...` link — `AppDelegate` hands `play(song:)`
+the `"Loading..."` placeholder — and for a browsed row whose response omits the watch config: an
+album whose entry is the music video lists it under the song's title with no `musicVideoType`.
+Both used to look like ordinary songs to the check above, so the video played even when its song
+version existed. `play(song:)` now asks for the track's record (`getSong`) before choosing a page
+whenever the variant is unknown, then resolves it like any other video. The record is the request
+`fetchSongMetadata` makes after the load and the response is cached, so this moves that fetch
+ahead of the page choice rather than adding one.
 
 Verified against `1x1wjGKHjBI` ("Tongue Tied"): `swift run api-explorer variants` reports
 `MUSIC_VIDEO_TYPE_OMV` with no counterpart, while the filtered song search for "Tongue Tied
@@ -106,12 +118,24 @@ after the page loads). The queue entry and `currentTrack` stay the song, so the 
 like/library state and the queue row do not change; `canonicalPlaybackVideoId(for:)` folds the video
 page's id back onto the song so the switch is not read as queue drift.
 
+The lyrics stay on the song across the switch: a search belongs to the queue entry
+(`LyricsLoadDecision`), not to the page, so the two pages' different titles and durations do not
+re-run the providers. The high-frequency lyric poll is a timer *inside* the page, and a page load
+is a new document, so the poll dies with the switch. It is given back to the new document ——
+`LyricsPollHandoff.pageLoadAction` —— only once the restored position is in the media, because a
+poll started at the load would report the new page's zero first and the karaoke clock reads that as
+a seek.
+
 A video entry that is already playing when its song is found is **not** moved onto the song. Doing
 that meant loading a second page in the middle of the song: the restart that was heard as a stutter,
 and one the page could answer by playing something else. The queue row and the now-playing metadata
 are updated to the song (so its album art is shown), the page finishes the upload it started, and
 the next track begins on its song version from the first note. Only the reader's explicit
 Video/Artwork toggle reloads a stream.
+
+A restored session is the exception: its entry is resolved while the page is still only waiting for
+the first press, so the waiting page moves to the song with the entry. Otherwise the app showed the
+song's title and artwork while the video's upload played, at the video's length.
 
 The page's own Song/Video tab is not the switch either: it is a control of the page, it chooses the
 stream behind the app's back, and when the tab could not be found the surface stayed black. The

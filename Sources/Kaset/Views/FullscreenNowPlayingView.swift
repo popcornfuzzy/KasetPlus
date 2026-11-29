@@ -27,7 +27,7 @@ struct FullscreenNowPlayingView: View {
     /// wide window; past this the sheet would put a handful of words on a very long line.
     private static let maxLyricsWidth: CGFloat = 720
 
-    @State private var lastLoadedVideoId: String?
+    @State private var lastLoadedIdentity: String?
     @State private var lastLoadedSignature: String?
     @State private var loadTask: Task<Void, Never>?
     @State private var isLoadingFallback = false
@@ -754,15 +754,22 @@ struct FullscreenNowPlayingView: View {
             self.loadTask = nil
             return
         }
-        // A new track, a refined metadata signature, or an explicit refresh all warrant a
-        // rerun; an unchanged track and metadata do not. Deciding that *before* cancelling matters:
-        // these callers are `onChange`s that fire while a search is still in flight (playback
-        // starting, the title settling), and cancelling one of those left the track with no search
-        // at all until a refresh.
-        guard forceRefresh
-            || videoId != self.lastLoadedVideoId
-            || self.lyricsSignature(for: videoId) != self.lastLoadedSignature
-        else { return }
+        // A new song, a refined metadata signature, or an explicit refresh all warrant a rerun; the
+        // song that is already singing its lyrics does not — including when the page switches between
+        // the song and its video, which changes the title and duration but not the song (see
+        // `LyricsLoadDecision`). Deciding that *before* cancelling matters: these callers are
+        // `onChange`s that fire while a search is still in flight (playback starting, the title
+        // settling), and cancelling one of those left the track with no search at all until a refresh.
+        let identity = self.playerService.lyricsEntryId(for: videoId)
+        guard LyricsLoadDecision.shouldSearch(
+            videoId: identity,
+            lastSearchedVideoId: self.lastLoadedIdentity,
+            signature: self.lyricsSignature(for: videoId),
+            lastSearchedSignature: self.lastLoadedSignature,
+            hasDisplayedLyrics: self.hasDisplayedLyrics(for: identity),
+            isSearching: self.syncedLyricsService.isLoading && self.lastLoadedIdentity == identity,
+            forceRefresh: forceRefresh
+        ) else { return }
 
         self.loadTask?.cancel()
         self.loadTask = Task { await self.loadLyricsWhenReady(for: videoId, forceRefresh: forceRefresh) }
@@ -775,15 +782,19 @@ struct FullscreenNowPlayingView: View {
     @MainActor
     private func retryLyricsLoadIfMetadataImproved() {
         guard let videoId = self.playerService.currentTrack?.videoId,
-              self.playerService.hasObservedWebMetadata(for: videoId),
-              self.lyricsSignature(for: videoId) != self.lastLoadedSignature,
-              !self.hasDisplayedLyrics(for: videoId)
+              self.playerService.hasObservedWebMetadata(for: videoId)
         else { return }
-        self.startLyricsLoad(for: videoId, forceRefresh: self.lastLoadedVideoId == videoId)
+        let identity = self.playerService.lyricsEntryId(for: videoId)
+        guard self.lyricsSignature(for: videoId) != self.lastLoadedSignature,
+              !self.hasDisplayedLyrics(for: identity)
+        else { return }
+        self.startLyricsLoad(for: videoId, forceRefresh: self.lastLoadedIdentity == identity)
     }
 
-    private func hasDisplayedLyrics(for videoId: String) -> Bool {
-        self.syncedLyricsService.currentLyricsVideoId == videoId
+    /// Whether a found sheet for the queue entry is on screen — whichever page of it is playing.
+    private func hasDisplayedLyrics(for identity: String) -> Bool {
+        guard let loadedVideoId = self.syncedLyricsService.currentLyricsVideoId else { return false }
+        return self.playerService.lyricsEntryId(for: loadedVideoId) == identity
             && self.syncedLyricsService.currentLyrics.isAvailable
     }
 
@@ -793,7 +804,12 @@ struct FullscreenNowPlayingView: View {
     private func lyricsSignature(for videoId: String) -> String? {
         guard let metadata = self.playerService.lyricsSearchMetadata(for: videoId) else { return nil }
         let duration = self.playerService.duration > 0 ? self.playerService.duration : (self.playerService.currentTrack?.duration ?? 0)
-        return "\(videoId)|\(metadata.title)|\(metadata.artist)|\(Int(duration.rounded()))"
+        return LyricsSearchSignature.make(
+            videoId: videoId,
+            title: metadata.title,
+            artist: metadata.artist,
+            duration: duration
+        )
     }
 
     private func installKeyMonitorIfNeeded() {
@@ -922,11 +938,13 @@ struct FullscreenNowPlayingView: View {
         // queue entry can carry a title/artist YouTube has since refined, which makes the
         // providers match the wrong song (or nothing) and caches the miss.
         guard let metadata = self.playerService.lyricsSearchMetadata(for: videoId) else { return }
-        self.lastLoadedVideoId = videoId
+        self.lastLoadedIdentity = self.playerService.lyricsEntryId(for: videoId)
         self.lastLoadedSignature = self.lyricsSignature(for: videoId)
         let info = LyricsSearchInfo(title: metadata.title, artist: metadata.artist, album: track.album?.title, duration: self.playerService.duration > 0 ? self.playerService.duration : track.duration, videoId: videoId)
         if SettingsManager.shared.syncedLyricsEnabled { await self.syncedLyricsService.fetchLyrics(for: info, forceRefresh: forceRefresh) } else { self.syncedLyricsService.currentLyrics = .unavailable; self.syncedLyricsService.activeProvider = nil; self.syncedLyricsService.currentLyricsVideoId = videoId }
-        guard self.lastLoadedVideoId == videoId, self.playerService.currentTrack?.videoId == videoId else { return }
+        guard self.lastLoadedIdentity == self.playerService.lyricsEntryId(for: videoId),
+              self.playerService.currentTrack?.videoId == videoId
+        else { return }
         if case .unavailable = self.syncedLyricsService.currentLyrics { self.isLoadingFallback = false; return }
     }
 }

@@ -705,8 +705,9 @@ queue show the album art, and keeps the video for the sidebar video. See
 title, artist and length (`searchSongs`).
 - Resolution runs ahead of playback for the next `PlayerService.variantResolutionWindow` entries,
 and `play(song:)` resolves the row it is about to play before choosing a page, replacing that row in
-the queue. A clicked video row therefore keeps its queue position, and the track loads once, on the
-song version.
+the queue. A row with no `musicVideoType` — a link, or a browsed row whose response omitted the
+watch config — is identified through `getSong` first, so it is resolved too. A clicked video row
+therefore keeps its queue position, and the track loads once, on the song version.
 - A list row of either variant is the playing row: `PlaylistDetailView` asks
 `PlayerService.isPlaybackTrack(videoId:)`, which folds the row's id through
 `canonicalPlaybackVideoId`. A generated playlist that lists the video keeps its playing indicator
@@ -718,6 +719,8 @@ folds the video page's id back onto the song so the queue does not see drift and
 - A video entry the matcher resolves while it is already playing is **not** reloaded onto the song:
 the queue row and metadata become the song, the page finishes the upload it started, and the next
 track starts on its song version. Only the reader's Video/Artwork toggle changes the stream mid-track.
+A restored session that has not been resumed yet is the exception: nothing is playing, so its waiting
+page moves to the song with the entry.
 - The behavior is gated by **Settings → General → Prefer Audio (Song) Versions** (default on).
 
 ## Video Mode

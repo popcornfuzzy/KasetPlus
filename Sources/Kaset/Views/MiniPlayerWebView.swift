@@ -1191,9 +1191,22 @@ final class SingletonPlayerWebView {
         }
     }
 
+    /// Whether a lyric surface has the high-frequency poll running.
+    ///
+    /// The poll is a timer inside the page, so it dies with its document: every page load — a track
+    /// change, a variant switch, a reload — leaves the new document without one. Until this flag
+    /// existed, the only thing that put it back was the lyric search that followed a new track, so a
+    /// variant switch (which keeps the sheet) left the karaoke following nothing until a surface was
+    /// re-created. Remembering the request on this side is what lets the next document be given the
+    /// poll back.
+    private(set) var isLyricsPollRequested = false
+
     /// Starts high frequency polling for synced lyrics
     func startLyricsPoll() {
-        self.webView?.evaluateJavaScript("if (window.startLyricsPoll) { window.startLyricsPoll(); }")
+        self.isLyricsPollRequested = true
+        self.webView?.evaluateJavaScript(
+            "window.__kasetLyricsPollRequested = true; if (window.startLyricsPoll) { window.startLyricsPoll(); }"
+        )
     }
 
     func sendCurrentLyricsTime() {
@@ -1202,7 +1215,26 @@ final class SingletonPlayerWebView {
 
     /// Stops high frequency polling for synced lyrics
     func stopLyricsPoll() {
-        self.webView?.evaluateJavaScript("if (window.stopLyricsPoll) { window.stopLyricsPoll(); }")
+        self.isLyricsPollRequested = false
+        self.webView?.evaluateJavaScript(
+            "window.__kasetLyricsPollRequested = false; if (window.stopLyricsPoll) { window.stopLyricsPoll(); }"
+        )
+    }
+
+    /// Gives a page that has just loaded the lyric poll a surface had running.
+    ///
+    /// See ``LyricsPollHandoff/pageLoadAction(isPollRequested:isWaitingForRestoredPosition:)`` for why a
+    /// page waiting for a variant switch's position is handed the request without being started: its
+    /// own restore is what starts it, from the position that belongs to the track.
+    func reapplyLyricsPoll(_ action: LyricsPollHandoff.PageLoadAction) {
+        switch action {
+        case .none:
+            return
+        case .startNow:
+            self.startLyricsPoll()
+        case .startWithRestoredPosition:
+            self.webView?.evaluateJavaScript("window.__kasetLyricsPollRequested = true;")
+        }
     }
 
     /// Updates runtime ad-blocking flag inside the persistent WebView without requiring a reload.
@@ -1643,6 +1675,24 @@ final class SingletonPlayerWebView {
             // finally be applied; YouTube Music starts the track itself otherwise.
             if self.playerService.pauseWhenPageReady {
                 SingletonPlayerWebView.shared.pauseWhenReady()
+            }
+
+            // The lyric poll is a timer inside the document that just went away, so a surface that
+            // had it must be given it back. A page about to be put back at the playing position is
+            // handed the request instead of the running poll: reporting that page's zero first would
+            // snap a sheet showing the same song back to its first line.
+            //
+            // Only a page Kaset is playing from has a position to follow: a shell or a page held
+            // silent for the next track is not the track on screen, and its samples are dropped by
+            // the message handler anyway, so a poll started there would run for nobody.
+            if SingletonPlayerWebView.shared.page.isAuthoritative {
+                let pendingVariantSeek = self.playerService.pendingPlaybackVariantSeek
+                SingletonPlayerWebView.shared.reapplyLyricsPoll(
+                    LyricsPollHandoff.pageLoadAction(
+                        isPollRequested: SingletonPlayerWebView.shared.isLyricsPollRequested,
+                        isWaitingForRestoredPosition: pendingVariantSeek != nil
+                    )
+                )
             }
 
             // A variant switch is a page load of the other upload; the position it was playing

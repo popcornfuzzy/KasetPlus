@@ -1045,16 +1045,25 @@ final class PlayerService: NSObject, PlayerServiceProtocol {
 
         let requestedVideoId = song.videoId
 
-        // A link, and any caller that knows only an id, starts as a placeholder row: no title, no
-        // artists and no type. Without its record a linked music video is indistinguishable from a
-        // song here, so resolution below never ran and the link played the video even when its song
-        // version exists. `getSong` is the same request `fetchSongMetadata` makes after the load and
+        // A row that carries no type cannot be told from a song here, and the type is what decides
+        // the page. A link is the obvious case — `AppDelegate` hands in a "Loading..." placeholder —
+        // but a browsed row can lack it too: an album whose entry is the music video lists it under
+        // the song's title with no `musicVideoType`, so it played the video while every surface
+        // called it the song. The record is therefore asked for whenever the variant is unknown,
+        // exactly as a link is: `getSong` is the request `fetchSongMetadata` makes after the load and
         // is cached, so this moves that fetch ahead of the page choice rather than adding one.
         var identifiedSong = song
-        if self.isUnidentified(identifiedSong), self.preferAudioVersions, let client = self.ytMusicClient,
+        if identifiedSong.musicVideoType == nil,
+           self.preferAudioVersions,
+           episode == nil,
+           !self.isPodcastTrack(identifiedSong),
+           let client = self.ytMusicClient,
            let record = try? await client.getSong(videoId: identifiedSong.videoId)
         {
-            identifiedSong = record
+            // Only the type is missing from a row: keep the row itself when the record adds none.
+            if record.musicVideoType != nil || self.isUnidentified(identifiedSong) {
+                identifiedSong = record
+            }
         }
         guard requestGeneration == self.playbackRequestGeneration else {
             self.logger.debug(
@@ -1313,6 +1322,18 @@ final class PlayerService: NSObject, PlayerServiceProtocol {
             // song — the restart that was heard as a stutter and as the app choosing a track by
             // itself. The queue row and the now-playing metadata already show the song, which is
             // what the listener sees; the next track starts on its song version from the first note.
+
+            // A restored session is the exception, because it is not playing yet: its entry was
+            // resolved after the page id was taken from the saved queue, and that page is still
+            // only waiting for the first press. Leaving it on the video shows the song's artwork
+            // while the video's upload plays, at the video's length. Nothing has started, so the
+            // page can still be the one the track should have.
+            if self.isPendingRestoredLoadDeferred, self.pendingPlayVideoId == videoSong.videoId {
+                self.pendingPlayVideoId = promoted.videoId
+                self.logger.info(
+                    "Restored track resolved to its song; the waiting page is the song's too"
+                )
+            }
         }
 
         self.saveQueueForPersistence()

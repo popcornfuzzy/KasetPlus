@@ -244,6 +244,61 @@ struct PlaybackVariantTests {
         #expect(self.playerService.pendingPlayVideoId == "audio-id")
     }
 
+    @Test("A row with no variant type is resolved to its song before its page is chosen")
+    func untypedRowResolvesBeforeItsPage() async {
+        let video = self.makeVideo()
+        let audio = self.makeAudio()
+        // A browsed row can carry no `musicVideoType`: the album page lists its entry under the
+        // song's title, and nothing on the row says it is the music video. The record is the only
+        // thing that can tell, so it is asked for before the page is picked.
+        let untypedRow = Song(
+            id: "video-id",
+            title: "Song",
+            artists: [Artist(id: "UC1", name: "Artist")],
+            duration: 200,
+            videoId: "video-id"
+        )
+        #expect(untypedRow.musicVideoType == nil)
+        self.mockClient.songResponses["video-id"] = video
+        self.mockClient.songResponses["audio-id"] = audio
+        self.mockClient.searchResponse = SearchResponse(songs: [audio], albums: [], artists: [], playlists: [])
+
+        await self.playerService.play(song: untypedRow)
+
+        #expect(self.mockClient.getSongVideoIds.first == "video-id")
+        #expect(self.mockClient.searchQueries.first == "Song Artist")
+        #expect(self.playerService.currentTrack?.videoId == "audio-id")
+        #expect(self.playerService.currentTrackVideoVariant?.videoId == "video-id")
+        #expect(self.playerService.pendingPlayVideoId == "audio-id")
+    }
+
+    @Test("A restored session's waiting page follows the song its entry resolves to")
+    func restoredSessionPageFollowsResolvedSong() async {
+        let video = self.makeVideo()
+        let audio = self.makeAudio()
+        self.mockClient.songResponses["video-id"] = video
+        self.mockClient.songResponses["audio-id"] = audio
+        self.mockClient.searchResponse = SearchResponse(songs: [audio], albums: [], artists: [], playlists: [])
+
+        // A session saved before the pairing was known holds the video as its entry.
+        self.playerService.applyRestoredPlaybackSession(
+            queue: [video], currentIndex: 0, progress: 30, duration: 200
+        )
+        #expect(self.playerService.pendingPlayVideoId == "video-id")
+
+        // The restore resolves the entry in the background.
+        for _ in 0..<50 {
+            if self.playerService.pendingPlayVideoId == "audio-id" { break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+
+        #expect(self.playerService.currentTrack?.videoId == "audio-id")
+        // The page waits for the first press, so it can still be the song's rather than the video's.
+        #expect(self.playerService.pendingPlayVideoId == "audio-id")
+        #expect(self.playerService.pendingRestoredSeek == 30)
+        #expect(self.playerService.isPendingRestoredLoadDeferred)
+    }
+
     @Test("A link to an audio track plays it without a song search")
     func linkedAudioPlaysDirectly() async {
         let audio = self.makeAudio()
