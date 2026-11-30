@@ -8,8 +8,8 @@ struct Song: Identifiable, Codable, Hashable {
     let id: String
     let title: String
     let artists: [Artist]
-    let album: Album?
-    let duration: TimeInterval?
+    var album: Album?
+    var duration: TimeInterval?
     let thumbnailURL: URL?
     let videoId: String
 
@@ -19,6 +19,10 @@ struct Song: Identifiable, Codable, Hashable {
     /// The type of music video (OMV, ATV, UGC, etc.).
     /// Use `musicVideoType?.hasVideoContent` to check if video is worth displaying.
     var musicVideoType: MusicVideoType?
+
+    /// The track's total plays as the artist page reports them ("1.6M plays"), or `nil` where the
+    /// row carries no such column. Kept as YouTube writes it: the count's abbreviation is the API's.
+    var playCount: String?
 
     /// The paired song/video variant of this track, when YouTube Music reports one
     /// (the UI's song/video switcher).
@@ -48,6 +52,7 @@ struct Song: Identifiable, Codable, Hashable {
         videoId: String,
         hasVideo: Bool? = nil,
         musicVideoType: MusicVideoType? = nil,
+        playCount: String? = nil,
         counterpart: SongCounterpart? = nil,
         likeStatus: LikeStatus? = nil,
         isInLibrary: Bool? = nil,
@@ -62,6 +67,7 @@ struct Song: Identifiable, Codable, Hashable {
         self.videoId = videoId
         self.hasVideo = hasVideo
         self.musicVideoType = musicVideoType
+        self.playCount = playCount
         self.counterpart = counterpart
         self.likeStatus = likeStatus
         self.isInLibrary = isInLibrary
@@ -111,26 +117,24 @@ extension Song {
         self.paired(with: SongCounterpart(song: song))
     }
 
+    /// A copy carrying `duration` as its length.
+    ///
+    /// Used when the page that listed the track did not report it and the length was looked up
+    /// elsewhere (see `YTMusicClient.getArtist`, which asks the queue endpoint).
+    func withDuration(_ duration: TimeInterval) -> Song {
+        var copy = self
+        copy.duration = duration
+        return copy
+    }
+
     /// A copy carrying `album` as its release.
     ///
     /// Used when the album a track reported is corrected, e.g. a single YouTube Music names after the
     /// track (see `TrackAlbumResolver`).
     func withAlbum(_ album: Album?) -> Song {
-        Song(
-            id: self.id,
-            title: self.title,
-            artists: self.artists,
-            album: album,
-            duration: self.duration,
-            thumbnailURL: self.thumbnailURL,
-            videoId: self.videoId,
-            hasVideo: self.hasVideo,
-            musicVideoType: self.musicVideoType,
-            counterpart: self.counterpart,
-            likeStatus: self.likeStatus,
-            isInLibrary: self.isInLibrary,
-            feedbackTokens: self.feedbackTokens
-        )
+        var copy = self
+        copy.album = album
+        return copy
     }
 }
 

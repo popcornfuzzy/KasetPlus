@@ -404,4 +404,57 @@ struct ParsingHelpersTests {
         let duration = ParsingHelpers.extractDurationFromFlexColumns(data)
         #expect(duration == 295.0) // 4 * 60 + 55
     }
+
+    // MARK: - Play Count from Flex Columns (Artist Page)
+
+    @Test("Extract play count from artist top songs flex column")
+    func extractPlayCountFromFlexColumns() {
+        // Artist page top songs carry plays as their own column: "1.6M plays".
+        let data: [String: Any] = [
+            "flexColumns": [
+                [
+                    "musicResponsiveListItemFlexColumnRenderer": [
+                        "text": ["runs": [["text": "Whirlpools"]]],
+                    ],
+                ],
+                [
+                    "musicResponsiveListItemFlexColumnRenderer": [
+                        "text": ["runs": [["text": "Casiio"]]],
+                    ],
+                ],
+                [
+                    "musicResponsiveListItemFlexColumnRenderer": [
+                        "text": ["runs": [["text": "1.6M plays"]]],
+                    ],
+                ],
+            ],
+        ]
+
+        let playCount = ParsingHelpers.extractPlayCountFromFlexColumns(data)
+        #expect(playCount == "1.6M plays")
+    }
+
+    @Test("Play count is nil when the row has no plays column")
+    func extractPlayCountFromFlexColumnsAbsent() {
+        let data: [String: Any] = [
+            "flexColumns": [
+                [
+                    "musicResponsiveListItemFlexColumnRenderer": [
+                        "text": ["runs": [["text": "Billie Jean"]]],
+                    ],
+                ],
+                [
+                    "musicResponsiveListItemFlexColumnRenderer": [
+                        "text": [
+                            "runs": [
+                                ["text": "Michael Jackson", "navigationEndpoint": ["browseEndpoint": ["browseId": "UC123"]]],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]
+
+        #expect(ParsingHelpers.extractPlayCountFromFlexColumns(data) == nil)
+    }
 }

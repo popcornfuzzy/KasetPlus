@@ -230,6 +230,9 @@ struct ArtistParserTests {
 
         // Top songs
         #expect(!result.songs.isEmpty)
+        // Every top song carries the plays the page reports for it, as-written.
+        #expect(result.songs.allSatisfy { $0.playCount != nil })
+        #expect(result.songs.first?.playCount == "1.6M plays")
 
         // Albums vs Singles split by shelf title
         #expect(!result.albums.isEmpty)

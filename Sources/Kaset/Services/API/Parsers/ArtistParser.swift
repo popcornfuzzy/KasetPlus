@@ -645,6 +645,7 @@ enum ArtistParser {
             let thumbnailURL = thumbnails.last.flatMap { URL(string: $0) } ?? fallbackThumbnailURL
             let duration = ParsingHelpers.extractDurationFromFlexColumns(responsiveRenderer)
             let album = ParsingHelpers.extractAlbumFromFlexColumns(responsiveRenderer)
+            let playCount = ParsingHelpers.extractPlayCountFromFlexColumns(responsiveRenderer)
 
             let track = Song(
                 id: videoId,
@@ -654,7 +655,8 @@ enum ArtistParser {
                 duration: duration,
                 thumbnailURL: thumbnailURL,
                 videoId: videoId,
-                musicVideoType: ParsingHelpers.extractMusicVideoType(fromRow: responsiveRenderer)
+                musicVideoType: ParsingHelpers.extractMusicVideoType(fromRow: responsiveRenderer),
+                playCount: playCount
             )
             tracks.append(track)
         }

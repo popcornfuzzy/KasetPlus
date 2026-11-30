@@ -658,6 +658,34 @@ enum ParsingHelpers {
             .map { Artist(id: Self.stableId(title: "artist", components: $0), name: $0) }
     }
 
+    /// Extracts the play count from flex columns.
+    ///
+    /// An artist page's top songs give each track a column of its own for its plays ("1.6M plays"),
+    /// between the artist and the album. The text is returned exactly as the API wrote it: the
+    /// abbreviation ("1.6M") is the API's, not a number this side can re-format.
+    static func extractPlayCountFromFlexColumns(_ data: [String: Any]) -> String? {
+        guard let flexColumns = data["flexColumns"] as? [[String: Any]] else {
+            return nil
+        }
+
+        for column in flexColumns {
+            guard let renderer = column["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any],
+                let text = renderer["text"] as? [String: Any],
+                let runs = text["runs"] as? [[String: Any]]
+            else {
+                continue
+            }
+
+            let columnText = runs.compactMap { $0["text"] as? String }
+                .joined()
+                .trimmingCharacters(in: .whitespaces)
+            guard columnText.lowercased().hasSuffix(" plays") else { continue }
+            return columnText
+        }
+
+        return nil
+    }
+
     /// Extracts album from flex columns.
     /// Album info is typically in the second or third flex column with a browseId starting with MPRE or OLAK.
     static func extractAlbumFromFlexColumns(_ data: [String: Any]) -> Album? {

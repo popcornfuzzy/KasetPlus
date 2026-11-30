@@ -905,23 +905,12 @@ final class YTMusicClient: YTMusicClientProtocol {
         if !songsNeedingDuration.isEmpty {
             do {
                 let durations = try await self.fetchSongDurations(videoIds: songsNeedingDuration.map(\.videoId))
+                // A copy through `withDuration`, never a freshly built row: the page's own columns (its
+                // play counts) have to survive the lookup, and a hand-written initializer here silently
+                // dropped them for every artist whose songs carry no length.
                 let enrichedSongs = detail.songs.map { song -> Song in
                     if song.duration == nil, let duration = durations[song.videoId] {
-                        return Song(
-                            id: song.id,
-                            title: song.title,
-                            artists: song.artists,
-                            album: song.album,
-                            duration: duration,
-                            thumbnailURL: song.thumbnailURL,
-                            videoId: song.videoId,
-                            hasVideo: song.hasVideo,
-                            musicVideoType: song.musicVideoType,
-                            counterpart: song.counterpart,
-                            likeStatus: song.likeStatus,
-                            isInLibrary: song.isInLibrary,
-                            feedbackTokens: song.feedbackTokens
-                        )
+                        return song.withDuration(duration)
                     }
                     return song
                 }

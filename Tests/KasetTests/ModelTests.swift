@@ -126,6 +126,38 @@ struct ModelTests {
         #expect(song.durationDisplay == "--:--")
     }
 
+    @Test("Adding a duration keeps the rest of the song's metadata")
+    func songWithDurationKeepsMetadata() {
+        // The artist page's songs arrive without a length, and `getArtist` copies them through
+        // `withDuration` once the queue endpoint answers. The page's play count is on the row and has
+        // to survive that copy.
+        let song = Song(
+            id: "video",
+            title: "Power",
+            artists: [Artist(id: "UC-artist", name: "Sophia Stel")],
+            album: Album(
+                id: "MPREalbum",
+                title: "the greatest album of all time",
+                artists: nil,
+                thumbnailURL: nil,
+                year: nil,
+                trackCount: nil
+            ),
+            duration: nil,
+            thumbnailURL: nil,
+            videoId: "video",
+            musicVideoType: .atv,
+            playCount: "174K plays"
+        )
+
+        let timed = song.withDuration(214)
+
+        #expect(timed.duration == 214)
+        #expect(timed.playCount == "174K plays")
+        #expect(timed.album?.id == "MPREalbum")
+        #expect(timed.musicVideoType == .atv)
+    }
+
     @Test("Song is Hashable")
     func songHashable() {
         let song1 = Song(

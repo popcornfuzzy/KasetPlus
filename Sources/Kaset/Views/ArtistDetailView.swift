@@ -1,5 +1,183 @@
 import SwiftUI
 
+/// The widths a top-songs row gives its columns.
+///
+/// Every column is measured from the songs the section actually lists, so no column is narrower than its
+/// content needs and a column with no content at all (no album on any row, no play count on any row) is not
+/// drawn. Each column takes its widest row's width, capped, so the columns line up across rows.
+///
+/// Those widths are the columns' minimums. The row then shares out whatever width is left, so the columns
+/// fill the page — title, artist, album, play count and length spread across the row — instead of hugging
+/// the left and leaving a hole before the length. The title takes the largest share and the play count the
+/// smallest, so the brief count never claims a title's worth of room.
+///
+/// The row also has to survive the page's own widths: 765 pt at the app's narrowest window, and 500 pt
+/// while a divider is dragged to the page's floor (`MainWindow.Layout.pageSqueezeWidth`), which is 452 pt
+/// of row once the page's 24 pt padding on either side is taken off. Content that does not fit loses the
+/// album first; the play count stays at every width, and the text columns are scaled down together rather
+/// than left to run past the page.
+struct ArtistTopSongLayout {
+    /// What the columns ask for, measured from the listed songs.
+    struct Natural {
+        var title: CGFloat
+        var artist: CGFloat
+        /// `nil` when no listed song has an album.
+        var album: CGFloat?
+        /// `nil` when no listed song reports its plays.
+        var playCount: CGFloat?
+
+        init(title: CGFloat, artist: CGFloat, album: CGFloat?, playCount: CGFloat?) {
+            self.title = title
+            self.artist = artist
+            self.album = album
+            self.playCount = playCount
+        }
+
+        /// Measures the section's songs: each column wants its widest row.
+        init(songs: [Song]) {
+            var title: CGFloat = 0
+            var artist: CGFloat = 0
+            var album: CGFloat?
+            var playCount: CGFloat?
+
+            for song in songs {
+                title = max(title, Self.textWidth(song.title, size: 14))
+                artist = max(artist, Self.textWidth(song.artistsDisplay, size: 14))
+                if let albumTitle = song.album?.title {
+                    album = max(album ?? 0, Self.textWidth(albumTitle, size: 14))
+                }
+                if let plays = song.playCount {
+                    playCount = max(playCount ?? 0, Self.textWidth(plays, size: 12))
+                }
+            }
+
+            self.init(title: title, artist: artist, album: album, playCount: playCount)
+        }
+
+        /// The width SwiftUI draws `text` at, off the same system font the rows use, plus a point of slack
+        /// so a column measured to the letter still fits its glyphs.
+        private static func textWidth(_ text: String, size: CGFloat) -> CGFloat {
+            guard !text.isEmpty else { return 0 }
+            let width = (text as NSString)
+                .size(withAttributes: [.font: NSFont.systemFont(ofSize: size)])
+                .width
+            return ceil(width) + 1
+        }
+    }
+
+    let title: CGFloat
+    let artist: CGFloat
+    /// `nil` when the column has no content or the row has no room for it.
+    let album: CGFloat?
+    /// `nil` when the column has no content or the row has no room for it.
+    let playCount: CGFloat?
+
+    static let artworkWidth: CGFloat = 40
+    static let durationWidth: CGFloat = 50
+    /// The row's own insets: 4 pt inside the button on either side, plus the library button and its gap.
+    static let chromeWidth: CGFloat = 36
+    /// The gap between the row's columns.
+    static let columnGap: CGFloat = 12
+
+    /// The row's height: the 40 pt artwork and its own 8 pt padding above and below.
+    static let rowHeight: CGFloat = 56
+
+    /// Caps for the measured columns: one unusually long row must not take the page.
+    static let maxTitleWidth: CGFloat = 420
+    static let maxArtistWidth: CGFloat = 200
+    static let maxAlbumWidth: CGFloat = 200
+    static let maxPlayCountWidth: CGFloat = 120
+
+    /// The share of the row's spare width each column takes when the row fills the page.
+    static let titleShare: CGFloat = 3
+    static let artistShare: CGFloat = 2
+    static let albumShare: CGFloat = 2
+    static let playCountShare: CGFloat = 1
+
+    /// The width the row's columns need once gaps and chrome are counted.
+    ///
+    /// The spacer that holds the length off the columns is a slot of its own, so the row has one gap
+    /// more than it has content columns.
+    var requiredWidth: CGFloat {
+        let slots = 5 + (self.album == nil ? 0 : 1) + (self.playCount == nil ? 0 : 1)
+        return Self.chromeWidth + Self.artworkWidth + Self.durationWidth
+            + self.title + self.artist + (self.album ?? 0) + (self.playCount ?? 0)
+            + Self.columnGap * CGFloat(slots - 1)
+    }
+
+    /// Sizes the columns to `natural`, giving up the album as `width` runs out.
+    ///
+    /// The play count is not given up: it is the column the page added, and it stays visible at every
+    /// width. The album is what a narrow row loses, and below that the title and artist are scaled down
+    /// together so the row truncates instead of running past the page.
+    static func fitting(natural: Natural, in width: CGFloat) -> Self {
+        let title = min(max(natural.title, 0), Self.maxTitleWidth)
+        let artist = min(max(natural.artist, 0), Self.maxArtistWidth)
+        let album = natural.album.map { min(max($0, 0), Self.maxAlbumWidth) }
+        let playCount = natural.playCount.map { min(max($0, 0), Self.maxPlayCountWidth) }
+
+        // Widest first. The play count stays; the album goes when the row cannot hold both. There is no
+        // shape without the count when the section has one: below the last shape the columns are scaled
+        // down instead, so no width can take that column away.
+        var candidates: [(album: CGFloat?, playCount: CGFloat?)] = []
+        if let album, let playCount {
+            candidates.append((album, playCount))
+            candidates.append((nil, playCount))
+        } else if let album {
+            candidates.append((album, nil))
+            candidates.append((nil, nil))
+        } else if let playCount {
+            candidates.append((nil, playCount))
+        } else {
+            candidates.append((nil, nil))
+        }
+
+        for candidate in candidates {
+            let layout = Self(title: title, artist: artist, album: candidate.album, playCount: candidate.playCount)
+            if layout.requiredWidth <= width {
+                return layout.filled(in: width)
+            }
+        }
+
+        // Nothing fits: the title and artist shrink together, in proportion, so the row always fits the
+        // page — the play count and length keep their own columns.
+        let slots = 5 + (playCount == nil ? 0 : 1)
+        let fixed = Self.chromeWidth + Self.artworkWidth + Self.durationWidth + (playCount ?? 0)
+            + Self.columnGap * CGFloat(slots - 1)
+        let room = max(0, width - fixed)
+        let text = title + artist
+        let scale = text > 0 ? min(1, room / text) : 0
+
+        return Self(
+            title: (title * scale).rounded(.down),
+            artist: (artist * scale).rounded(.down),
+            album: nil,
+            playCount: playCount
+        )
+    }
+
+    /// Spreads the row's spare width across its content columns, in shares of their role, so the columns
+    /// fill the page the way a table does.
+    ///
+    /// Each column only ever grows from its measured width, and the shares are floored, so the row can
+    /// never round itself past the width it was given.
+    private func filled(in width: CGFloat) -> Self {
+        let spare = width - self.requiredWidth
+        guard spare > 0.5 else { return self }
+
+        var shares = Self.titleShare + Self.artistShare
+        if self.album != nil { shares += Self.albumShare }
+        if self.playCount != nil { shares += Self.playCountShare }
+        let unit = spare / shares
+        return Self(
+            title: self.title + (Self.titleShare * unit).rounded(.down),
+            artist: self.artist + (Self.artistShare * unit).rounded(.down),
+            album: self.album.map { $0 + (Self.albumShare * unit).rounded(.down) },
+            playCount: self.playCount.map { $0 + (Self.playCountShare * unit).rounded(.down) }
+        )
+    }
+}
+
 /// Detail view for an artist showing their songs and albums.
 @available(macOS 26.0, *)
 struct ArtistDetailView: View {
@@ -13,7 +191,6 @@ struct ArtistDetailView: View {
     @State private var artistLogoImage: NSImage?
     /// Whether the wordmark is a single-colour drawing, which the header tints to stay visible.
     @State private var artistLogoIsMonochrome = false
-
     var body: some View {
         Group {
             switch self.viewModel.loadingState {
@@ -324,9 +501,11 @@ struct ArtistDetailView: View {
                 }
             }
 
+            // Measured once for the whole section: every row draws the same columns, so they line up.
+            let natural = ArtistTopSongLayout.Natural(songs: self.viewModel.displayedSongs)
             VStack(spacing: 0) {
                 ForEach(Array(self.viewModel.displayedSongs.enumerated()), id: \.element.id) { index, song in
-                    self.topSongRow(song, index: index)
+                    self.topSongRow(song, index: index, natural: natural)
 
                     if index < self.viewModel.displayedSongs.count - 1 {
                         Divider()
@@ -338,7 +517,24 @@ struct ArtistDetailView: View {
     }
 
     /// Song row for top songs section - fetches all songs and plays as queue.
-    private func topSongRow(_ song: Song, index: Int) -> some View {
+    ///
+    /// The row is fitted to the width it is *offered*, read on every layout pass. Nothing about the row's
+    /// columns is stored: a stored width outlives the window it was measured in, which is how a fullscreen
+    /// round trip used to leave the page laid out at the fullscreen width — and cropped. A
+    /// `GeometryReader` takes the width it is given rather than the width its content wants, so the row
+    /// can neither keep a stale width nor widen the page it sits in.
+    private func topSongRow(_ song: Song, index: Int, natural: ArtistTopSongLayout.Natural) -> some View {
+        GeometryReader { proxy in
+            self.topSongRowContent(
+                song,
+                index: index,
+                layout: ArtistTopSongLayout.fitting(natural: natural, in: proxy.size.width)
+            )
+        }
+        .frame(height: ArtistTopSongLayout.rowHeight)
+    }
+
+    private func topSongRowContent(_ song: Song, index: Int, layout: ArtistTopSongLayout) -> some View {
         HStack(spacing: 8) {
             Button {
                 // Fetch all songs and play as queue starting from the selected song
@@ -349,7 +545,7 @@ struct ArtistDetailView: View {
                     await self.playerService.playQueue(allSongs, startingAt: startIndex)
                 }
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: ArtistTopSongLayout.columnGap) {
                     // Thumbnail
                     CachedAsyncImage(url: song.thumbnailURL?.highQualityThumbnailURL) { image in
                         image
@@ -359,40 +555,50 @@ struct ArtistDetailView: View {
                         Rectangle()
                             .fill(.quaternary)
                     }
-                    .frame(width: 40, height: 40)
+                    .frame(width: ArtistTopSongLayout.artworkWidth, height: ArtistTopSongLayout.artworkWidth)
                     .clipShape(.rect(cornerRadius: 4))
 
-                    // Title
+                    // Title column, as wide as the section's longest title asks for
                     Text(song.title)
                         .font(.system(size: 14))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(width: layout.title, alignment: .leading)
 
                     // Artist column
                     Text(song.artistsDisplay)
                         .font(.system(size: 14))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .frame(width: 150, alignment: .leading)
+                        .frame(width: layout.artist, alignment: .leading)
 
-                    // Album column (if available)
-                    if let album = song.album {
-                        Text(album.title)
+                    // Album column, when a row lists one and the row has room for it
+                    if let albumWidth = layout.album {
+                        Text(song.album?.title ?? "")
                             .font(.system(size: 14))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                            .frame(width: 150, alignment: .leading)
-                    } else {
-                        Text("")
-                            .frame(width: 150, alignment: .leading)
+                            .frame(width: albumWidth, alignment: .leading)
                     }
+
+                    // Play count column, when the section reports one and the row has room for it
+                    if let playCountWidth = layout.playCount {
+                        Text(song.playCount ?? "")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .frame(width: playCountWidth, alignment: .trailing)
+                    }
+
+                    // The columns hug the content; the length keeps its column at the row's right edge.
+                    // No minimum of its own: the row's fit counts the columns' gaps, not a gap plus a spacer.
+                    Spacer(minLength: 0)
 
                     // Duration
                     Text(song.durationDisplay)
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
-                        .frame(width: 50, alignment: .trailing)
+                        .frame(width: ArtistTopSongLayout.durationWidth, alignment: .trailing)
                 }
                 .padding(.vertical, 8)
                 .padding(.horizontal, 4)
