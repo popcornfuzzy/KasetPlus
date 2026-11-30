@@ -46,6 +46,21 @@ struct SongVariantMatcherTests {
         #expect(preferred.counterpart?.videoId == "video-id")
     }
 
+    @Test("A pairing with the audio variant makes an untyped entry the video")
+    func counterpartIdentifiesVideo() {
+        // A page can omit the video's own type while its wrapper still names the audio side.
+        let audio = self.makeSong(videoId: "audio-id", title: "Song", musicVideoType: .atv)
+        let untypedVideo = self.makeSong(
+            videoId: "video-id", title: "Song",
+            counterpart: SongCounterpart(song: audio)
+        )
+
+        let preferred = SongVariantMatcher().audioPreferred(untypedVideo)
+
+        #expect(preferred.videoId == "audio-id")
+        #expect(preferred.counterpart?.videoId == "video-id")
+    }
+
     @Test("Song with a video counterpart stays the song and keeps the video")
     func audioPreferredFromSong() {
         let video = self.makeSong(videoId: "video-id", title: "Song", musicVideoType: .omv)
@@ -138,6 +153,75 @@ struct SongVariantMatcherTests {
         )
 
         #expect(SongVariantMatcher.bestAudioMatch(for: target, candidates: [cover]) == nil)
+    }
+
+    @Test("An artist-prefixed music video matches its shorter song")
+    func bestAudioMatchStripsArtistPrefix() {
+        let target = self.makeSong(
+            videoId: "video-id", title: "2charm – making out (Official Video)",
+            artist: "2charm", duration: 361, musicVideoType: .omv
+        )
+        let song = self.makeSong(
+            videoId: "audio-id", title: "making out",
+            artist: "2charm", duration: 209, musicVideoType: .atv
+        )
+
+        let match = SongVariantMatcher.bestAudioMatch(for: target, candidates: [song])
+
+        #expect(match?.videoId == "audio-id")
+    }
+
+    @Test("A music video titled exactly like its song matches at a longer length")
+    func bestAudioMatchAllowsUnlabeledLongerVideo() {
+        // Not every music video is labelled: the same title runs longer because it is the video cut.
+        let target = self.makeSong(
+            videoId: "video-id", title: "making out",
+            artist: "2charm", duration: 361, musicVideoType: .omv
+        )
+        let song = self.makeSong(
+            videoId: "audio-id", title: "making out",
+            artist: "2charm", duration: 209, musicVideoType: .atv
+        )
+
+        #expect(SongVariantMatcher.bestAudioMatch(for: target, candidates: [song])?.videoId == "audio-id")
+    }
+
+    @Test("The artist credit is dropped whatever label and separator the video title uses")
+    func bestAudioMatchIgnoresPrefixSeparatorAndLabel() {
+        let song = self.makeSong(
+            videoId: "audio-id", title: "making out",
+            artist: "2charm", duration: 209, musicVideoType: .atv
+        )
+        for title in [
+            "2charm | making out (Official Music Video)",
+            "2charm — making out [MV]",
+            "2charm: making out - Official Video",
+            "2charm making out",
+        ] {
+            let target = self.makeSong(
+                videoId: "video-id", title: title,
+                artist: "2charm", duration: 361, musicVideoType: .omv
+            )
+
+            #expect(
+                SongVariantMatcher.bestAudioMatch(for: target, candidates: [song])?.videoId == "audio-id",
+                "\(title) is the same track as its song"
+            )
+        }
+    }
+
+    @Test("A candidate longer than the video is not its song")
+    func bestAudioMatchRejectsLongerCut() {
+        let target = self.makeSong(
+            videoId: "video-id", title: "Song",
+            artist: "Artist", duration: 200, musicVideoType: .omv
+        )
+        let extended = self.makeSong(
+            videoId: "extended-id", title: "Song",
+            artist: "Artist", duration: 420, musicVideoType: .atv
+        )
+
+        #expect(SongVariantMatcher.bestAudioMatch(for: target, candidates: [extended]) == nil)
     }
 
     @Test("Normalized title drops brackets and video qualifiers")

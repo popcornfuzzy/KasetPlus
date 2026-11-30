@@ -214,6 +214,9 @@ extension SingletonPlayerWebView {
 
             let lyricsPollId = null;
             window.startLyricsPoll = function() {
+                // A page can be told the poll is wanted before it can report a position: its own
+                // position restore starts it then (see `seekWhenReady`).
+                window.__kasetLyricsPollRequested = true;
                 if (lyricsPollId) return;
                 const sendLyricsTime = () => {
                     const v = document.querySelector('video');
@@ -237,6 +240,7 @@ extension SingletonPlayerWebView {
             };
 
             window.stopLyricsPoll = function() {
+                window.__kasetLyricsPollRequested = false;
                 if (lyricsPollId) {
                     clearInterval(lyricsPollId);
                     lyricsPollId = null;

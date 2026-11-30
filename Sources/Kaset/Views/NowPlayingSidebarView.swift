@@ -219,10 +219,16 @@ struct NowPlayingSidebarView: View {
     /// AppKit's inset for the window's toolbar, handed down with the column's size (see `ShellPane`).
     ///
     /// The column's pane reaches the window's top edge, but its *content* is inset by this much — the
-    /// toolbar band — which is why the cover art used to start below a blank strip. The artwork is pulled
-    /// up by exactly this amount so it is flush with the window's top edge (the documented design: the
-    /// artwork is genuinely *behind* the toolbar, not below it) while the pages' own headers stay below it.
+    /// toolbar band — which is why the cover art used to start below a blank strip. The cover is pulled up
+    /// by it (and the overview's scroll view ignores it) so both are flush with the window's top edge (the
+    /// documented design: the artwork is genuinely *behind* the toolbar, not below it) while the pages' own
+    /// headers stay below it. The number is also the cover's own: the invisible canvas switch over it starts
+    /// below the band, where the toolbar's controls are not.
     var topInset: CGFloat = 0
+
+    /// How far the overview's rows have scrolled, for the media's controls — the one part of the media that
+    /// has to be drawn in front of those rows (see `NowPlayingSidebarMediaControls`).
+    @State private var scrollState = NowPlayingSidebarScrollState()
 
     /// Opens a page in the window's detail column.
     ///
@@ -232,7 +238,7 @@ struct NowPlayingSidebarView: View {
     /// which is what a hosted test or a preview gets.
     var onOpen: (DetailNavigationRoute) -> Void = { _ in }
 
-    @State private var lastLoadedVideoId: String?
+    @State private var lastLoadedIdentity: String?
     @State private var lastLoadedSignature: String?
     @State private var loadTask: Task<Void, Never>?
 
@@ -341,15 +347,13 @@ struct NowPlayingSidebarView: View {
                 // used to measure its own height here, which handed the page the *previous* pass's
                 // number and made the cover step behind the divider during a drag.
                 //
-                // The *artwork* is pulled up over the toolbar band (see `overview`), so the cover reaches
-                // the window's top edge; nothing else in the column ignores the inset, so the pages'
-                // headers keep their normal place below the toolbar.
+                // The *media* is pulled up over the toolbar band (and the overview's scroll view ignores
+                // it, see `overview`), so the cover and the rows reach the window's top edge; nothing else
+                // in the column does, so the pages' headers keep their normal place below the toolbar.
                 //
                 // The inset comes from the pane (`ShellPane`), not from a measurement here — it is a
-                // property of the pane's safe area, and measuring it in the column made the artwork's
-                // top edge a second, later-reading of it.
-                // The artwork's top edge is a function of this number, so it is the one value that says
-                // whether the cover reaches the window's top edge.
+                // property of the pane's safe area. The cover's canvas switch is laid out below it, so
+                // this is the number that says how much of the column's top the toolbar band takes.
                 .onChange(of: self.topInset) { _, newInset in
                     let message = "Now Playing column top inset: \(Int(newInset)) "
                         + "columnWidth=\(Int(self.columnWidth)) columnHeight=\(Int(self.columnHeight))"
@@ -446,35 +450,128 @@ struct NowPlayingSidebarView: View {
     // MARK: - Overview
 
     private var overview: some View {
-        VStack(spacing: 0) {
+        // The media stays where it is and the rows scroll over it. The rows used to have a viewport of
+        // their own under a fixed cover, which clipped them at the cover's bottom edge the moment the
+        // column held more than fit; now they ride on their own copy of the wash (`rowsBackdrop`), so the
+        // cover turns into its blur under them and the rows go all the way to the window's top edge.
+        ZStack(alignment: .top) {
             self.mediaSection
-            // Up by the toolbar band, so the cover is flush with the window's top edge and runs behind
-            // the toolbar instead of starting below a blank strip. The negative padding, not an offset:
-            // it moves the artwork's frame *and* takes the same amount off its layout height, so the rows
-            // under it still begin at the artwork's visible bottom edge.
-            .padding(.top, -self.topInset)
+                .padding(.top, -self.topInset)
 
-            // The rows below scroll: a long title wrapping to two lines (or a short window)
-            // would otherwise push the Up Next card off the column's bottom edge with no way to
-            // reach it. The media keeps its own height; only what is under it scrolls.
             ScrollView {
                 VStack(spacing: 0) {
-                    self.trackTitles
-                        .padding(.horizontal, NowPlayingSidebarLayout.padding)
-                        .padding(.top, 2)
-                        .padding(.bottom, 14)
+                    // The media's own height: the rows start under it, and scroll up over it.
+                    Color.clear
+                        .frame(height: self.mediaHeight)
+                        .allowsHitTesting(false)
 
-                    self.lyricsSection
-                        .padding(.horizontal, NowPlayingSidebarLayout.padding)
-
-                    self.upNextSection
-                        .padding(.horizontal, NowPlayingSidebarLayout.padding)
-                        .padding(.top, 10)
-                        .padding(.bottom, 12)
+                    self.overviewRows
+                        .background { self.rowsBackdrop }
                 }
                 .frame(maxWidth: .infinity, alignment: .top)
             }
             .scrollIndicators(.hidden)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.y
+            } action: { _, offset in
+                self.scrollState.offset = offset
+            }
+            // The cover is the top of the column and runs behind the toolbar, so the scroll view reaches
+            // the window's top edge too. Without this its content is inset by the toolbar band and the
+            // rows' spacer starts a band down the column — measured: a plain `ScrollView` starts a 400pt
+            // hero at y=52 in a window whose toolbar band is 52, and at y=0 with the safe area ignored.
+            .ignoresSafeArea(.container, edges: .top)
+
+            // In front of the scroll view, which takes every click in its bounds: the media's own
+            // controls have to be here to be heard, and they take their height out as the rows cover the
+            // cover, so a click on the rows never reaches them.
+            NowPlayingSidebarMediaControls(
+                mediaHeight: self.mediaHeight,
+                topInset: self.topInset,
+                scroll: self.scrollState,
+                canToggleCanvas: self.canvasURL != nil && !self.playerService.isSidebarVideoShowing,
+                showsCanvas: self.canvasService.isCanvasVisible,
+                onToggleCanvas: self.toggleCanvas,
+                showsVideoToggle: self.playerService.hasVideoSurface
+                    && self.playerService.pendingPlayVideoId != nil,
+                isVideoShowing: self.playerService.isSidebarVideoShowing,
+                onToggleVideo: self.toggleVideo
+            )
+            .offset(y: -self.topInset)
+        }
+    }
+
+    /// The rows under the media: the title and credits, the lyric card and Up Next.
+    private var overviewRows: some View {
+        VStack(spacing: 0) {
+            self.trackTitles
+                .padding(.horizontal, NowPlayingSidebarLayout.padding)
+                .padding(.top, 2)
+                .padding(.bottom, 14)
+
+            self.lyricsSection
+                .padding(.horizontal, NowPlayingSidebarLayout.padding)
+
+            self.upNextSection
+                .padding(.horizontal, NowPlayingSidebarLayout.padding)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
+        }
+        .frame(maxWidth: .infinity, alignment: .top)
+    }
+
+    /// What the rows ride on: the column's wash, drawn under them and pinned to the **column**, not to the
+    /// rows.
+    ///
+    /// It is the same pixels as the wash behind the media (`NowPlayingSidebarBackground`), so at rest it
+    /// cannot be seen at all; the moment the rows pass over the cover it is what is left of it — the
+    /// artwork, blurred — and the rows stay legible on it however bright the cover is. Drawn as the rows'
+    /// own background rather than as a layer over the whole column, so nothing outside the rows is covered
+    /// by it.
+    private var rowsBackdrop: some View {
+        GeometryReader { proxy in
+            // Where the rows' top falls inside the wash: the wash starts a toolbar band above the column
+            // (it ignores the top inset), and it is the wash's own pixels that are being copied.
+            let rowsTop = proxy.frame(in: .named(Self.columnSpace)).minY
+            let rowsTopInWash = rowsTop + self.topInset
+            let washHeight = max(self.columnHeight + self.topInset, 1)
+            let feather = NowPlayingSidebarLayout.rowsBackdropFeather
+            // The fade's two edges as fractions of the wash, clamped: scrolled far enough, the rows' top is
+            // nearer the window than the band is tall, and the rows must still stand on the wash at full
+            // strength.
+            let fadeStart = min(max((rowsTopInWash - feather) / washHeight, 0), 1)
+            let fadeEnd = min(max(rowsTopInWash / washHeight, 0), 1)
+
+            NowPlayingSidebarBackground(
+                artworkURL: self.playerService.currentTrack?.thumbnailURL?.highQualityThumbnailURL
+                    ?? self.playerService.currentTrack?.thumbnailURL,
+                identity: self.playerService.currentTrack?.videoId
+            )
+            .frame(
+                width: max(self.columnWidth, 1),
+                height: washHeight,
+                alignment: .top
+            )
+            // The cover's own fade continues into the rows. Their backdrop does not begin on a straight
+            // edge: the wash comes in over `feather` points *above* the first row, so the artwork's mask is
+            // carried on rather than cut off where the rows happen to be. The rows' own glyphs sit below
+            // that fade, on the wash at full strength.
+            //
+            // Masked before the offset: both are then stated in the wash's own pixels. Applied after it,
+            // the fade would be measured from the rows' top instead and travel with them.
+            .mask(alignment: .top) {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .clear, location: fadeStart),
+                        .init(color: .black, location: fadeEnd),
+                        .init(color: .black, location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .offset(y: -rowsTopInWash)
         }
     }
 
@@ -499,15 +596,21 @@ struct NowPlayingSidebarView: View {
         )
     }
 
+    /// Height of the media at the top of the column: the video when one is showing, the cover otherwise.
+    ///
+    /// The rows' spacer and the media's controls are both stated in this number, so a video and the cover
+    /// cannot disagree about where the media ends.
+    private var mediaHeight: CGFloat {
+        self.playerService.isSidebarVideoShowing ? self.sidebarVideoHeight : self.artworkHeight
+    }
+
     /// The media at the top of the column: the video when the reader asked for it and one is
     /// available, the artwork otherwise.
     ///
-    /// The artwork is itself a switch: a click on it flips between the still cover and the track's
-    /// animated canvas (`NowPlayingSidebarArtwork`), with nothing drawn to say so. The video toggle
-    /// only exists while a video is available — a track without one is artwork, full stop — so there
-    /// is no dead control. It floats over the media's bottom-trailing corner:
-    /// the top-trailing corner sits in the toolbar band the media runs behind, where the
-    /// window's own trailing toolbar items can overlap it out of sight.
+    /// It is the column's backdrop, not part of the scrolling: the rows scroll over it, and what turns the
+    /// cover into its blur as they do is the wash they ride on (see `rowsBackdrop`). Its own controls — the
+    /// invisible switch on the cover and the video toggle — are therefore drawn with the media but in front
+    /// of the scroll view (`NowPlayingSidebarMediaControls`), which is the only place they can be heard.
     private var mediaSection: some View {
         ZStack(alignment: .bottomLeading) {
             // The video surface stays mounted while the sidebar has a video, even when the
@@ -521,6 +624,7 @@ struct NowPlayingSidebarView: View {
                 NowPlayingSidebarVideo(
                     videoId: videoId,
                     height: self.sidebarVideoHeight,
+                    prefersVideo: self.playerService.isSidebarVideoShowing,
                     fillsSurface: self.sidebarVideoFillsSurface(for: videoId)
                 )
                 .opacity(self.playerService.isSidebarVideoShowing ? 1 : 0)
@@ -534,54 +638,8 @@ struct NowPlayingSidebarView: View {
                     canvasURL: self.canvasURL,
                     showsCanvas: self.canvasService.isCanvasVisible,
                     height: self.artworkHeight,
-                    reduceMotion: self.reduceMotion,
-                    topInset: self.topInset,
-                    onToggleCanvas: self.toggleCanvas
+                    reduceMotion: self.reduceMotion
                 )
-            }
-
-            if self.playerService.hasVideoSurface,
-               self.playerService.pendingPlayVideoId != nil
-            {
-                Button {
-                    HapticService.toggle()
-                    self.playerService.toggleSidebarVideo()
-                } label: {
-                    // To video: icon + "Video" text; back to artwork: icon only.
-                    Group {
-                        if self.playerService.isSidebarVideoShowing {
-                            Image(systemName: "photo.fill")
-                                .frame(width: 30, height: 30)
-                        } else {
-                            HStack(spacing: 6) {
-                                Image(systemName: "video.fill")
-                                Text(String(localized: "Video"))
-                            }
-                            .padding(.horizontal, 12)
-                            .frame(height: 30)
-                        }
-                    }
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.95))
-                    // The whole capsule is the button: without an explicit content shape
-                    // only the glyphs themselves hit-test and the capsule edges are dead.
-                    .contentShape(.capsule)
-                    .glassEffect(.regular.tint(.black.opacity(0.25)).interactive(), in: .capsule)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(AccessibilityID.NowPlayingSidebar.videoToggle)
-                .accessibilityLabel(
-                    self.playerService.isSidebarVideoShowing
-                        ? String(localized: "Show Artwork")
-                        : String(localized: "Show Video")
-                )
-                .help(
-                    self.playerService.isSidebarVideoShowing
-                        ? String(localized: "Show the artwork instead of the video")
-                        : String(localized: "Watch the music video")
-                )
-                .padding(.bottom, 10)
-                .padding(.leading, 8)
             }
         }
         // The slot is the column's width and the media's own height, and a video taller than it (a
@@ -595,7 +653,7 @@ struct NowPlayingSidebarView: View {
         // right edge. See `NowPlayingSidebarArtwork.artwork`.
         .frame(
             width: self.mediaWidth,
-            height: self.playerService.isSidebarVideoShowing ? self.sidebarVideoHeight : self.artworkHeight,
+            height: self.mediaHeight,
             alignment: .bottomLeading
         )
         .clipped()
@@ -1160,6 +1218,12 @@ struct NowPlayingSidebarView: View {
         self.canvasService.toggleCanvasVisibility()
     }
 
+    /// Flips the media between the video and the artwork, the video toggle's own action.
+    private func toggleVideo() {
+        HapticService.toggle()
+        self.playerService.toggleSidebarVideo()
+    }
+
     private func expand(to page: NowPlayingSidebarPage) {
         // A card is one click target whose own content also handles clicks, so one press can arrive
         // twice (the header's button and the card's gesture). Opening the page that is already open is
@@ -1473,14 +1537,22 @@ struct NowPlayingSidebarView: View {
             self.loadTask = nil
             return
         }
-        // A new track, a refined metadata signature, or an explicit refresh all warrant a rerun; an
-        // unchanged track and metadata do not. Deciding that *before* cancelling matters: these callers
-        // are `onChange`s that fire while a search is still in flight (playback starting, the title
+        // A new song, a refined metadata signature, or an explicit refresh all warrant a rerun; the
+        // song that is already singing its lyrics does not — including when the page switches between
+        // the song and its video, which changes the title and duration but not the song (see
+        // `LyricsLoadDecision`). Deciding that *before* cancelling matters: these callers are
+        // `onChange`s that fire while a search is still in flight (playback starting, the title
         // settling), and cancelling one of those left the track with no search at all until a refresh.
-        guard forceRefresh
-            || videoId != self.lastLoadedVideoId
-            || self.lyricsSignature(for: videoId) != self.lastLoadedSignature
-        else { return }
+        let identity = self.playerService.lyricsEntryId(for: videoId)
+        guard LyricsLoadDecision.shouldSearch(
+            videoId: identity,
+            lastSearchedVideoId: self.lastLoadedIdentity,
+            signature: self.lyricsSignature(for: videoId),
+            lastSearchedSignature: self.lastLoadedSignature,
+            hasDisplayedLyrics: self.hasDisplayedLyrics(for: identity),
+            isSearching: self.syncedLyricsService.isLoading && self.lastLoadedIdentity == identity,
+            forceRefresh: forceRefresh
+        ) else { return }
 
         self.loadTask?.cancel()
         self.loadTask = Task { await self.loadLyricsWhenReady(for: videoId, forceRefresh: forceRefresh) }
@@ -1493,15 +1565,19 @@ struct NowPlayingSidebarView: View {
     @MainActor
     private func retryLyricsLoadIfMetadataImproved() {
         guard let videoId = self.playerService.currentTrack?.videoId,
-              self.playerService.hasObservedWebMetadata(for: videoId),
-              self.lyricsSignature(for: videoId) != self.lastLoadedSignature,
-              !self.hasDisplayedLyrics(for: videoId)
+              self.playerService.hasObservedWebMetadata(for: videoId)
         else { return }
-        self.startLyricsLoad(for: videoId, forceRefresh: self.lastLoadedVideoId == videoId)
+        let identity = self.playerService.lyricsEntryId(for: videoId)
+        guard self.lyricsSignature(for: videoId) != self.lastLoadedSignature,
+              !self.hasDisplayedLyrics(for: identity)
+        else { return }
+        self.startLyricsLoad(for: videoId, forceRefresh: self.lastLoadedIdentity == identity)
     }
 
-    private func hasDisplayedLyrics(for videoId: String) -> Bool {
-        self.syncedLyricsService.currentLyricsVideoId == videoId
+    /// Whether a found sheet for the queue entry is on screen — whichever page of it is playing.
+    private func hasDisplayedLyrics(for identity: String) -> Bool {
+        guard let loadedVideoId = self.syncedLyricsService.currentLyricsVideoId else { return false }
+        return self.playerService.lyricsEntryId(for: loadedVideoId) == identity
             && self.syncedLyricsService.currentLyrics.isAvailable
     }
 
@@ -1513,7 +1589,12 @@ struct NowPlayingSidebarView: View {
         let duration = self.playerService.duration > 0
             ? self.playerService.duration
             : (self.playerService.currentTrack?.duration ?? 0)
-        return "\(videoId)|\(metadata.title)|\(metadata.artist)|\(Int(duration.rounded()))"
+        return LyricsSearchSignature.make(
+            videoId: videoId,
+            title: metadata.title,
+            artist: metadata.artist,
+            duration: duration
+        )
     }
 
     @MainActor
@@ -1549,7 +1630,7 @@ struct NowPlayingSidebarView: View {
         guard let track = self.playerService.currentTrack, track.videoId == videoId else { return }
         guard let metadata = self.playerService.lyricsSearchMetadata(for: videoId) else { return }
 
-        self.lastLoadedVideoId = videoId
+        self.lastLoadedIdentity = self.playerService.lyricsEntryId(for: videoId)
         self.lastLoadedSignature = self.lyricsSignature(for: videoId)
 
         let info = LyricsSearchInfo(

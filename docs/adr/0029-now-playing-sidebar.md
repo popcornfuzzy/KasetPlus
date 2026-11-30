@@ -208,12 +208,13 @@ The column's chrome is deliberately the album art, not a panel:
   at whatever was beneath it (the visual artifact was fixed long before the input block was).
   **No interactive view may occupy the backdrop band inside the column.**
 
-  The artwork itself is pulled up over the toolbar band by the inset the column measures
-  (`NowPlayingSidebarView.topInset`, the difference between the pane's top edge and its content's):
-  reaching the top edge is a *property of the artwork*, not of the page, so only the artwork ignores
-  the inset. The expanded pages start at the top of the column's content instead — their back control
-  and name are toolbar items in the band above the column, never inside it (see *The column's pages
-  have no header of their own*).
+  The media itself is pulled up over the toolbar band by the inset the column measures
+  (`NowPlayingSidebarView.topInset`, the difference between the pane's top edge and its content's), and
+  the overview's scroll view ignores the same inset so the rows it carries reach the window's top edge
+  too (ADR-0058): reaching the top edge is a *property of the media and of the surface the rows ride*,
+  not of the pages. The expanded pages start at the top of the column's content instead — their back
+  control and name are toolbar items in the band above the column, never inside it (see *The column's
+  pages have no header of their own*).
 - **The background is a blurred copy of the cover** (`NowPlayingSidebarBackground`), filling the whole
   column. A blur — rather than a palette extracted from the cover — keeps the image's structure, so
   the column reads as one surface made of the album instead of a picture on a flat tint. A gradient
@@ -230,6 +231,12 @@ The column's chrome is deliberately the album art, not a panel:
 
 - **Artwork, edge to edge.** The cover spans the full column width, flush with the top, with the
   track's animated canvas crossfading over it. No card, no inset, no corner radius.
+- **The cover is the column's backdrop.** The rows — title, lyric card, Up Next, and anything added
+  below them — scroll over it instead of being clipped under it, on a copy of the wash pinned to the
+  column that feathers in above its first row, so the cover's own fade carries on into it. The media's
+  controls are drawn in front of those rows, trimmed to the part of the cover the rows have not
+  reached, because a scroll view takes every click in its bounds. See
+  [ADR-0058](0058-now-playing-overview-scrolls-over-its-cover.md).
 - **Title and artist under the artwork**, directly on the sidebar's own background — not in a
   caption card. Both open a page and both keep the type they had: the title is the song's album (an
   album page is a `Playlist` page, the value the song menus' **Go to Album** pushes), and each credited

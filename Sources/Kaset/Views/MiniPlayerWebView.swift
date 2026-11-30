@@ -588,7 +588,7 @@ final class SingletonPlayerWebView {
         // viewport — and the video's layer — at that size and resizes both once layout arrives,
         // which paints the picture in a box that is not the surface yet (the black band around it
         // right after switching to the video). The host calls back on layout.
-        guard container.bounds.width >= 1, container.bounds.height >= 1 else { return }
+        guard PlayerWebViewHosting.canHold(container.bounds.size) else { return }
 
         guard PlayerSurfaceOwnership.mayHost(
             isExpanded: isExpanded,
@@ -639,13 +639,24 @@ final class SingletonPlayerWebView {
     private func rehomeWebViewAfterHostRemoval() {
         guard let webView else { return }
 
-        let candidates = self.hosts.map {
-            PlayerWebViewHosting.Candidate(isExpanded: $0.isExpanded, isInWindow: $0.container?.window != nil)
+        // A host SwiftUI has not laid out yet cannot hold the page: handing the WebView to a 0×0
+        // container builds its viewport at that size — the very thing `ensureInHierarchy` waits for
+        // a host's layout to avoid. That host mounts and lays out moments later, and its own layout
+        // callback is what puts the page there.
+        let sized = self.hosts.enumerated().filter { entry in
+            guard let container = entry.element.container else { return false }
+            return PlayerWebViewHosting.canHold(container.bounds.size)
         }
-        guard let index = PlayerWebViewHosting.preferredHost(candidates),
-              let target = self.hosts[index].container
+        let candidates = sized.map { entry in
+            PlayerWebViewHosting.Candidate(
+                isExpanded: entry.element.isExpanded,
+                isInWindow: entry.element.container?.window != nil
+            )
+        }
+        guard let chosen = PlayerWebViewHosting.preferredHost(candidates),
+              let target = sized[chosen].element.container
         else {
-            self.logger.info("Player host removed; no surviving host to hand the WebView to yet")
+            self.logger.info("Player host removed; no laid-out host to hand the WebView to yet")
             return
         }
 
@@ -656,7 +667,7 @@ final class SingletonPlayerWebView {
         target.addSubview(webView)
 
         let message = "Player host removed; WebView moved to a surviving host"
-            + " (expanded: \(self.hosts[index].isExpanded), inWindow: \(target.window != nil),"
+            + " (expanded: \(sized[chosen].element.isExpanded), inWindow: \(target.window != nil),"
             + " size: \(Int(target.bounds.width))x\(Int(target.bounds.height)))"
         self.logger.info("\(message, privacy: .public)")
     }
@@ -1152,7 +1163,10 @@ final class SingletonPlayerWebView {
                 ensureStyle();
                 ensureBlackout();
                 ensureHealing();
-                startTabAttempts();
+                // A surface showing artwork is hosted but not asking for the video: any tab attempt
+                // left from the video state stops here, before it can move the page onto a stream
+                // the app did not choose.
+                if (prefersVideo) { startTabAttempts(); } else { clearTabTimer(); }
 
                 // The picture and the page's own chrome never share the surface: the blackout
                 // stays up (and the next document covers itself, see `presentationCoverScript`)
@@ -1177,9 +1191,22 @@ final class SingletonPlayerWebView {
         }
     }
 
+    /// Whether a lyric surface has the high-frequency poll running.
+    ///
+    /// The poll is a timer inside the page, so it dies with its document: every page load — a track
+    /// change, a variant switch, a reload — leaves the new document without one. Until this flag
+    /// existed, the only thing that put it back was the lyric search that followed a new track, so a
+    /// variant switch (which keeps the sheet) left the karaoke following nothing until a surface was
+    /// re-created. Remembering the request on this side is what lets the next document be given the
+    /// poll back.
+    private(set) var isLyricsPollRequested = false
+
     /// Starts high frequency polling for synced lyrics
     func startLyricsPoll() {
-        self.webView?.evaluateJavaScript("if (window.startLyricsPoll) { window.startLyricsPoll(); }")
+        self.isLyricsPollRequested = true
+        self.webView?.evaluateJavaScript(
+            "window.__kasetLyricsPollRequested = true; if (window.startLyricsPoll) { window.startLyricsPoll(); }"
+        )
     }
 
     func sendCurrentLyricsTime() {
@@ -1188,7 +1215,26 @@ final class SingletonPlayerWebView {
 
     /// Stops high frequency polling for synced lyrics
     func stopLyricsPoll() {
-        self.webView?.evaluateJavaScript("if (window.stopLyricsPoll) { window.stopLyricsPoll(); }")
+        self.isLyricsPollRequested = false
+        self.webView?.evaluateJavaScript(
+            "window.__kasetLyricsPollRequested = false; if (window.stopLyricsPoll) { window.stopLyricsPoll(); }"
+        )
+    }
+
+    /// Gives a page that has just loaded the lyric poll a surface had running.
+    ///
+    /// See ``LyricsPollHandoff/pageLoadAction(isPollRequested:isWaitingForRestoredPosition:)`` for why a
+    /// page waiting for a variant switch's position is handed the request without being started: its
+    /// own restore is what starts it, from the position that belongs to the track.
+    func reapplyLyricsPoll(_ action: LyricsPollHandoff.PageLoadAction) {
+        switch action {
+        case .none:
+            return
+        case .startNow:
+            self.startLyricsPoll()
+        case .startWithRestoredPosition:
+            self.webView?.evaluateJavaScript("window.__kasetLyricsPollRequested = true;")
+        }
     }
 
     /// Updates runtime ad-blocking flag inside the persistent WebView without requiring a reload.
@@ -1319,7 +1365,13 @@ final class SingletonPlayerWebView {
         // Stop current playback first, then load new video. A playback load carries no preload hold:
         // this page is meant to play.
         webView.evaluateJavaScript("document.querySelector('video')?.pause()") { [weak self] _, _ in
-            guard let self, let webView = self.webView else { return }
+            // The pause is asynchronous. A newer track requested while it was in flight is the page
+            // this WebView must end on; loading the older track here is how a quick second click
+            // ended up playing the first one.
+            guard let self, let webView = self.webView,
+                  self.currentVideoId == videoId,
+                  self.page == .playback
+            else { return }
 
             // Set target volume BEFORE loading so it's ready when video element appears
             let setTargetScript = "window.__kasetTargetVolume = \(currentVolume);"
@@ -1618,6 +1670,34 @@ final class SingletonPlayerWebView {
                     DiagnosticsLogger.player.debug("Volume apply result: \(resultString)")
                 }
             }
+
+            // A pause asked for during the load belongs to this new document, which is where it can
+            // finally be applied; YouTube Music starts the track itself otherwise.
+            if self.playerService.pauseWhenPageReady {
+                SingletonPlayerWebView.shared.pauseWhenReady()
+            }
+
+            // The lyric poll is a timer inside the document that just went away, so a surface that
+            // had it must be given it back. A page about to be put back at the playing position is
+            // handed the request instead of the running poll: reporting that page's zero first would
+            // snap a sheet showing the same song back to its first line.
+            //
+            // Only a page Kaset is playing from has a position to follow: a shell or a page held
+            // silent for the next track is not the track on screen, and its samples are dropped by
+            // the message handler anyway, so a poll started there would run for nobody.
+            if SingletonPlayerWebView.shared.page.isAuthoritative {
+                let pendingVariantSeek = self.playerService.pendingPlaybackVariantSeek
+                SingletonPlayerWebView.shared.reapplyLyricsPoll(
+                    LyricsPollHandoff.pageLoadAction(
+                        isPollRequested: SingletonPlayerWebView.shared.isLyricsPollRequested,
+                        isWaitingForRestoredPosition: pendingVariantSeek != nil
+                    )
+                )
+            }
+
+            // A variant switch is a page load of the other upload; the position it was playing
+            // from belongs to the track, not to the upload.
+            self.playerService.applyPendingPlaybackVariantSeek()
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

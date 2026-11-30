@@ -14,6 +14,36 @@ import Foundation
 /// flag values directly: `showLyrics` and `showFullscreenNowPlaying` already hold their post-transition
 /// values by the time a disappearing view runs its teardown.
 enum LyricsPollHandoff {
+    /// What a page that has just loaded must do with the lyric poll.
+    enum PageLoadAction: Equatable {
+        /// No surface had the poll running; the new page must not start one.
+        case none
+        /// Start the poll now. The page is at the start of a track, which is where a new sheet begins,
+        /// so its own position is the one to follow.
+        case startNow
+        /// Hand the page the request but let its restored position start the poll.
+        ///
+        /// A variant switch is a page load of the other upload of the same song: the page begins at
+        /// zero and is put back where the track was a moment later. A poll started at the load would
+        /// report that zero first, and the karaoke clock treats a sample this far from its position as
+        /// a seek — so the sheet showing the same song would snap to its first line and back.
+        case startWithRestoredPosition
+    }
+
+    /// What a page that has just loaded must do about a poll a surface had running.
+    ///
+    /// - Parameters:
+    ///   - isPollRequested: whether a lyric surface had the poll running before the load.
+    ///   - isWaitingForRestoredPosition: whether this page load is a variant switch, whose own
+    ///     position restore begins playback where the other upload had got to.
+    static func pageLoadAction(
+        isPollRequested: Bool,
+        isWaitingForRestoredPosition: Bool
+    ) -> PageLoadAction {
+        guard isPollRequested else { return .none }
+        return isWaitingForRestoredPosition ? .startWithRestoredPosition : .startNow
+    }
+
     /// Whether a lyrics sheet must leave the poll running when it disappears.
     ///
     /// A sheet disappears for two reasons: the reader closed it, or the fullscreen view took over the

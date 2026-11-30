@@ -36,7 +36,10 @@ final class SongVariantMatcher {
     /// The result carries the video variant as `counterpart` (when known) so the PiP toggle
     /// can switch to it.
     func audioPreferred(_ song: Song) -> Song {
-        if song.isVideoVariant {
+        // A pairing already says which side is which: when the counterpart is the audio variant this
+        // entry is the video, even if its own type was missing from the page it came from.
+        let isVideo = song.isVideoVariant || song.counterpart.map { !$0.isVideoVariant } == true
+        if isVideo {
             // A wrapper may already carry the song as its counterpart.
             if let counterpart = song.counterpart, !counterpart.isVideoVariant {
                 return counterpart.asSong.paired(with: song)
@@ -153,7 +156,11 @@ final class SongVariantMatcher {
         let targetTitle = Self.normalizedTitle(target.title)
         guard !targetTitle.isEmpty else { return nil }
 
-        let targetArtists = Set(target.artists.map { Self.normalizedArtist($0.name) }.filter { !$0.isEmpty })
+        let targetArtistNames = target.artists.map { Self.normalizedArtist($0.name) }.filter { !$0.isEmpty }
+        let targetArtists = Set(targetArtistNames)
+        // YouTube Music titles many music videos "Artist – Song" while the song-only row is just
+        // "Song"; scoring the credit as part of the title made the song and its own video differ.
+        let targetCore = Self.strippingArtistPrefix(targetTitle, artistNames: targetArtistNames)
 
         var best: Song?
         var bestScore = 0.0
@@ -161,20 +168,22 @@ final class SongVariantMatcher {
         for candidate in candidates {
             guard candidate.videoId != target.videoId, !candidate.isVideoVariant else { continue }
 
-            let candidateTitle = Self.normalizedTitle(candidate.title)
+            let candidateArtistNames = candidate.artists.map { Self.normalizedArtist($0.name) }.filter { !$0.isEmpty }
+            let candidateCore = Self.strippingArtistPrefix(
+                Self.normalizedTitle(candidate.title), artistNames: candidateArtistNames)
             var score = 0.0
 
-            if candidateTitle == targetTitle {
+            if candidateCore == targetCore {
                 score += 0.55
-            } else if !candidateTitle.isEmpty,
-                      candidateTitle.contains(targetTitle) || targetTitle.contains(candidateTitle)
+            } else if !candidateCore.isEmpty,
+                      candidateCore.contains(targetCore) || targetCore.contains(candidateCore)
             {
                 score += 0.25
             } else {
                 continue
             }
 
-            let candidateArtists = Set(candidate.artists.map { Self.normalizedArtist($0.name) }.filter { !$0.isEmpty })
+            let candidateArtists = Set(candidateArtistNames)
             if !targetArtists.isEmpty, !candidateArtists.isEmpty {
                 if candidateArtists == targetArtists {
                     score += 0.25
@@ -192,7 +201,10 @@ final class SongVariantMatcher {
                     score += 0.2
                 } else if delta <= 6 {
                     score += 0.1
-                } else {
+                } else if !(target.isVideoVariant && candidateDuration < targetDuration) {
+                    // A music video runs longer than its song (intro, outro, credits), so the shorter
+                    // candidate is the pairing that is expected, not evidence against it. A candidate
+                    // that runs *longer* than the video is still a different cut.
                     score -= 0.15
                 }
             }
@@ -220,6 +232,19 @@ final class SongVariantMatcher {
         )
         text = text.replacingOccurrences(of: #"[^a-z0-9]+"#, with: " ", options: .regularExpression)
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Drops a leading artist credit from a normalized title.
+    ///
+    /// Both sides are already normalized to alphanumeric tokens, so the credit is a plain prefix:
+    /// "2charm making out" becomes "making out" for the artist "2charm". A title that is only the
+    /// artist's name is left alone.
+    static func strippingArtistPrefix(_ title: String, artistNames: [String]) -> String {
+        for artist in artistNames where !artist.isEmpty {
+            guard title != artist, title.hasPrefix(artist + " ") else { continue }
+            return String(title.dropFirst(artist.count + 1))
+        }
+        return title
     }
 
     /// Normalizes an artist name for comparison.
