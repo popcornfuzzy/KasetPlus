@@ -41,7 +41,22 @@ final class MainThreadStallReporter: @unchecked Sendable {
 
     private init() {}
 
+    /// Whether stall reporting is enabled in this build/session.
+    /// Enabled by default in DEBUG builds; opt-in in Release via `KASET_STALL_REPORTER=1`
+    /// or `defaults write com.popcornfuzzy.Kaset enableMainThreadStallReporter -bool true`
+    /// so release builds avoid waking the CPU and MainActor every 150 ms while idle.
+    private static var isEnabled: Bool {
+        #if DEBUG
+            return true
+        #else
+            return ProcessInfo.processInfo.environment["KASET_STALL_REPORTER"] == "1"
+                || UserDefaults.standard.bool(forKey: "enableMainThreadStallReporter")
+        #endif
+    }
+
     func start() {
+        guard Self.isEnabled else { return }
+
         self.lock.lock()
         guard !self.isRunning else {
             self.lock.unlock()
@@ -67,9 +82,16 @@ final class MainThreadStallReporter: @unchecked Sendable {
     /// actor — deliberately not a log line: the freeze being measured is the reason its own log line
     /// would not arrive.
     func note(_ step: @autoclosure () -> String) {
-        let step = step()
         self.lock.lock()
-        self.lastStep = step
+        guard self.isRunning else {
+            self.lock.unlock()
+            return
+        }
+        self.lock.unlock()
+
+        let resolvedStep = step()
+        self.lock.lock()
+        self.lastStep = resolvedStep
         self.lock.unlock()
     }
 
@@ -93,12 +115,8 @@ final class MainThreadStallReporter: @unchecked Sendable {
     /// mode is not registered for are the ones that never happen. Measured in stretches, so a mode the app
     /// legitimately enters for a fraction of a second is not reported.
     private func reportIfRunLoopIsParked() {
-        let mode = CFRunLoopCopyCurrentMode(CFRunLoopGetMain())
-            .map { String(describing: $0) } ?? "none"
-        // `String(describing:)` of a runloop mode reads `CFRunLoopMode(rawValue: kCFRunLoopDefaultMode)`, so
-        // this is a containment test rather than a suffix one.
-        let isDefault = mode.contains("DefaultMode") || mode == "none"
-        let now = Date()
+        let currentMode = CFRunLoopCopyCurrentMode(CFRunLoopGetMain())
+        let isDefault = currentMode == nil || currentMode == CFRunLoopMode.defaultMode
 
         self.lock.lock()
         guard !isDefault else {
@@ -107,6 +125,8 @@ final class MainThreadStallReporter: @unchecked Sendable {
             self.lock.unlock()
             return
         }
+        let mode = currentMode.map { String(describing: $0) } ?? "none"
+        let now = Date()
         // A different mode is a different stretch, not a longer one.
         if self.offDefaultModeName != mode {
             self.offDefaultModeSince = now

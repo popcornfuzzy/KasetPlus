@@ -66,20 +66,25 @@ struct LyricsCacheStore: Sendable {
         let url = self.fileURL(for: videoId)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
 
+        let data: Data
         do {
-            let data = try Data(contentsOf: url)
+            data = try Data(contentsOf: url)
+        } catch {
+            self.logger.error("Failed to load cached lyrics for \(videoId): \(error.localizedDescription)")
+            return nil
+        }
+
+        do {
             let file = try JSONDecoder().decode(CacheFile.self, from: data)
             guard file.version == Self.schemaVersion else { return nil }
             if let searchText, file.searchText != searchText { return nil }
             return file.result
         } catch {
             // A readable file in the pre-versioned format is also stale.
-            if let data = try? Data(contentsOf: url),
-               (try? JSONDecoder().decode(LyricResult.self, from: data)) != nil
-            {
+            if (try? JSONDecoder().decode(LyricResult.self, from: data)) != nil {
                 return nil
             }
-            self.logger.error("Failed to load cached lyrics for \\(videoId): \\(error.localizedDescription)")
+            self.logger.error("Failed to load cached lyrics for \(videoId): \(error.localizedDescription)")
             return nil
         }
     }
@@ -93,7 +98,7 @@ struct LyricsCacheStore: Sendable {
             try data.write(to: self.fileURL(for: videoId), options: .atomic)
             return true
         } catch {
-            self.logger.error("Failed to save cached lyrics for \\(videoId): \\(error.localizedDescription)")
+            self.logger.error("Failed to save cached lyrics for \(videoId): \(error.localizedDescription)")
             return false
         }
     }
@@ -177,29 +182,34 @@ struct LyricsCacheStore: Sendable {
             // Only clean up when every entry mapped and was written successfully.
             guard unmapped == 0, migrated == legacy.entries.count else {
                 self.logger.error(
-                    "Legacy lyrics cache migration incomplete: wrote \\(migrated) of \\(legacy.entries.count) entries"
+                    "Legacy lyrics cache migration incomplete: wrote \(migrated) of \(legacy.entries.count) entries"
                 )
                 return migrated
             }
 
             try FileManager.default.removeItem(at: legacyFileURL)
-            self.logger.info("Migrated \\(migrated) cached lyrics from legacy single-file cache")
+            self.logger.info("Migrated \(migrated) cached lyrics from legacy single-file cache")
             return migrated
         } catch {
-            self.logger.error("Failed to migrate legacy lyrics cache: \\(error.localizedDescription)")
+            self.logger.error("Failed to migrate legacy lyrics cache: \(error.localizedDescription)")
             return 0
         }
     }
 
     // MARK: - Helpers
 
+    private static let allowedFileNameScalars = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+
     /// Sanitizes a video ID for use as a file name.
     static func safeFileName(for videoId: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        let sanitized = videoId.unicodeScalars.map { scalar -> String in
-            allowed.contains(scalar) ? String(scalar) : "_"
-        }.joined()
-        return sanitized.isEmpty ? "unknown" : sanitized
+        guard !videoId.isEmpty else { return "unknown" }
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(videoId.unicodeScalars.count)
+        let underscore: UnicodeScalar = "_"
+        for scalar in videoId.unicodeScalars {
+            scalars.append(Self.allowedFileNameScalars.contains(scalar) ? scalar : underscore)
+        }
+        return String(scalars)
     }
 
     static func defaultDirectory() -> URL {

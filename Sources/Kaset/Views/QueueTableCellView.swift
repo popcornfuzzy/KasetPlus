@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 // MARK: - QueueCellActions
@@ -465,21 +466,32 @@ class QueueSectionHeaderCellView: NSView {
 
 @available(macOS 26.0, *)
 class WaveformView: NSView {
+    private static let barCount = 3
+    private static let barWidth: CGFloat = 3
+    private static let barSpacing: CGFloat = 2
+    private static let idleBarHeight: CGFloat = 8
+    private static let animationKey = "kaset.waveform.height"
+    private static let barDurations: [CFTimeInterval] = [0.42, 0.54, 0.34]
+    private static let barMaxHeights: [CGFloat] = [12, 14, 10]
+    private static let barPhaseOffsets: [CFTimeInterval] = [0.0, 0.16, 0.28]
+
     var isAnimating: Bool = false {
         didSet {
+            guard self.isAnimating != oldValue else { return }
             self.updateAnimation()
         }
     }
 
     var tintColor: NSColor = .systemRed {
         didSet {
-            layer?.sublayers?.forEach { $0.backgroundColor = self.tintColor.cgColor }
+            let cgColor = self.tintColor.cgColor
+            for bar in self.bars {
+                bar.backgroundColor = cgColor
+            }
         }
     }
 
-    private var timer: Timer?
     private var bars: [CALayer] = []
-    private var startTime: CFTimeInterval = 0
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -492,86 +504,88 @@ class WaveformView: NSView {
     }
 
     private func setupBars() {
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
+        self.wantsLayer = true
+        self.layer?.backgroundColor = NSColor.clear.cgColor
 
-        // Create 3 bars for the waveform
-        let barWidth: CGFloat = 3
-        let barSpacing: CGFloat = 2
-        let totalWidth = CGFloat(3) * barWidth + CGFloat(2) * barSpacing
-        let startX = (bounds.width - totalWidth) / 2
-
-        for i in 0 ..< 3 {
+        for _ in 0 ..< Self.barCount {
             let bar = CALayer()
             bar.backgroundColor = self.tintColor.cgColor
             bar.cornerRadius = 1
-            bar.frame = NSRect(
-                x: startX + CGFloat(i) * (barWidth + barSpacing),
-                y: bounds.height / 2 - 4,
-                width: barWidth,
-                height: 8
-            )
-            layer?.addSublayer(bar)
+            bar.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            self.layer?.addSublayer(bar)
             self.bars.append(bar)
         }
+        self.positionBars()
     }
 
-    private func updateAnimation() {
-        if self.isAnimating {
+    override func layout() {
+        super.layout()
+        self.positionBars()
+        if self.isAnimating, self.window != nil {
             self.startAnimation()
-        } else {
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if self.window == nil {
             self.stopAnimation()
-            // Reset to static middle position
-            for bar in self.bars {
-                bar.frame.size.height = 8
-                bar.frame.origin.y = (bounds.height - 8) / 2
-            }
+        } else if self.isAnimating {
+            self.startAnimation()
         }
     }
 
-    private func startAnimation() {
-        guard timer == nil else { return }
-
-        self.startTime = CACurrentMediaTime()
-
-        // Use Timer for 30fps animation - simpler and safer than CVDisplayLink
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.updateBars()
-            }
-        }
-        // Add to common run loop modes to ensure it runs during tracking/dragging
-        if let timer {
-            RunLoop.current.add(timer, forMode: .common)
-        }
-    }
-
-    private func stopAnimation() {
-        self.timer?.invalidate()
-        self.timer = nil
-    }
-
-    private func updateBars() {
-        guard self.isAnimating else { return }
-
-        let elapsed = CACurrentMediaTime() - self.startTime
-        let barHeights: [CGFloat] = [
-            4 + 8 * CGFloat(abs(sin(elapsed * 4))),
-            4 + 10 * CGFloat(abs(sin(elapsed * 3 + 1))),
-            4 + 6 * CGFloat(abs(sin(elapsed * 5 + 2))),
-        ]
+    private func positionBars() {
+        let totalWidth = CGFloat(Self.barCount) * Self.barWidth + CGFloat(Self.barCount - 1) * Self.barSpacing
+        let startX = (self.bounds.width - totalWidth) / 2
+        let midY = self.bounds.height / 2
+        let clampedIdle = min(Self.idleBarHeight, max(4, self.bounds.height))
 
         CATransaction.begin()
-        CATransaction.setDisableActions(true) // Disable implicit animations
+        CATransaction.setDisableActions(true)
         for (i, bar) in self.bars.enumerated() {
-            let height = min(barHeights[i], bounds.height)
-            bar.frame.size.height = height
-            bar.frame.origin.y = (bounds.height - height) / 2
+            let centerX = startX + CGFloat(i) * (Self.barWidth + Self.barSpacing) + Self.barWidth / 2
+            bar.position = CGPoint(x: centerX, y: midY)
+            bar.bounds = CGRect(x: 0, y: 0, width: Self.barWidth, height: clampedIdle)
         }
         CATransaction.commit()
     }
 
-    deinit {
-        self.stopAnimation()
+    private func updateAnimation() {
+        if self.isAnimating, self.window != nil {
+            self.startAnimation()
+        } else {
+            self.stopAnimation()
+        }
+    }
+
+    private func startAnimation() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            self.stopAnimation()
+            return
+        }
+
+        let maxAllowedHeight = max(4, self.bounds.height > 0 ? self.bounds.height : 14)
+        let timing = CAMediaTimingFunction(name: .easeInEaseOut)
+
+        for (i, bar) in self.bars.enumerated() {
+            let animation = CABasicAnimation(keyPath: "bounds.size.height")
+            animation.fromValue = CGFloat(4)
+            animation.toValue = min(Self.barMaxHeights[i], maxAllowedHeight)
+            animation.duration = Self.barDurations[i]
+            animation.autoreverses = true
+            animation.repeatCount = .infinity
+            animation.timingFunction = timing
+            animation.timeOffset = Self.barPhaseOffsets[i]
+            animation.isRemovedOnCompletion = false
+            bar.add(animation, forKey: Self.animationKey)
+        }
+    }
+
+    private func stopAnimation() {
+        for bar in self.bars {
+            bar.removeAnimation(forKey: Self.animationKey)
+        }
+        self.positionBars()
     }
 }

@@ -298,14 +298,14 @@ private actor APICacheDiskStore {
               files.count > Self.maxEntries
         else { return }
 
-        let ordered = files.sorted { lhs, rhs in
-            let lhsDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let rhsDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            return lhsDate < rhsDate
+        let datedFiles = files.map { file in
+            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return (url: file, modified: modified)
         }
+        let ordered = datedFiles.sorted { $0.modified < $1.modified }
 
-        for file in ordered.prefix(ordered.count - Self.maxEntries) {
-            try? self.fileManager.removeItem(at: file)
+        for entry in ordered.prefix(ordered.count - Self.maxEntries) {
+            try? self.fileManager.removeItem(at: entry.url)
         }
     }
 }

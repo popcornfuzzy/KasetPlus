@@ -19,6 +19,9 @@ KASET_SU_FEED_URL_EXPORTED="${KASET_SU_FEED_URL:-}"
 APP_IDENTITY_EXPORTED="${APP_IDENTITY:-}"
 ARCHES_EXPORTED="${ARCHES:-}"
 SPARKLE_PUBLIC_KEY_EXPORTED="${SPARKLE_PUBLIC_KEY:-}"
+KASET_LTO_EXPORTED="${KASET_LTO:-}"
+KASET_STRIP_BINARIES_EXPORTED="${KASET_STRIP_BINARIES:-}"
+KASET_SAVE_DSYM_EXPORTED="${KASET_SAVE_DSYM:-}"
 
 # Load optional local environment overrides (kept out of git).
 if [[ -f "$ROOT/Scripts/.env" ]]; then
@@ -34,12 +37,87 @@ if [[ -n "$KASET_SU_FEED_URL_EXPORTED" ]]; then KASET_SU_FEED_URL="$KASET_SU_FEE
 if [[ -n "$APP_IDENTITY_EXPORTED" ]]; then APP_IDENTITY="$APP_IDENTITY_EXPORTED"; fi
 if [[ -n "$ARCHES_EXPORTED" ]]; then ARCHES="$ARCHES_EXPORTED"; fi
 if [[ -n "$SPARKLE_PUBLIC_KEY_EXPORTED" ]]; then SPARKLE_PUBLIC_KEY="$SPARKLE_PUBLIC_KEY_EXPORTED"; fi
+if [[ -n "$KASET_LTO_EXPORTED" ]]; then KASET_LTO="$KASET_LTO_EXPORTED"; fi
+if [[ -n "$KASET_STRIP_BINARIES_EXPORTED" ]]; then KASET_STRIP_BINARIES="$KASET_STRIP_BINARIES_EXPORTED"; fi
+if [[ -n "$KASET_SAVE_DSYM_EXPORTED" ]]; then KASET_SAVE_DSYM="$KASET_SAVE_DSYM_EXPORTED"; fi
 
 # Load version info
 source "$ROOT/version.env"
 
+# Parse optional flags while preserving positional `[release|debug]` compatibility.
+CONF="release"
+CONF_SET=0
+ENABLE_LTO="${KASET_LTO:-0}"
+STRIP_BINARIES="${KASET_STRIP_BINARIES:-1}"
+SAVE_DSYM="${KASET_SAVE_DSYM:-0}"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    release|debug)
+      CONF="$1"
+      CONF_SET=1
+      shift
+      ;;
+    --universal)
+      ARCHES="arm64 x86_64"
+      shift
+      ;;
+    --arch)
+      if [[ $# -lt 2 ]]; then
+        echo "ERROR: --arch requires a value (e.g., arm64, x86_64, or \"arm64 x86_64\")." >&2
+        exit 64
+      fi
+      ARCHES="$2"
+      shift 2
+      ;;
+    --signing)
+      if [[ $# -lt 2 ]]; then
+        echo "ERROR: --signing requires a value (adhoc, dev, or identity)." >&2
+        exit 64
+      fi
+      KASET_SIGNING="$2"
+      shift 2
+      ;;
+    --lto)
+      ENABLE_LTO=1
+      shift
+      ;;
+    --no-strip)
+      STRIP_BINARIES=0
+      shift
+      ;;
+    --save-dsym)
+      SAVE_DSYM=1
+      shift
+      ;;
+    -h|--help)
+      cat <<'USAGE'
+Usage: Scripts/build-app.sh [release|debug] [options]
+
+Options:
+  --arch <arches>     Target architecture(s), e.g. "arm64" or "arm64 x86_64" (default: host arch, arm64 on Apple Silicon)
+  --universal         Build a universal binary (arm64 + x86_64)
+  --signing <mode>    Signing mode: adhoc, dev (default), or identity
+  --lto               Enable ThinLTO (-Xswiftc -lto=llvm-thin) for release builds
+  --no-strip          Skip stripping local/debug symbols from release binaries
+  --save-dsym         Extract .dSYM bundles into .build/app/dSYMs before stripping
+USAGE
+      exit 0
+      ;;
+    *)
+      if [[ "$CONF_SET" == "0" ]]; then
+        CONF="$1"
+        CONF_SET=1
+        shift
+      else
+        echo "ERROR: Unknown argument: $1" >&2
+        exit 64
+      fi
+      ;;
+  esac
+done
+
 # Configuration
-CONF=${1:-release}
 SIGNING_MODE=${KASET_SIGNING:-dev}
 APP_NAME="Kaset"
 # The one identifier Kaset ships under, and the only correct value for a build anyone
@@ -67,7 +145,7 @@ SU_PUBLIC_ED_KEY="${SPARKLE_PUBLIC_KEY:-o1vx9iHiGFhq2hdvof0Zv1pxf3uQSBxwSCW4WBDk
 BUILD_DIR="$ROOT/.build/app"
 APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
 
-# Build for host architecture by default; allow overriding via ARCHES (e.g., "arm64 x86_64" for universal).
+# Build for host architecture by default (arm64 on Apple Silicon); allow overriding via ARCHES or --universal.
 ARCH_LIST=( ${ARCHES:-} )
 if [[ ${#ARCH_LIST[@]} -eq 0 ]]; then
   HOST_ARCH=$(uname -m)
@@ -78,16 +156,47 @@ if [[ ${#ARCH_LIST[@]} -eq 0 ]]; then
   esac
 fi
 
+SWIFT_BUILD_EXTRA_ARGS=()
+if [[ "$CONF" == "release" ]]; then
+  # Dead-strip unreferenced functions and data sections at link time.
+  SWIFT_BUILD_EXTRA_ARGS+=(-Xlinker -dead_strip)
+  if [[ "$ENABLE_LTO" == "1" ]]; then
+    SWIFT_BUILD_EXTRA_ARGS+=(-Xswiftc -lto=llvm-thin)
+  fi
+fi
+
 echo "🔨 Building $APP_NAME ($CONF) for ${ARCH_LIST[*]}..."
+if [[ "$CONF" == "release" ]]; then
+  echo "   Optimizations: dead_strip=on, lto=$([[ "$ENABLE_LTO" == "1" ]] && echo "thin" || echo "off"), strip=$([[ "$STRIP_BINARIES" == "1" ]] && echo "on" || echo "off")"
+fi
 
 # Clean previous build
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
 
-# Build for each architecture
+# Build only the packaged app products (skips compiling the standalone api-explorer CLI).
+# Cache SwiftPM bin paths per architecture in the parent shell (Bash 3.2 compatible).
+BIN_DIR_ARM64=""
+BIN_DIR_X86_64=""
+BIN_DIR_OTHER=""
+BIN_DIR_OTHER_ARCH=""
+
 for ARCH in "${ARCH_LIST[@]}"; do
-  echo "  → Building for $ARCH..."
-  swift build -c "$CONF" --arch "$ARCH"
+  echo "  → Building Kaset and KasetPresenceBridge for $ARCH..."
+  swift build -c "$CONF" --arch "$ARCH" --product "$APP_NAME" \
+    ${SWIFT_BUILD_EXTRA_ARGS[@]+"${SWIFT_BUILD_EXTRA_ARGS[@]}"}
+  swift build -c "$CONF" --arch "$ARCH" --product KasetPresenceBridge \
+    ${SWIFT_BUILD_EXTRA_ARGS[@]+"${SWIFT_BUILD_EXTRA_ARGS[@]}"}
+
+  ARCH_BIN_DIR=$(swift build -c "$CONF" --arch "$ARCH" --show-bin-path | tail -n 1)
+  case "$ARCH" in
+    arm64) BIN_DIR_ARM64="$ARCH_BIN_DIR" ;;
+    x86_64) BIN_DIR_X86_64="$ARCH_BIN_DIR" ;;
+    *)
+      BIN_DIR_OTHER_ARCH="$ARCH"
+      BIN_DIR_OTHER="$ARCH_BIN_DIR"
+      ;;
+  esac
 done
 
 # Create app bundle structure
@@ -96,15 +205,33 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS"
 mkdir -p "$APP_BUNDLE/Contents/Resources"
 mkdir -p "$APP_BUNDLE/Contents/Frameworks"
 
+build_bin_dir() {
+  local arch="$1"
+  local cached=""
+  case "$arch" in
+    arm64) cached="$BIN_DIR_ARM64" ;;
+    x86_64) cached="$BIN_DIR_X86_64" ;;
+    *)
+      if [[ "$arch" == "$BIN_DIR_OTHER_ARCH" ]]; then
+        cached="$BIN_DIR_OTHER"
+      fi
+      ;;
+  esac
+  if [[ -n "$cached" ]]; then
+    echo "$cached"
+    return 0
+  fi
+
+  # Fallback if called for an uncached architecture.
+  swift build -c "$CONF" --arch "$arch" --show-bin-path | tail -n 1
+}
+
 # Build path helper
 build_product_path() {
   local name="$1"
   local arch="$2"
-  # Ask SwiftPM where it actually put the product rather than guessing a layout.
-  # The classic `.build/<arch>-apple-macosx/<conf>/` directory outlives the build
-  # system that wrote it, so reading it can silently package a stale binary.
   local bin_dir
-  bin_dir=$(swift build -c "$CONF" --arch "$arch" --show-bin-path | tail -n 1)
+  bin_dir=$(build_bin_dir "$arch")
   echo "${bin_dir}/${name}"
 }
 
@@ -133,6 +260,28 @@ compile_asset_catalog() {
   fi
 }
 
+# Strip debug and non-global symbols from release Mach-O executables before signing.
+strip_release_binary() {
+  local binary="$1"
+  local name="$2"
+  [[ "$CONF" == "release" && "$STRIP_BINARIES" == "1" ]] || return 0
+
+  if [[ "$SAVE_DSYM" == "1" ]] && command -v dsymutil &>/dev/null; then
+    mkdir -p "$BUILD_DIR/dSYMs"
+    dsymutil "$binary" -o "$BUILD_DIR/dSYMs/${name}.dSYM" 2>/dev/null || true
+  fi
+
+  if command -v strip &>/dev/null; then
+    local before_size after_size
+    before_size=$(stat -f%z "$binary" 2>/dev/null || echo 0)
+    strip -S -x "$binary"
+    after_size=$(stat -f%z "$binary" 2>/dev/null || echo 0)
+    if [[ "$before_size" -gt 0 && "$after_size" -gt 0 ]]; then
+      echo "  → Stripped ${name}: $((before_size / 1024)) KB → $((after_size / 1024)) KB"
+    fi
+  fi
+}
+
 # Install binary (handles universal builds)
 install_binary() {
   local name="$1"
@@ -154,6 +303,7 @@ install_binary() {
   fi
   chmod +x "$dest"
   verify_binary_arches "$dest" "${ARCH_LIST[@]}"
+  strip_release_binary "$dest" "$name"
 }
 
 # Copy executable
@@ -319,15 +469,53 @@ if [[ -f "$SDEF_PATH" ]]; then
   cp "$SDEF_PATH" "$APP_BUNDLE/Contents/Resources/Kaset.sdef"
 fi
 
-# Copy app icon (.icon bundle for macOS 26+ Liquid Glass, .icns as fallback)
-ICON_SOURCE="$ROOT/Sources/Kaset/Resources/kaset.png"
-if [[ -d "$ICON_SOURCE" ]]; then
-  echo "🎨 Copying app icon..."
-  cp -R "$ICON_SOURCE" "$APP_BUNDLE/Contents/Resources/kaset.png"
+# Copy or generate app icon (.icon bundle for macOS 26+ Liquid Glass, .icns for CFBundleIconFile).
+# Info.plist sets CFBundleIconFile=kaset, which LaunchServices resolves to kaset.icns (not kaset.png).
+ICON_BUNDLE_SOURCE="$ROOT/Sources/Kaset/Resources/kaset.icon"
+ICNS_SOURCE="$ROOT/Sources/Kaset/Resources/kaset.icns"
+PNG_ICON_SOURCE="$ROOT/Sources/Kaset/Resources/kaset.png"
+
+generate_icns_from_png() {
+  local src_png="$1"
+  local dest_icns="$2"
+  command -v sips &>/dev/null && command -v iconutil &>/dev/null || return 1
+
+  local tmp_dir iconset_dir
+  tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/kaset-icon.XXXXXX")
+  iconset_dir="$tmp_dir/kaset.iconset"
+  mkdir -p "$iconset_dir"
+
+  local sizes="16 32 128 256 512"
+  for sz in $sizes; do
+    local sz2x=$((sz * 2))
+    sips -z "$sz" "$sz" "$src_png" --out "$iconset_dir/icon_${sz}x${sz}.png" >/dev/null 2>&1 || { rm -rf "$tmp_dir"; return 1; }
+    sips -z "$sz2x" "$sz2x" "$src_png" --out "$iconset_dir/icon_${sz}x${sz}@2x.png" >/dev/null 2>&1 || { rm -rf "$tmp_dir"; return 1; }
+  done
+
+  if iconutil -c icns "$iconset_dir" -o "$dest_icns" >/dev/null 2>&1; then
+    rm -rf "$tmp_dir"
+    return 0
+  fi
+
+  rm -rf "$tmp_dir"
+  return 1
+}
+
+if [[ -d "$ICON_BUNDLE_SOURCE" ]]; then
+  echo "🎨 Copying Liquid Glass .icon bundle..."
+  cp -R "$ICON_BUNDLE_SOURCE" "$APP_BUNDLE/Contents/Resources/kaset.icon"
 fi
-ICNS_PATH="$ROOT/Sources/Kaset/Resources/kaset.png"
-if [[ -f "$ICNS_PATH" ]]; then
-  cp "$ICNS_PATH" "$APP_BUNDLE/Contents/Resources/kaset.png"
+
+if [[ -f "$ICNS_SOURCE" ]]; then
+  echo "🎨 Copying app icon (kaset.icns)..."
+  cp "$ICNS_SOURCE" "$APP_BUNDLE/Contents/Resources/kaset.icns"
+elif [[ -f "$PNG_ICON_SOURCE" ]]; then
+  if generate_icns_from_png "$PNG_ICON_SOURCE" "$APP_BUNDLE/Contents/Resources/kaset.icns"; then
+    echo "🎨 Generated multi-resolution kaset.icns from kaset.png"
+  else
+    echo "WARN: iconutil/sips unavailable; falling back to kaset.png"
+    cp "$PNG_ICON_SOURCE" "$APP_BUNDLE/Contents/Resources/kaset.png"
+  fi
 fi
 
 # Compile asset catalog if actool is available
@@ -381,6 +569,10 @@ if [[ ${#SWIFTPM_BUNDLES[@]} -gt 0 ]]; then
       if [[ -d "$resources_root/Assets.xcassets" ]] && command -v actool &>/dev/null; then
         echo "    ↳ Compiling bundle asset catalog"
         compile_asset_catalog "$resources_root/Assets.xcassets" "$resources_root"
+        # Prune uncompiled source catalog once Assets.car has been generated.
+        if [[ -f "$resources_root/Assets.car" ]]; then
+          rm -rf "$resources_root/Assets.xcassets"
+        fi
         break
       fi
     done
@@ -422,7 +614,7 @@ if [[ "$SIGNING_MODE" == "adhoc" ]]; then
   APP_HARDENED_RUNTIME=0
 elif [[ "$SIGNING_MODE" == "dev" ]]; then
   # Use Apple Development certificate
-  CODESIGN_HASH=$(security find-identity -v -p codesigning | grep "Apple Development" | head -1 | awk '{print $2}')
+  CODESIGN_HASH=$(security find-identity -v -p codesigning | grep "Apple Development" | head -1 | awk '{print $2}' || true)
   if [[ -z "$CODESIGN_HASH" ]]; then
     echo "WARN: No Apple Development certificate found. Falling back to ad-hoc signing."
     SIGNING_IDENTITY="-"
@@ -528,9 +720,11 @@ else
   codesign "${APP_CODESIGN_ARGS[@]}" "$APP_BUNDLE"
 fi
 
+APP_SIZE=$(du -sh "$APP_BUNDLE" 2>/dev/null | awk '{print $1}' || echo "unknown")
+
 echo ""
 echo "✅ Build complete!"
-echo "📍 App location: $APP_BUNDLE"
+echo "📍 App location: $APP_BUNDLE ($APP_SIZE)"
 echo "   Version: ${MARKETING_VERSION} (${BUILD_NUMBER})"
 echo "   Commit:  ${GIT_COMMIT}"
 echo "   Arches:  ${ARCH_LIST[*]}"

@@ -1,19 +1,12 @@
 import AppKit
 import CoreGraphics
+import ImageIO
 import SwiftUI
 
 /// Extracts dominant colors from images for UI accent backgrounds.
 enum ColorExtractor {
-    /// Represents a weighted color sample for averaging.
-    private struct WeightedColor {
-        let red: CGFloat
-        let green: CGFloat
-        let blue: CGFloat
-        let weight: CGFloat
-    }
-
     /// Represents extracted color palette from an image.
-    struct ColorPalette: Equatable {
+    struct ColorPalette: Equatable, Sendable {
         /// Dark mode primary color (darker, saturated).
         let primary: Color
         /// Dark mode secondary color (even darker).
@@ -30,14 +23,16 @@ enum ColorExtractor {
     }
 
     /// Extracts a color palette from an NSImage.
-    /// Uses k-means clustering on downsampled image for performance.
     /// - Parameter image: The source image.
     /// - Returns: A ColorPalette with primary and secondary colors.
     static func extractPalette(from image: NSImage) -> ColorPalette {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return .default
         }
+        return Self.extractPalette(from: cgImage)
+    }
 
+    private static func extractPalette(from cgImage: CGImage) -> ColorPalette {
         // Downsample for performance (8x8 is enough for dominant color)
         let sampleSize = 8
         guard let context = createBitmapContext(width: sampleSize, height: sampleSize) else {
@@ -51,44 +46,44 @@ enum ColorExtractor {
             return .default
         }
 
-        let pointer = data.bindMemory(to: UInt8.self, capacity: sampleSize * sampleSize * 4)
-        var colors: [WeightedColor] = []
+        let pixelCount = sampleSize * sampleSize
+        let pointer = data.bindMemory(to: UInt8.self, capacity: pixelCount * 4)
 
-        // Sample pixels
-        for yCoord in 0 ..< sampleSize {
-            for xCoord in 0 ..< sampleSize {
-                let offset = (yCoord * sampleSize + xCoord) * 4
-                let red = CGFloat(pointer[offset]) / 255.0
-                let green = CGFloat(pointer[offset + 1]) / 255.0
-                let blue = CGFloat(pointer[offset + 2]) / 255.0
+        var totalWeight: CGFloat = 0
+        var weightedR: CGFloat = 0
+        var weightedG: CGFloat = 0
+        var weightedB: CGFloat = 0
 
-                // Weight by saturation and avoid near-black/white pixels
-                let maxC = max(red, green, blue)
-                let minC = min(red, green, blue)
+        // Single-pass weighted average without intermediate array allocation
+        for index in 0 ..< pixelCount {
+            let offset = index * 4
+            let red = CGFloat(pointer[offset]) / 255.0
+            let green = CGFloat(pointer[offset + 1]) / 255.0
+            let blue = CGFloat(pointer[offset + 2]) / 255.0
+
+            // Weight by saturation and avoid near-black/white pixels
+            let maxC = max(red, green, blue)
+            let minC = min(red, green, blue)
+            let brightness = maxC
+
+            // Skip very dark or very light pixels
+            if brightness > 0.1, brightness < 0.95 {
                 let saturation = maxC > 0 ? (maxC - minC) / maxC : 0
-                let brightness = maxC
-
-                // Skip very dark or very light pixels
-                if brightness > 0.1, brightness < 0.95 {
-                    let weight = saturation * 0.7 + 0.3
-                    colors.append(WeightedColor(red: red, green: green, blue: blue, weight: weight))
-                }
+                let weight = saturation * 0.7 + 0.3
+                totalWeight += weight
+                weightedR += red * weight
+                weightedG += green * weight
+                weightedB += blue * weight
             }
         }
 
-        // Find dominant color using weighted average
-        guard !colors.isEmpty else {
-            return .default
-        }
-
-        let totalWeight = colors.reduce(0) { $0 + $1.weight }
         guard totalWeight > 0 else {
             return .default
         }
 
-        let avgR = colors.reduce(0) { $0 + $1.red * $1.weight } / totalWeight
-        let avgG = colors.reduce(0) { $0 + $1.green * $1.weight } / totalWeight
-        let avgB = colors.reduce(0) { $0 + $1.blue * $1.weight } / totalWeight
+        let avgR = weightedR / totalWeight
+        let avgG = weightedG / totalWeight
+        let avgB = weightedB / totalWeight
 
         // Create primary color (saturated and darker for dark mode background)
         let primary = self.adjustColorForDarkMode(r: avgR, g: avgG, b: avgB, darken: 0.4)
@@ -110,9 +105,20 @@ enum ColorExtractor {
     /// - Parameter data: Raw image data.
     /// - Returns: Extracted color palette.
     static func extractPalette(from data: Data) async -> ColorPalette {
-        // Perform CPU-intensive color extraction off the main actor.
-        // This prevents UI jank during image processing.
-        await Task(priority: .userInitiated) {
+        // Detached so callers on @MainActor genuinely step off the main actor for decoding.
+        await Task.detached(priority: .userInitiated) {
+            let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+            if let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) {
+                let thumbOptions: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceShouldCacheImmediately: false,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 32,
+                ]
+                if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) {
+                    return Self.extractPalette(from: cgImage)
+                }
+            }
             guard let image = NSImage(data: data) else {
                 return ColorPalette.default
             }

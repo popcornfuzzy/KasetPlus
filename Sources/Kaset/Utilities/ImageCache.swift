@@ -35,6 +35,7 @@ actor ImageCache {
     /// `nil` until the startup measurement lands. Kept as a number rather than derived on demand
     /// because deriving it walks the cache directory and stats every file in it.
     private var approximateDiskBytes: Int64?
+    private var isEvictingDiskCache = false
     private let fileManager = FileManager.default
     private let session: URLSession
     private let diskCacheURL: URL
@@ -58,7 +59,8 @@ actor ImageCache {
         self.session = session
 
         // Set up disk cache directory
-        let cacheDir = self.fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let cacheDir = self.fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         self.diskCacheURL = cacheDir.appendingPathComponent(diskCacheDirectoryName, isDirectory: true)
         try? self.fileManager.createDirectory(at: self.diskCacheURL, withIntermediateDirectories: true)
 
@@ -111,7 +113,8 @@ actor ImageCache {
         // represents every artwork lookup in the app, and a scroll into unseen shelves issues a dozen at
         // once, so a decode held here makes each picture wait for the ones ahead of it.
         if let diskImage = await self.loadFromDisk(url: url, targetSize: targetSize) {
-            self.memoryCache.setObject(diskImage, forKey: url as NSURL)
+            let cost = max(1, Int(diskImage.size.width * diskImage.size.height * 4))
+            self.memoryCache.setObject(diskImage, forKey: url as NSURL, cost: cost)
             return diskImage
         }
 
@@ -219,8 +222,10 @@ actor ImageCache {
                 // Check cancellation before starting new work
                 guard !Task.isCancelled else { break }
 
-                // Skip if already in memory cache
-                if self.memoryCache.object(forKey: url as NSURL) != nil {
+                // Skip if already in memory cache at sufficient resolution
+                if let cached = self.memoryCache.object(forKey: url as NSURL),
+                   Self.isSufficientResolution(cached, for: targetSize)
+                {
                     continue
                 }
 
@@ -354,6 +359,7 @@ actor ImageCache {
             guard total > Self.maxDiskCacheSize else { return }
         }
 
+        guard !self.isEvictingDiskCache else { return }
         Task(priority: .utility) {
             await self.evictDiskCacheIfNeeded()
         }
@@ -362,7 +368,7 @@ actor ImageCache {
     // MARK: - Disk Cache Eviction
 
     /// Metadata for a cached file used during eviction.
-    private struct CachedFileInfo {
+    private struct CachedFileInfo: Sendable {
         let url: URL
         let modificationDate: Date
         let fileSize: Int
@@ -371,43 +377,55 @@ actor ImageCache {
     /// Measures the disk cache and evicts the oldest files while it is over the size limit.
     /// Uses LRU (Least Recently Used) eviction based on file modification dates.
     ///
-    /// One pass gathers each file's size and date. The previous version enumerated the whole
-    /// directory for the total and then enumerated it a second time to pick victims, which is why it
-    /// could not run on the save path; now the pass also refreshes ``approximateDiskBytes``.
+    /// Runs directory enumeration and file removal off the actor so concurrent artwork lookups
+    /// never queue behind filesystem scanning.
     private func evictDiskCacheIfNeeded() async {
-        guard let files = try? fileManager.contentsOfDirectory(
-            at: diskCacheURL,
-            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else { return }
+        guard !self.isEvictingDiskCache else { return }
+        self.isEvictingDiskCache = true
+        defer { self.isEvictingDiskCache = false }
 
-        var entries: [CachedFileInfo] = []
-        entries.reserveCapacity(files.count)
-        var total: Int64 = 0
-        for url in files {
-            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
-                  let date = values.contentModificationDate,
-                  let size = values.fileSize
-            else { continue }
-            total += Int64(size)
-            entries.append(CachedFileInfo(url: url, modificationDate: date, fileSize: size))
+        let directory = self.diskCacheURL
+        let maxBytes = Self.maxDiskCacheSize
+
+        let updatedTotal = await Task.detached(priority: .utility) { () -> Int64? in
+            let fm = FileManager.default
+            guard let files = try? fm.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+                options: [.skipsHiddenFiles]
+            ) else { return nil }
+
+            var entries: [CachedFileInfo] = []
+            entries.reserveCapacity(files.count)
+            var total: Int64 = 0
+            for url in files {
+                guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+                      let date = values.contentModificationDate,
+                      let size = values.fileSize
+                else { continue }
+                total += Int64(size)
+                entries.append(CachedFileInfo(url: url, modificationDate: date, fileSize: size))
+            }
+
+            guard total > maxBytes else {
+                return total
+            }
+
+            // Oldest first.
+            entries.sort { $0.modificationDate < $1.modificationDate }
+
+            var sizeToFree = total - maxBytes
+            for entry in entries where sizeToFree > 0 {
+                try? fm.removeItem(at: entry.url)
+                sizeToFree -= Int64(entry.fileSize)
+                total -= Int64(entry.fileSize)
+            }
+
+            return max(0, total)
+        }.value
+
+        if let updatedTotal {
+            self.approximateDiskBytes = updatedTotal
         }
-
-        guard total > Self.maxDiskCacheSize else {
-            self.approximateDiskBytes = total
-            return
-        }
-
-        // Oldest first.
-        entries.sort { $0.modificationDate < $1.modificationDate }
-
-        var sizeToFree = total - Self.maxDiskCacheSize
-        for entry in entries where sizeToFree > 0 {
-            try? self.fileManager.removeItem(at: entry.url)
-            sizeToFree -= Int64(entry.fileSize)
-            total -= Int64(entry.fileSize)
-        }
-
-        self.approximateDiskBytes = max(0, total)
     }
 }
