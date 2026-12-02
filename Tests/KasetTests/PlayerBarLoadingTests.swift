@@ -224,6 +224,67 @@ struct PlayerBarLoadingTests {
         #expect(self.playerService.webViewPageLoadFraction == nil)
     }
 
+    // MARK: - Where the WebView layer reports from
+
+    /// `SingletonPlayerWebView`'s source, from the test file's own location.
+    private static let playerWebViewSource: URL = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent() // the file
+        .deletingLastPathComponent() // KasetTests
+        .deletingLastPathComponent() // Tests
+        .appending(path: "Sources/Kaset/Views/MiniPlayerWebView.swift")
+
+    // Source guards: an `@Observable` read from WebKit's own callbacks crashed the app in
+    // `_AccessList.addAccess`, which no test that runs without launching it can reproduce.
+
+    @Test("The page-load estimate is reported from a detached task, never inline")
+    func estimateIsReportedOutsideTheCallback() throws {
+        let source = try String(contentsOf: Self.playerWebViewSource, encoding: .utf8)
+        let start = try #require(source.range(of: "observe(\\.estimatedProgress"))
+        let end = try #require(source.range(
+            of: "self.webView = newWebView",
+            range: start.upperBound ..< source.endIndex
+        ))
+        let observer = source[start.lowerBound ..< end.lowerBound]
+
+        #expect(
+            observer.contains("Task.detached { @MainActor in"),
+            """
+            The estimate has to reach the service from a task that inherits nothing. WebKit delivers \
+            `estimatedProgress` from its own run-loop source, not from a task, so an `@Observable` read \
+            inline goes through whatever access list the thread was left with — a dead one, and the \
+            `_AccessList.addAccess` crash at the next page load. See docs/common-bug-patterns.md.
+            """
+        )
+        #expect(
+            observer.contains("playerService.updateWebViewPageLoadProgress(progress)"),
+            "The detached task reports the snapshotted estimate; the value must not be read in the callout."
+        )
+    }
+
+    @Test("The script-message handler starts no task that inherits its context")
+    func messageHandlerReportsFromDetachedTasks() throws {
+        let source = try String(contentsOf: Self.playerWebViewSource, encoding: .utf8)
+        let start = try #require(source.range(
+            of: "func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage)"
+        ))
+        let end = try #require(source.range(
+            of: "func webView(_ webView: WKWebView, didFinish _: WKNavigation!)",
+            range: start.upperBound ..< source.endIndex
+        ))
+        let handler = source[start.lowerBound ..< end.lowerBound]
+
+        // `Task {}` copies task-local values, and the observation access list is one of them: a task
+        // started in this handler inherits the (dead) list of whatever the message arrived during.
+        #expect(
+            !handler.contains("Task { @MainActor"),
+            """
+            Every report in the handler must be handed over from `Task.detached`. A `Task {}` here \
+            inherits the observation access list of the message pump the handler runs in, and that list \
+            does not outlive the callout — see docs/common-bug-patterns.md.
+            """
+        )
+    }
+
     // MARK: - When the player layer is hosted, and when the shell is loaded
 
     @Test("A signed-in session hosts the player layer so the shell has somewhere to load")

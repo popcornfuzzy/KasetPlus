@@ -460,9 +460,18 @@ final class SingletonPlayerWebView {
         // The page load's own estimate, which is what the player bar's loading strip fills from. It
         // is the only measurable wait the player has, so it is read from WebKit rather than
         // guessed at: nothing about a YouTube Music page load is observable from the outside.
+        //
+        // The estimate is reported from a detached task, never inline: this callback is WebKit's own
+        // run-loop source rather than a task, so an `@Observable` read inside it goes through the
+        // observation access list the thread was last left with — a dead one, and the crash in
+        // `docs/common-bug-patterns.md` (`_AccessList.addAccess`, `pc = 0x0`). A detached task
+        // inherits no task-local values, so the read runs against a clean list.
         self.estimatedProgressObservation = newWebView.observe(\.estimatedProgress, options: [.new]) { webView, _ in
             MainActor.assumeIsolated {
-                playerService.updateWebViewPageLoadProgress(webView.estimatedProgress)
+                let progress = webView.estimatedProgress
+                Task.detached { @MainActor in
+                    playerService.updateWebViewPageLoadProgress(progress)
+                }
             }
         }
 
@@ -1408,6 +1417,13 @@ final class SingletonPlayerWebView {
                   let type = body["type"] as? String
             else { return }
 
+            // Every report below is handed over from `Task.detached`, never inline and never from
+            // `Task {}`: this handler runs inside WebKit's message pump, which is no place for an
+            // `@Observable` access (see the progress observer in `getWebView`), and `Task {}` would
+            // inherit the same poisoned access list (see `docs/common-bug-patterns.md`).
+
+            let playerService = self.playerService
+
             // A page that is not being played from must not report: the shell has no track, and a
             // preloaded page is a player that was told it started when its autoplay was swallowed.
             // Believing either would put a track that is not playing into the app's state.
@@ -1442,8 +1458,10 @@ final class SingletonPlayerWebView {
             if type == "TRACK_ENDED" {
                 let progress = (body["progress"] as? Double) ?? (body["progress"] as? Int).map(Double.init)
                 let duration = (body["duration"] as? Double) ?? (body["duration"] as? Int).map(Double.init)
-                Task { @MainActor in
-                    await self.playerService.handleTrackEnded(
+                // No closure isolation: `playerService` is main-actor isolated, so the awaited
+                // call hops there itself — and a detached task is what inherits no access list.
+                Task.detached {
+                    await playerService.handleTrackEnded(
                         observedVideoId: observedVideoId,
                         progress: progress,
                         duration: duration
@@ -1455,22 +1473,22 @@ final class SingletonPlayerWebView {
             if type == "AD_STATE" {
                 guard SingletonPlayerWebView.shared.safeAdBlockingEnabled else { return }
                 let isAd = body["isAd"] as? Bool ?? false
-                Task { @MainActor in
-                    self.playerService.updateAdPlaybackState(isAd)
+                Task.detached { @MainActor in
+                    playerService.updateAdPlaybackState(isAd)
                 }
                 return
             }
 
             if type == "REMOTE_NEXT" {
-                Task { @MainActor in
-                    await self.playerService.nextFromRemoteControl()
+                Task.detached {
+                    await playerService.nextFromRemoteControl()
                 }
                 return
             }
 
             if type == "REMOTE_PREVIOUS" {
-                Task { @MainActor in
-                    await self.playerService.previousFromRemoteControl()
+                Task.detached {
+                    await playerService.previousFromRemoteControl()
                 }
                 return
             }
@@ -1478,8 +1496,8 @@ final class SingletonPlayerWebView {
             // Handle high frequency lyrics time updates
             if type == "LYRICS_TIME" {
                 if let time = body["time"] as? Double {
-                    Task { @MainActor in
-                        self.playerService.currentTimeMs = Int(time * 1000)
+                    Task.detached { @MainActor in
+                        playerService.currentTimeMs = Int(time * 1000)
                     }
                 }
                 return
@@ -1495,11 +1513,13 @@ final class SingletonPlayerWebView {
                 // the id is the one that surface shows. Without it the observation would be
                 // untagged and the next reclassification would forget a shape that is still on
                 // screen — the surface would fall back to 16:9 and letterbox the picture.
-                let describedVideoId = observedVideoId
-                    ?? self.playerService.pendingPlayVideoId
-                    ?? self.playerService.currentTrack?.videoId
-                Task { @MainActor in
-                    self.playerService.updateMiniPlayerVideoDimensions(
+                // Both fallbacks are `@Observable` reads, so they are taken in the task with the
+                // update rather than out here, where a WebKit callout must not touch the app's state.
+                Task.detached { @MainActor in
+                    let describedVideoId = observedVideoId
+                        ?? playerService.pendingPlayVideoId
+                        ?? playerService.currentTrack?.videoId
+                    playerService.updateMiniPlayerVideoDimensions(
                         width: width,
                         height: height,
                         videoId: describedVideoId
@@ -1536,13 +1556,13 @@ final class SingletonPlayerWebView {
                 .indifferent
             }
 
-            Task { @MainActor in
+            Task.detached { @MainActor in
                 guard isAuthoritative else {
                     // A preloaded page describes a performance that never happened, so none of its
                     // playback state applies — but the track it is holding does, and reconciling it
                     // here is what leaves the first press of play landing on a song that is already
                     // fully described rather than one that fills itself in seconds later.
-                    self.playerService.reconcilePreloadedTrackMetadata(
+                    playerService.reconcilePreloadedTrackMetadata(
                         title: title,
                         artist: artist,
                         thumbnailUrl: thumbnailUrl,
@@ -1551,22 +1571,22 @@ final class SingletonPlayerWebView {
                     return
                 }
 
-                self.playerService.updatePlaybackState(
+                playerService.updatePlaybackState(
                     isPlaying: isPlaying,
                     progress: Double(progress),
                     duration: Double(duration)
                 )
 
-                self.playerService.updateAdPlaybackState(adBlockingEnabled ? isAd : false)
+                playerService.updateAdPlaybackState(adBlockingEnabled ? isAd : false)
 
                 // Update video availability
-                self.playerService.updateVideoAvailability(hasVideo: hasVideo)
-                self.playerService.updateMiniPlayerVideoDimensions(width: videoWidth, height: videoHeight)
+                playerService.updateVideoAvailability(hasVideo: hasVideo)
+                playerService.updateMiniPlayerVideoDimensions(width: videoWidth, height: videoHeight)
 
                 // Update like status only when track changes (initial state), with what the
                 // observation is anchored to: the bar's button can still describe the song just left.
                 if trackChanged {
-                    self.playerService.updateLikeStatus(
+                    playerService.updateLikeStatus(
                         likeStatus,
                         videoId: observedVideoId,
                         playerBarVideoId: playerBarVideoId,
@@ -1581,8 +1601,8 @@ final class SingletonPlayerWebView {
                 // deliver the picture, which left the now-playing art blank for the whole song (see
                 // `shouldReconcileMissingArtwork`).
                 let shouldReconcileMetadata = (trackChanged
-                    || self.playerService.repeatMode == .one
-                    || self.playerService.shouldReconcileMissingArtwork(
+                    || playerService.repeatMode == .one
+                    || playerService.shouldReconcileMissingArtwork(
                         observedVideoId: observedVideoId,
                         title: title,
                         artist: artist,
@@ -1591,7 +1611,7 @@ final class SingletonPlayerWebView {
                     && (observedVideoId != nil || !title.isEmpty)
 
                 if shouldReconcileMetadata {
-                    self.playerService.updateTrackMetadata(
+                    playerService.updateTrackMetadata(
                         title: title,
                         artist: artist,
                         thumbnailUrl: thumbnailUrl,

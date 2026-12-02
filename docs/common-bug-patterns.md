@@ -108,6 +108,11 @@ neither the actor nor the task-local values. Anything the tracked closure calls 
 side-effect free — a WebKit `evaluateJavaScript` can deliver a script message synchronously, and every
 task that handler spawns would inherit the scope too.
 
+Raw callbacks are the other half of it. A WebKit KVO callback (the `estimatedProgress` observer) or a
+script message handler runs on the main run loop, not in a task, so an `@Observable` read there uses
+whatever access list the thread was last left with. That read is where the crash landed: report into a
+service from a detached task, or from a plain snapshot, never inline.
+
 ## ❌ `.onAppear` Instead of `.task` for Async Work
 
 ```swift
