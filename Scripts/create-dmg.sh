@@ -21,6 +21,9 @@ cd "$ROOT"
 OUTPUT="${1:-}"
 APP_PATH="${2:-.build/app/Kaset.app}"
 VOLUME_NAME="Kaset"
+# ULFO (Apple LZFSE) is supported on macOS 10.11+ (Kaset targets macOS 26.0+) and produces
+# ~15-25% smaller DMGs with faster decompression than UDZO. Override with KASET_DMG_FORMAT=UDZO.
+DMG_FORMAT="${KASET_DMG_FORMAT:-ULFO}"
 
 if [[ -z "$OUTPUT" ]]; then
   echo "Usage: $0 <output.dmg> [path/to/Kaset.app]" >&2
@@ -37,6 +40,9 @@ if [[ ! -d "$APP_PATH" ]]; then
   exit 1
 fi
 
+# Ensure parent output directory exists.
+mkdir -p "$(dirname "$OUTPUT")"
+
 # Remove stale output so a failed attempt can never be mistaken for success.
 rm -f "$OUTPUT"
 
@@ -49,7 +55,12 @@ styled_dmg() {
   command -v create-dmg >/dev/null 2>&1 || return 1
 
   local staged="$STAGING/kaset.dmg"
-  echo "  → Building styled DMG with create-dmg..."
+  local format_args=()
+  if create-dmg --help 2>&1 | grep -q -- '--format'; then
+    format_args=(--format "$DMG_FORMAT")
+  fi
+
+  echo "  → Building styled DMG with create-dmg (format: $DMG_FORMAT)..."
 
   # create-dmg can exit non-zero after leaving a partial image behind, so the
   # caller checks that the image exists and mounts before trusting the exit code.
@@ -62,6 +73,7 @@ styled_dmg() {
     --app-drop-link 480 190 \
     --hide-extension "Kaset.app" \
     --no-internet-enable \
+    ${format_args[@]+"${format_args[@]}"} \
     "$staged" \
     "$APP_PATH" || return 1
 
@@ -70,18 +82,34 @@ styled_dmg() {
 }
 
 plain_dmg() {
-  echo "  → Building plain DMG with hdiutil..."
+  echo "  → Building plain DMG with hdiutil (format: $DMG_FORMAT)..."
   local contents="$STAGING/contents"
   mkdir -p "$contents"
   cp -R "$APP_PATH" "$contents/"
   ln -s /Applications "$contents/Applications"
 
-  hdiutil create \
-    -volname "$VOLUME_NAME" \
-    -srcfolder "$contents" \
-    -ov -format UDZO \
-    -quiet \
-    "$OUTPUT"
+  if [[ "$DMG_FORMAT" == "UDZO" ]]; then
+    hdiutil create \
+      -volname "$VOLUME_NAME" \
+      -srcfolder "$contents" \
+      -ov -format UDZO \
+      -imagekey zlib-level=9 \
+      -quiet \
+      "$OUTPUT"
+  else
+    hdiutil create \
+      -volname "$VOLUME_NAME" \
+      -srcfolder "$contents" \
+      -ov -format "$DMG_FORMAT" \
+      -quiet \
+      "$OUTPUT" || hdiutil create \
+      -volname "$VOLUME_NAME" \
+      -srcfolder "$contents" \
+      -ov -format UDZO \
+      -imagekey zlib-level=9 \
+      -quiet \
+      "$OUTPUT"
+  fi
 }
 
 # Accepts the image only if it mounts, so a partial file from a failed create-dmg
@@ -116,4 +144,8 @@ if ! verify_dmg "$OUTPUT"; then
   exit 1
 fi
 
-echo "  → DMG ready: $OUTPUT ($(stat -f%z "$OUTPUT") bytes)"
+DMG_BYTES=$(stat -f%z "$OUTPUT")
+DMG_HUMAN=$(du -sh "$OUTPUT" 2>/dev/null | awk '{print $1}' || echo "${DMG_BYTES}B")
+DMG_SHA=$(shasum -a 256 "$OUTPUT" | awk '{print $1}')
+echo "  → DMG ready: $OUTPUT ($DMG_HUMAN / $DMG_BYTES bytes)"
+echo "  → SHA-256:   $DMG_SHA"

@@ -63,4 +63,5 @@ TEMP_*
 build/
 .releases/
 releases/
+dist/
 /.freebuff

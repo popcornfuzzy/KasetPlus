@@ -105,7 +105,14 @@ struct PlaylistDetailCache: Sendable {
             let data = try JSONEncoder().encode(file)
             try data.write(to: self.fileURL(for: cacheKey), options: .atomic)
             self.memory.pages.setObject(DecodedPage(detail), forKey: cacheKey as NSString)
-            self.prune()
+            let directory = self.directoryURL
+            Task.detached(priority: .utility) {
+                await PlaylistCachePruner.shared.pruneIfNeeded(
+                    in: directory,
+                    maxEntries: Self.maxEntries,
+                    staleAge: Self.staleAge
+                )
+            }
         } catch {
             self.logger.debug("Playlist cache: could not store a page: \(error.localizedDescription)")
         }
@@ -140,37 +147,8 @@ struct PlaylistDetailCache: Sendable {
     }
 
     private func fileURL(for cacheKey: String) -> URL {
-        let digest = SHA256.hash(data: Data(cacheKey.utf8))
-        let name = digest.compactMap { String(format: "%02x", $0) }.joined()
+        let name = SHA256.hash(data: Data(cacheKey.utf8)).hexEncodedString
         return self.directoryURL.appendingPathComponent(name).appendingPathExtension("json")
-    }
-
-    // MARK: - Eviction
-
-    /// Drops expired pages and keeps only the most recently opened ones.
-    private func prune() {
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
-        guard let files = try? FileManager.default.contentsOfDirectory(
-            at: self.directoryURL,
-            includingPropertiesForKeys: keys
-        ) else { return }
-
-        let now = Date()
-        var kept: [(url: URL, modified: Date)] = []
-        for file in files where file.pathExtension == "json" {
-            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
-                ?? .distantPast
-            if now.timeIntervalSince(modified) >= Self.staleAge {
-                try? FileManager.default.removeItem(at: file)
-            } else {
-                kept.append((file, modified))
-            }
-        }
-
-        guard kept.count > Self.maxEntries else { return }
-        for entry in kept.sorted(by: { $0.modified < $1.modified }).prefix(kept.count - Self.maxEntries) {
-            try? FileManager.default.removeItem(at: entry.url)
-        }
     }
 
     // MARK: - Locations
@@ -196,6 +174,51 @@ struct PlaylistDetailCache: Sendable {
     }
 }
 
+// MARK: - Background Pruning
+
+/// Serializes and throttles playlist cache directory pruning off the main actor.
+private actor PlaylistCachePruner {
+    static let shared = PlaylistCachePruner()
+
+    private static let pruneInterval: TimeInterval = 30
+    private var lastPrunedByPath: [String: Date] = [:]
+
+    func pruneIfNeeded(in directoryURL: URL, maxEntries: Int, staleAge: TimeInterval) {
+        let now = Date()
+        let pathKey = directoryURL.path
+        if let lastPruned = self.lastPrunedByPath[pathKey],
+           now.timeIntervalSince(lastPruned) < Self.pruneInterval
+        {
+            return
+        }
+        self.lastPrunedByPath[pathKey] = now
+
+        let fileManager = FileManager.default
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
+        guard let files = try? fileManager.contentsOfDirectory(
+            at: directoryURL,
+            includingPropertiesForKeys: keys
+        ) else { return }
+
+        var kept: [(url: URL, modified: Date)] = []
+        kept.reserveCapacity(files.count)
+        for file in files where file.pathExtension == "json" {
+            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+                ?? .distantPast
+            if now.timeIntervalSince(modified) >= staleAge {
+                try? fileManager.removeItem(at: file)
+            } else {
+                kept.append((file, modified))
+            }
+        }
+
+        guard kept.count > maxEntries else { return }
+        for entry in kept.sorted(by: { $0.modified < $1.modified }).prefix(kept.count - maxEntries) {
+            try? fileManager.removeItem(at: entry.url)
+        }
+    }
+}
+
 // MARK: - Decoded page
 
 /// The pages a store has decoded, for the life of its process.
@@ -203,7 +226,11 @@ struct PlaylistDetailCache: Sendable {
 /// `NSCache` is thread-safe and drops entries under memory pressure; the wrapper exists so the value
 /// type can carry one without making it global.
 private final class PageMemory: @unchecked Sendable {
-    let pages = NSCache<NSString, DecodedPage>()
+    let pages: NSCache<NSString, DecodedPage> = {
+        let cache = NSCache<NSString, DecodedPage>()
+        cache.countLimit = 40
+        return cache
+    }()
 }
 
 /// A decoded page, held only for the process's lifetime so repeated constructions of the same page do

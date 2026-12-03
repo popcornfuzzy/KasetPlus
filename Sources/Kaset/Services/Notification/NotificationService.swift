@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import UserNotifications
 
 /// Posts silent local notifications when the current track changes.
@@ -7,9 +8,12 @@ final class NotificationService {
     private let playerService: PlayerService
     private let settingsManager: SettingsManager
     private let logger = DiagnosticsLogger.notification
-    /// Task for observing player changes, cancelled in deinit.
-    /// nonisolated(unsafe) required for deinit access; Swift 6.2 warning is expected.
-    nonisolated(unsafe) private var observationTask: Task<Void, Never>?
+    /// Whether observation is currently active.
+    private(set) var isObserving = false
+    /// Previous track observed for transition detection.
+    private var previousTrack: Song?
+    /// Previous playback state observed for transition detection.
+    private var previousIsPlaying = false
     /// Tracks the last notified track to prevent duplicate notifications.
     /// Internal for testing.
     private(set) var lastNotifiedTrackId: String?
@@ -19,10 +23,6 @@ final class NotificationService {
         self.settingsManager = settingsManager
         self.requestAuthorization()
         self.startObserving()
-    }
-
-    deinit {
-        observationTask?.cancel()
     }
 
     // MARK: - Authorization
@@ -44,32 +44,52 @@ final class NotificationService {
     // MARK: - Observation
 
     private func startObserving() {
-        self.observationTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            var previousTrack: Song?
-            var previousIsPlaying = self.playerService.isPlaying
+        guard !self.isObserving else { return }
+        self.isObserving = true
+        self.previousTrack = self.playerService.currentTrack
+        self.previousIsPlaying = self.playerService.isPlaying
+        self.observePlayerChanges()
+    }
 
-            while !Task.isCancelled {
-                let currentTrack = self.playerService.currentTrack
-                let isPlaying = self.playerService.isPlaying
+    /// Event-driven observation of track and playback state changes (zero idle polling).
+    private func observePlayerChanges() {
+        guard self.isObserving else { return }
+        withObservationTracking {
+            _ = self.playerService.currentTrack
+            _ = self.playerService.isPlaying
+        } onChange: {
+            // Detached: `Task {}` here would inherit the active observation scope's task-local
+            // access list (see docs/common-bug-patterns.md).
+            Task.detached { [weak self] in
+                await self?.handlePlayerChange()
+            }
+        }
+    }
 
-                // Notify once active playback starts for a new, fully resolved track.
-                if let track = currentTrack,
-                   track.id != self.lastNotifiedTrackId,
-                   track.title != "Loading..."
-                {
-                    let trackChanged = track.id != previousTrack?.id
-                    let playbackJustStarted = isPlaying && !previousIsPlaying
+    private func handlePlayerChange() async {
+        guard self.isObserving else { return }
+        // Re-arm observation before any async suspension so concurrent changes are never missed.
+        self.observePlayerChanges()
 
-                    if isPlaying, trackChanged || playbackJustStarted {
-                        await self.postTrackNotification(track)
-                        self.lastNotifiedTrackId = track.id
-                    }
-                }
+        let currentTrack = self.playerService.currentTrack
+        let isPlaying = self.playerService.isPlaying
+        let previousTrack = self.previousTrack
+        let previousIsPlaying = self.previousIsPlaying
 
-                previousTrack = currentTrack
-                previousIsPlaying = isPlaying
-                try? await Task.sleep(for: .milliseconds(500))
+        self.previousTrack = currentTrack
+        self.previousIsPlaying = isPlaying
+
+        // Notify once active playback starts for a new, fully resolved track.
+        if let track = currentTrack,
+           track.id != self.lastNotifiedTrackId,
+           track.title != "Loading..."
+        {
+            let trackChanged = track.id != previousTrack?.id || previousTrack?.title == "Loading..."
+            let playbackJustStarted = isPlaying && !previousIsPlaying
+
+            if isPlaying, trackChanged || playbackJustStarted {
+                self.lastNotifiedTrackId = track.id
+                await self.postTrackNotification(track)
             }
         }
     }
@@ -104,16 +124,7 @@ final class NotificationService {
         }
     }
 
-    /// Whether the observation loop is actively running.
-    var isObserving: Bool {
-        if let task = self.observationTask {
-            return !task.isCancelled
-        }
-        return false
-    }
-
     func stopObserving() {
-        self.observationTask?.cancel()
-        self.observationTask = nil
+        self.isObserving = false
     }
 }
