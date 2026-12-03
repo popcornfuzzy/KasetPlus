@@ -317,6 +317,11 @@ final class MockUITestYTMusicClient: YTMusicClientProtocol {
         return Self.defaultSongs(count: 50)
     }
 
+    /// No album queues in UI tests: the fixtures' tracks play exactly as the fixture lists them.
+    func getAlbumSongVariants(albumId _: String) async throws -> [AlbumSongVariant] {
+        []
+    }
+
     func getArtist(id: String) async throws -> ArtistDetail {
         try? await Task.sleep(for: .milliseconds(100))
         let artist = Artist(id: id, name: "Test Artist", thumbnailURL: nil)

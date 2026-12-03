@@ -6,13 +6,34 @@ import Testing
 struct AppleMusicCanvasProviderTests {
     // MARK: - Motion video extraction
 
-    @Test("videoURL prefers motionDetailRaw, then falls back to any nested video")
+    /// Regression: the canvas is drawn in a square card, so the square cut has to win. Taking
+    /// the 3:4 cut made the square `aspectFill` layer crop a quarter of the height and enlarge
+    /// the rest, so the animated cover looked zoomed in beside the still artwork.
+    @Test("videoURL prefers the square cut, then falls back to a tall one or any nested video")
     func videoURLPreferenceAndFallback() {
         let data: [String: Any] = [
             "motionDetailRaw": ["video": "https://example.com/raw.m3u8"],
+            "motionDetailTall": ["video": "https://example.com/tall.m3u8"],
+            "motionDetailSquare": ["video": "https://example.com/square.m3u8"],
+            "motionSquareVideo1x1": ["video": "https://example.com/1x1.m3u8"],
+        ]
+        #expect(AppleMusicCanvasProvider.videoURL(in: data)?.absoluteString == "https://example.com/1x1.m3u8")
+
+        let detailSquareOnly: [String: Any] = [
+            "motionDetailTall": ["video": "https://example.com/tall.m3u8"],
             "motionDetailSquare": ["video": "https://example.com/square.m3u8"],
         ]
-        #expect(AppleMusicCanvasProvider.videoURL(in: data)?.absoluteString == "https://example.com/raw.m3u8")
+        #expect(
+            AppleMusicCanvasProvider.videoURL(in: detailSquareOnly)?.absoluteString
+                == "https://example.com/square.m3u8"
+        )
+
+        // An album with only a tall cut still gets a canvas.
+        let tallOnly: [String: Any] = ["motionTallVideo3x4": ["video": "https://example.com/tall-only.m3u8"]]
+        #expect(
+            AppleMusicCanvasProvider.videoURL(in: tallOnly)?.absoluteString
+                == "https://example.com/tall-only.m3u8"
+        )
 
         let onlyFallback: [String: Any] = ["someCustomKey": ["video": "https://example.com/custom.m3u8"]]
         #expect(AppleMusicCanvasProvider.videoURL(in: onlyFallback)?.absoluteString == "https://example.com/custom.m3u8")

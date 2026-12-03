@@ -294,6 +294,7 @@ Coordinates synced and plain lyrics resolution for the current track:
 **Key Behaviors**:
 - Searches all enabled `LyricsProvider` implementations concurrently using `LyricsSearchInfo`; the enabled set and its priority come from `SettingsManager`
 - Ships with `BetterLyricsProvider`, `PaxsenixProvider`, `UnisonProvider`, `KuGoProvider`, and `LRCLibProvider`; the highest-fidelity result across them wins (word > line > plain). When BetterLyrics only has unsynced lyrics it serves a TTML document with no timing; the provider returns that as `.plain` rather than "no lyrics".
+- A catalog answer is only accepted when it is the same recording: LRCLib's search is full-text, so a track it does not have still answers with the artist's other titles that contain the words (a 2:38 "Home" got the 4:06 "HoMe boy" sheet). `LRCLibProvider` rejects a submission whose title — minus `feat.`/remaster decorations — is not the track's, or whose length differs by more than 10 s, and reports no lyrics rather than the nearest text. See [ADR-0059](adr/0059-lyrics-match-identity.md)
 - Caches results in memory by `videoId` and can upgrade cached plain lyrics when synced lyrics become available later
 - Persists each resolved result to one file per song via `LyricsCacheStore` (`~/Library/Application Support/Kaset/LyricsCache/<videoId>.json`) when a store is injected
 - Resolves the real home directory (via `getpwuid`) instead of the sandbox container; `Kaset.entitlements` grants the sandboxed app a home-relative temporary exception for `~/Library/Application Support/Kaset/`

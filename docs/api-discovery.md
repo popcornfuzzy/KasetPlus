@@ -1487,6 +1487,25 @@ Parsed by `PlaylistPanelItemParser`; attached by `RadioQueueParser`, `PlaylistPa
 > ⚠️ **Not always returned**: verified 2026-09-30 with `./api-explorer.swift variants <videoId>` —
 > an RDAMVM radio of music videos and the per-track `next` response carried no counterparts.
 
+#### Album queues name their songs
+
+An album's queue (`next` with its `OLAK…` playlist) gives each music video's watch endpoint a
+`params` blob whose **field 52** is the video id of the song at that place:
+
+```
+playlistPanelVideoRenderer
+  videoId                                      -> the music video
+  navigationEndpoint.watchEndpoint.params      -> base64url protobuf, field 52 = the song
+```
+
+`music/get_queue` returns the same entries **without** `params`, so the mapping has to be read from
+`next`. `./api-explorer.swift albumqueue <MPREb_…>` prints it, then fetches the songs' own queue
+entries with one `music/get_queue` request (`videoIds`).
+
+> ✅ **Verified 2026-12-03**: `MPREb_14H0ovdOv1k` named a song for 11 of 11 music videos, and the
+> batched `music/get_queue` returned all 11 as `MUSIC_VIDEO_TYPE_ATV` entries with title and length.
+> A single whose queue holds only its music video (`MPREb_FzRyldffIf8`) carried no field 52.
+
 #### Backfill by filtered search
 
 When a video entry has no counterpart, `SongVariantMatcher` resolves the song using the filtered

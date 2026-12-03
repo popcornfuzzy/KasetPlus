@@ -1345,6 +1345,80 @@ final class YTMusicClient: YTMusicClientProtocol {
         return song
     }
 
+    // MARK: - Album Song Variants
+
+    /// The song each music video of an album stands for.
+    ///
+    /// The album's queue names the song at each place in the entry's watch endpoint params, and the
+    /// queue endpoint answers with that song's own entry (title, byline, length). The mapping is the
+    /// API's own, so an album of videos can play as songs without a title search.
+    /// - Parameter albumId: An album page ID (`MPREb_…`) or its audio playlist ID (`OLAK…`).
+    /// - Returns: One variant per music video the album queue names a song for, in album order.
+    func getAlbumSongVariants(albumId: String) async throws -> [AlbumSongVariant] {
+        guard let playlistId = try await self.albumQueuePlaylistId(albumId: albumId) else {
+            self.logger.info("Album \(albumId) names no audio playlist; its videos play as they are")
+            return []
+        }
+
+        let links = try await self.albumSongLinks(playlistId: playlistId)
+        guard !links.isEmpty else { return [] }
+
+        let songs = try await self.songsInQueue(videoIds: links.map(\.songVideoId))
+        let songsByVideoId = songs.reduce(into: [String: Song]()) { result, song in
+            result[song.videoId] = song
+        }
+
+        let variants = links.compactMap { link -> AlbumSongVariant? in
+            guard let song = songsByVideoId[link.songVideoId] else { return nil }
+            return AlbumSongVariant(videoId: link.videoId, song: song)
+        }
+        self.logger.info(
+            "Album \(albumId): \(variants.count) of \(links.count) music videos name their song"
+        )
+        return variants
+    }
+
+    /// The album's audio playlist ID, read from the canonical URL its page carries.
+    private func albumQueuePlaylistId(albumId: String) async throws -> String? {
+        let normalizedId = albumId.hasPrefix("VL") ? String(albumId.dropFirst(2)) : albumId
+        if normalizedId.hasPrefix("OLAK") {
+            return normalizedId
+        }
+
+        // The same read the album page makes, so this is the page's cached response.
+        let data = try await self.request(
+            "browse",
+            body: ["browseId": normalizedId],
+            ttl: APICache.TTL.playlist
+        )
+        return AlbumQueueParser.albumPlaylistId(inBrowse: data)
+    }
+
+    /// The music videos of an album queue and the songs the queue names for them.
+    private func albumSongLinks(playlistId: String) async throws -> [AlbumSongLink] {
+        let data = try await self.request(
+            "next",
+            body: [
+                "playlistId": playlistId,
+                "enablePersistentPlaylistPanel": true,
+            ],
+            ttl: APICache.TTL.playlist
+        )
+        return AlbumQueueParser.songLinks(in: data)
+    }
+
+    /// The queue entries of the songs themselves, one request for the whole album.
+    private func songsInQueue(videoIds: [String]) async throws -> [Song] {
+        guard !videoIds.isEmpty else { return [] }
+
+        let data = try await self.request(
+            "music/get_queue",
+            body: ["videoIds": videoIds],
+            ttl: APICache.TTL.playlist
+        )
+        return PlaylistParser.parseQueueTracks(data)
+    }
+
     // MARK: - Mood/Genre Category
 
     /// Fetches content for a moods/genres category page.
