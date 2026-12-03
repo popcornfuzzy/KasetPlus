@@ -699,9 +699,15 @@ enum SongActionsHelper {
                         ),
                         duration: song.duration,
                         thumbnailURL: song.thumbnailURL ?? album.thumbnailURL,
-                        videoId: song.videoId
+                        videoId: song.videoId,
+                        hasVideo: song.hasVideo,
+                        musicVideoType: song.musicVideoType,
+                        counterpart: song.counterpart
                     )
                 }
+
+                // The album's own queue says which song stands at each video's place.
+                songs = await AlbumSongResolver.songs(for: songs, album: album, client: client)
 
                 playerService.insertNextInQueue(songs)
                 DiagnosticsLogger.ui.info("Added album '\(album.title)' (\(songs.count) songs) to play next")
@@ -778,9 +784,14 @@ enum SongActionsHelper {
                         ),
                         duration: song.duration,
                         thumbnailURL: song.thumbnailURL ?? album.thumbnailURL,
-                        videoId: song.videoId
+                        videoId: song.videoId,
+                        hasVideo: song.hasVideo,
+                        musicVideoType: song.musicVideoType,
+                        counterpart: song.counterpart
                     )
                 }
+
+                songs = await AlbumSongResolver.songs(for: songs, album: album, client: client)
 
                 playerService.appendToQueue(songs)
                 DiagnosticsLogger.ui.info("Added album '\(album.title)' (\(songs.count) songs) to end of queue")
@@ -861,9 +872,14 @@ enum SongActionsHelper {
                         album: songAlbum,
                         duration: song.duration,
                         thumbnailURL: song.thumbnailURL ?? album.thumbnailURL,
-                        videoId: song.videoId
+                        videoId: song.videoId,
+                        hasVideo: song.hasVideo,
+                        musicVideoType: song.musicVideoType,
+                        counterpart: song.counterpart
                     )
                 }
+
+                songs = await AlbumSongResolver.songs(for: songs, album: album, client: client)
 
                 // Stop current playback and play the album
                 let queue = shuffled ? songs.shuffled() : songs

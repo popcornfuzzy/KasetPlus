@@ -15,6 +15,7 @@
 //    browse <browseId> [params]    - Explore a browse endpoint
 //    action <endpoint> <body>      - Explore an action endpoint (body as JSON)
 //    continuation <token> [ep]     - Explore a continuation (ep: browse or next)
+//    albumqueue <albumId>          - Show the song each album music video stands for
 //    transcript <videoId>          - Explore the transcript (caption) flow for a video
 //    chapters <videoId>            - Explore where a video's chapters live in the payloads
 //    list                          - List all known endpoints
@@ -306,6 +307,54 @@ func makeRequest(endpoint: String, body: [String: Any], authenticated: Bool = fa
 }
 
 // MARK: - Response Analysis
+
+/// Posts to the Music endpoint with a chosen Innertube client.
+///
+/// Some fields are only returned to the clients the apps use, not to WEB_REMIX: the album queue of
+/// ANDROID_MUSIC carries the album place of a music video's song, which the web client drops.
+func makeRequestWithClient(
+    endpoint: String,
+    body: [String: Any],
+    clientName: String,
+    clientVersionValue: String,
+    clientId: String? = nil
+) async throws -> (data: [String: Any], statusCode: Int) {
+    let urlString = "\(baseURL)/\(endpoint)?key=\(apiKey)&prettyPrint=false"
+    guard let url = URL(string: urlString) else {
+        throw NSError(domain: "APIExplorer", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid URL"])
+    }
+
+    var request = URLRequest(url: url)
+    request.httpMethod = "POST"
+    for (key, value) in buildHeaders(authenticated: true) {
+        request.setValue(value, forHTTPHeaderField: key)
+    }
+    if let clientId {
+        request.setValue(clientId, forHTTPHeaderField: "X-YouTube-Client-Name")
+        request.setValue(clientVersionValue, forHTTPHeaderField: "X-YouTube-Client-Version")
+    }
+
+    var fullBody = body
+    fullBody["context"] = [
+        "client": [
+            "clientName": clientName,
+            "clientVersion": clientVersionValue,
+            "hl": "en",
+            "gl": "US",
+        ],
+        "user": ["lockedSafetyMode": false],
+    ]
+    request.httpBody = try JSONSerialization.data(withJSONObject: fullBody)
+
+    let (data, response) = try await URLSession.shared.data(for: request)
+    guard let httpResponse = response as? HTTPURLResponse,
+          let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else {
+        throw NSError(domain: "APIExplorer", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid response"])
+    }
+
+    return (json, httpResponse.statusCode)
+}
 
 private func joinedRunsText(_ data: [String: Any]?) -> String? {
     guard let data,
@@ -897,6 +946,232 @@ func exploreVariants(_ videoId: String, verbose: Bool = false, outputFile: Strin
         }
         print()
     }
+}
+
+// MARK: - Album Song Mapping Exploration
+
+/// Prints the song each album music video stands for, read from the queue's watch endpoint params.
+///
+/// An album music video carries the video id of the song it stands for in field 52 of its watch
+/// endpoint params; a song has no such field.
+func exploreAlbumSongs(_ albumId: String, verbose: Bool = false, outputFile: String? = nil) async {
+    print("💿 Exploring album song mapping: \(albumId)")
+    print()
+
+    var playlistId: String? = albumId.hasPrefix("OLAK") ? albumId : nil
+
+    if albumId.hasPrefix("MPREb_") {
+        do {
+            let (data, statusCode) = try await makeRequest(endpoint: "browse", body: ["browseId": albumId])
+            print("🎵 Album page: HTTP \(statusCode)")
+
+            var watchEndpoints: [[String: Any]] = []
+            collectWatchEndpoints(in: data, into: &watchEndpoints)
+            print("   watch endpoints on the page: \(watchEndpoints.count)")
+
+            for endpoint in watchEndpoints.prefix(verbose ? 500 : 12) {
+                let videoId = endpoint["videoId"] as? String ?? "?"
+                let params = endpoint["params"] as? String ?? ""
+                let playlist = endpoint["playlistId"] as? String ?? "-"
+                let songId = albumSongVideoId(inParams: params)
+                let shown = params.isEmpty ? "(none)" : "\(params.prefix(24))…"
+                print("   \(videoId) | playlist \(playlist) | params \(shown) | song \(songId ?? "-")")
+                if playlistId == nil, playlist.hasPrefix("OLAK") { playlistId = playlist }
+            }
+        } catch {
+            print("❌ Album page error: \(error.localizedDescription)")
+        }
+    }
+
+    guard let queueId = playlistId else {
+        print("\n⚠️ The album page named no OLAK playlist id; nothing to ask the queue for")
+        return
+    }
+
+    print("\n── music/get_queue \(queueId) ───────────────────────────────")
+    do {
+        let (data, statusCode) = try await makeRequest(
+            endpoint: "music/get_queue",
+            body: ["playlistId": queueId]
+        )
+        print("✅ HTTP \(statusCode)")
+
+        var items: [[String: Any]] = []
+        collectPanelItems(in: data, into: &items)
+        print("   queue entries: \(items.count)")
+
+        var withSongId = 0
+        for (index, item) in items.enumerated() {
+            guard let renderers = panelRenderers(from: item) else { continue }
+            let renderer = renderers.primary
+            let videoId = renderer["videoId"] as? String ?? "?"
+            let navEndpoint = renderer["navigationEndpoint"] as? [String: Any]
+            let watchEndpoint = navEndpoint?["watchEndpoint"] as? [String: Any]
+            let params = watchEndpoint?["params"] as? String ?? ""
+            let songId = albumSongVideoId(inParams: params)
+            if songId != nil { withSongId += 1 }
+            print("   [\(index)] \(describePanelRenderer(renderer))")
+            print("         params: \(params.isEmpty ? "(none)" : params)")
+            print("         song:   \(songId ?? "-")")
+            _ = videoId
+        }
+        print("\n   entries naming a song: \(withSongId) of \(items.count)")
+
+        // The apps' own clients are the ones Morphe reads: the album place of a music video's
+        // song is a field WEB_REMIX does not always return.
+        var nextSongIds: [String] = []
+        let clients: [(name: String, version: String, id: String?)] = [
+            ("WEB_REMIX", clientVersion, nil),
+            ("ANDROID_MUSIC", "8.15.51", "21"),
+        ]
+        for client in clients {
+            print("\n── next (\(client.name)) \(queueId) ──")
+            do {
+                let (nextData, nextStatus) = try await makeRequestWithClient(
+                    endpoint: "next",
+                    body: ["playlistId": queueId, "enablePersistentPlaylistPanel": true],
+                    clientName: client.name,
+                    clientVersionValue: client.version,
+                    clientId: client.id
+                )
+                print("✅ HTTP \(nextStatus)")
+
+                var nextItems: [[String: Any]] = []
+                collectPanelItems(in: nextData, into: &nextItems)
+                var nextWithSongId = 0
+                for (index, item) in nextItems.enumerated() {
+                    guard let renderers = panelRenderers(from: item) else { continue }
+                    let renderer = renderers.primary
+                    let navEndpoint = renderer["navigationEndpoint"] as? [String: Any]
+                    let watchEndpoint = navEndpoint?["watchEndpoint"] as? [String: Any]
+                    let params = watchEndpoint?["params"] as? String ?? ""
+                    let songId = albumSongVideoId(inParams: params)
+                    if let songId {
+                        nextWithSongId += 1
+                        nextSongIds.append(songId)
+                    }
+                    print("   [\(index)] \(describePanelRenderer(renderer)) | song \(songId ?? "-")")
+                }
+                print("   entries naming a song: \(nextWithSongId) of \(nextItems.count)")
+            } catch {
+                print("❌ next error: \(error.localizedDescription)")
+            }
+        }
+
+        guard !nextSongIds.isEmpty else { return }
+
+        // The queue entries of the songs themselves, one request for the whole album.
+        print("\n── music/get_queue (videoIds: \(nextSongIds.count)) ──")
+        do {
+            let (songsData, songsStatus) = try await makeRequest(
+                endpoint: "music/get_queue",
+                body: ["videoIds": nextSongIds]
+            )
+            print("✅ HTTP \(songsStatus)")
+            var songItems: [[String: Any]] = []
+            collectPanelItems(in: songsData, into: &songItems)
+            for (index, item) in songItems.enumerated() {
+                guard let renderers = panelRenderers(from: item) else { continue }
+                let renderer = renderers.primary
+                let videoId = renderer["videoId"] as? String ?? "?"
+                let duration = joinedRunsText(renderer["lengthText"] as? [String: Any]) ?? "-:"
+                print("   [\(index)] \(videoId) | \(duration) | \(describePanelRenderer(renderer))")
+            }
+            print("   song entries: \(songItems.count) of \(nextSongIds.count)")
+        } catch {
+            print("❌ song fetch error: \(error.localizedDescription)")
+        }
+
+        if let outputFile,
+           let prettyData = try? JSONSerialization.data(withJSONObject: data, options: .prettyPrinted)
+        {
+            try prettyData.write(to: URL(fileURLWithPath: outputFile))
+            print("   💾 Saved to: \(outputFile)")
+        }
+    } catch {
+        print("❌ Queue error: \(error.localizedDescription)")
+    }
+}
+
+/// Collects every `watchEndpoint` on a response.
+private func collectWatchEndpoints(in value: Any, into endpoints: inout [[String: Any]]) {
+    if let dictionary = value as? [String: Any] {
+        if let watchEndpoint = dictionary["watchEndpoint"] as? [String: Any] {
+            endpoints.append(watchEndpoint)
+        }
+        for nested in dictionary.values {
+            collectWatchEndpoints(in: nested, into: &endpoints)
+        }
+    } else if let array = value as? [Any] {
+        for element in array {
+            collectWatchEndpoints(in: element, into: &endpoints)
+        }
+    }
+}
+
+/// Decodes the song video id out of an album music video's watch endpoint `params`.
+///
+/// The params are URL-safe base64 protobuf, with the padding URL encoded, and field 52 holds the
+/// video id of the album song the music video stands for.
+func albumSongVideoId(inParams params: String) -> String? {
+    guard !params.isEmpty, let data = base64URLDecode(params) else { return nil }
+
+    let bytes = [UInt8](data)
+    var index = 0
+    while index < bytes.count {
+        guard let (tag, next) = readVarint(bytes, from: index) else { return nil }
+        index = next
+        let number = Int(tag >> 3)
+        let wireType = Int(tag & 0x7)
+
+        switch wireType {
+        case 0:
+            guard let (_, next) = readVarint(bytes, from: index) else { return nil }
+            index = next
+        case 1:
+            index += 8
+        case 2:
+            guard let (length, next) = readVarint(bytes, from: index) else { return nil }
+            let start = next
+            let end = start + Int(length)
+            guard end <= bytes.count else { return nil }
+            if number == 52 {
+                let value = String(decoding: bytes[start..<end], as: UTF8.self)
+                return value.isEmpty ? nil : value
+            }
+            index = end
+        case 5:
+            index += 4
+        default:
+            return nil
+        }
+    }
+
+    return nil
+}
+
+private func readVarint(_ bytes: [UInt8], from index: Int) -> (UInt64, Int)? {
+    var value: UInt64 = 0
+    var shift: UInt64 = 0
+    var cursor = index
+    while cursor < bytes.count {
+        let byte = bytes[cursor]
+        value |= UInt64(byte & 0x7F) << shift
+        cursor += 1
+        if byte & 0x80 == 0 { return (value, cursor) }
+        shift += 7
+        if shift > 63 { return nil }
+    }
+    return nil
+}
+
+private func base64URLDecode(_ value: String) -> Data? {
+    var text = value
+        .replacingOccurrences(of: "%3D", with: "=")
+        .replacingOccurrences(of: "-", with: "+")
+        .replacingOccurrences(of: "_", with: "/")
+    while text.count % 4 != 0 { text += "=" }
+    return Data(base64Encoded: text)
 }
 
 func checkAuthStatus() {
@@ -2230,6 +2505,14 @@ func runMain() async {
             return
         }
         await exploreVariants(filteredArgs[1], verbose: verbose, outputFile: outputFile)
+
+    case "albumqueue":
+        guard filteredArgs.count >= 2 else {
+            print("❌ Usage: albumqueue <albumId|playlistId>")
+            print("   Prints the song each album music video stands for, from the watch endpoint params.")
+            return
+        }
+        await exploreAlbumSongs(filteredArgs[1], verbose: verbose, outputFile: outputFile)
 
     case "continuation":
         guard filteredArgs.count >= 2 else {

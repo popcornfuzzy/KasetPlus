@@ -350,6 +350,23 @@ untouched again: the cache holds what the provider returned and the conversion r
 when the sheet is displayed, which is where the synthetic words were being created
 in the first place.
 
+## Amendment: the dots need a silence the sheet can sit on
+
+The pause threshold was 600 ms, a number picked before the scroll had a lead of its own.
+The sheet does not travel to a pause row early — a row with nothing to sing takes neither a
+baton nor a travel early — and it leaves for the next line one `KaraokeTiming.scrollLeadMs`
+(500 ms) before that line's first word. So the three dots stood still for `gap − 500 ms`,
+and a 600 ms interlude showed them for **100 ms**: the travel arriving and the travel
+leaving again, with no pause in between. In a song with short breaths between its lines that
+read as a stutter in the scroll rather than as the dots.
+
+`SyncedLyrics.defaultPauseGapThresholdMs` is now **two scroll leads** (1 s), derived from
+`KaraokeTiming.scrollLeadMs` rather than written down, so retuning the scroll keeps the two
+in step. That is the shortest silence that leaves the dots in place for a lead of their own.
+A shorter gap gets no row at all when the gap is implicit, and a silent line a provider did
+spell out falls back to the `♪` the short gap has always drawn, so nothing gains a row it
+did not have before.
+
 ## Consequences
 
 - Backing vocals are spaced correctly and no longer drag the lead line's karaoke
@@ -377,6 +394,9 @@ in the first place.
   interlude is read from the timeline itself, so line-synced and word-synced
   sheets behave the same way, and a source that spells its interludes out
   explicitly still gets exactly one row for each.
+- The dots need a silence of **two scroll leads** (1 s) or longer. Shorter than
+  that the sheet is only arriving and leaving again, so no dots are drawn: an
+  implicit gap gets no row, and an explicit silent line falls back to `♪`.
 - The dots' motion is a function of the interlude's length and position, so it is
   testable without a display link (`PauseDotsBounceTests`), and a 10-hour
   interlude is as well-behaved as a 600 ms one.

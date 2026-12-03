@@ -92,3 +92,4 @@ What becomes easier or more difficult because of this change?
 | [0056](0056-overlapping-word-timed-lines.md) | Overlapping Word-by-Word Lines | Accepted |
 | [0057](0057-album-a-now-playing-track-opens.md) | The Album a Now-Playing Track Opens | Accepted |
 | [0058](0058-now-playing-overview-scrolls-over-its-cover.md) | The Now Playing Overview Scrolls Over Its Cover | Accepted |
+| [0059](0059-lyrics-match-identity.md) | A Lyrics Match Must Be the Same Recording | Accepted |

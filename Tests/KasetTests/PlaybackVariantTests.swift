@@ -128,6 +128,60 @@ struct PlaybackVariantTests {
         #expect(self.playerService.isSidebarVideoShowing == true)
     }
 
+    // MARK: - Album Rows
+
+    /// An album's queue names the song of each music video, and the resolver puts that song in the
+    /// queue with the album's upload as its counterpart (`AlbumSongResolver`). The sidebar's Video
+    /// toggle is drawn from that pairing, so it has to survive the swap — for a row the album typed
+    /// as a video and for one it left untyped, which is the shape the resolver exists for.
+    @Test(
+        "An album video that plays as its song still offers the Video toggle",
+        arguments: [MusicVideoType?.none, .omv]
+    )
+    func albumSongKeepsVideoToggle(type: MusicVideoType?) async {
+        let album = Album(
+            id: "MPREb_test",
+            title: "Test Album",
+            artists: [Artist(id: "UC1", name: "Artist")],
+            thumbnailURL: URL(string: "https://example.com/album.jpg"),
+            year: "2026",
+            trackCount: 1
+        )
+        let videoRow = Song(
+            id: "video-id",
+            title: "Song",
+            artists: [Artist(id: "UC1", name: "Artist")],
+            album: album,
+            duration: 200,
+            thumbnailURL: album.thumbnailURL,
+            videoId: "video-id",
+            musicVideoType: type
+        )
+        let audio = self.makeAudio()
+
+        let resolved = await AlbumSongResolver.songs(
+            for: [videoRow],
+            album: album,
+            preferAudioVariants: true
+        ) { _ in
+            [AlbumSongVariant(videoId: "video-id", song: audio)]
+        }
+
+        #expect(resolved.first?.videoId == "audio-id")
+        #expect(resolved.first?.counterpart?.isVideoVariant == true)
+
+        await self.playerService.play(song: resolved[0])
+
+        #expect(self.playerService.currentTrack?.videoId == "audio-id")
+        #expect(self.playerService.currentTrackHasVideo == true)
+        #expect(self.playerService.hasVideoSurface == true)
+        #expect(self.playerService.currentTrackVideoVariant?.videoId == "video-id")
+
+        self.playerService.setSidebarVideoEnabled(true)
+        #expect(self.playerService.isSidebarVideoShowing == true)
+        #expect(self.playerService.pendingPlayVideoId == "video-id")
+    }
+
     @Test("A video is resolved to its song before its page is chosen")
     func videoResolvesBeforePlayback() async {
         let video = self.makeVideo()

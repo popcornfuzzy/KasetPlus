@@ -39,8 +39,10 @@ actor CanvasCache {
     /// Music's old artist-level artwork, which painted the newest album's canvas over
     /// songs from other albums; `v3` invalidated the ones written while the album was
     /// searched by a name YouTube no longer reports correctly, which cached misses for
-    /// tracks whose album Apple does have.
-    private static let keyVersion = "v3"
+    /// tracks whose album Apple does have. `v4` invalidated the lookups that named Apple
+    /// Music's 3:4 motion cut, which the square artwork card cropped and enlarged, so
+    /// those tracks resolve to the square cut instead of replaying the old answer.
+    private static let keyVersion = "v4"
 
     private let fileManager = FileManager.default
     private let directoryURL: URL

@@ -37,6 +37,22 @@ struct LyricsArtistNormalizerTests {
         #expect(LyricsArtistNormalizer.normalizeTitleForSearch("Song Name [OFFICIAL VIDEO]") == "song name")
         #expect(LyricsArtistNormalizer.normalizeTitleForSearch("Song Name [Official Video]") == "song name")
     }
+
+    @Test("strips credit and release decorations from a title's identity")
+    func stripsTitleDecorationsForMatching() {
+        #expect(LyricsArtistNormalizer.normalizeTitleForMatching("Song (feat. Artist B)") == "song")
+        #expect(LyricsArtistNormalizer.normalizeTitleForMatching("Song [ft. Artist B]") == "song")
+        #expect(LyricsArtistNormalizer.normalizeTitleForMatching("Song - Remastered 2011") == "song")
+        #expect(LyricsArtistNormalizer.normalizeTitleForMatching("Song – Radio Edit") == "song")
+        #expect(LyricsArtistNormalizer.normalizeTitleForMatching("Song (Live at the Roundhouse)") == "song")
+        #expect(LyricsArtistNormalizer.normalizeTitleForMatching("HoMe boy (feat. LeeHi)") == "home boy")
+    }
+
+    @Test("keeps a subtitle that names a different song")
+    func keepsMeaningfulSubtitlesForMatching() {
+        #expect(LyricsArtistNormalizer.normalizeTitleForMatching("Song (Pt. 2)") == "song (pt. 2)")
+        #expect(LyricsArtistNormalizer.normalizeTitleForMatching("Home") == "home")
+    }
 }
 
 @Suite(.tags(.service))
@@ -78,7 +94,7 @@ struct LRCLibProviderSelectionTests {
             info: info
         )
 
-        #expect(selected.id == 2)
+        #expect(selected?.id == 2)
     }
 
     @Test("keeps duration behavior when artist data is empty")
@@ -115,7 +131,7 @@ struct LRCLibProviderSelectionTests {
 
         let selected = LRCLibProvider.selectBestMatch(from: [farDuration, closeDuration], info: info)
 
-        #expect(selected.id == 2)
+        #expect(selected?.id == 2)
     }
 
     @Test("prefers normalized title match when one candidate uses official video suffix")
@@ -152,6 +168,80 @@ struct LRCLibProviderSelectionTests {
 
         let selected = LRCLibProvider.selectBestMatch(from: [wrongTitle, correctTitle], info: info)
 
-        #expect(selected.id == 2)
+        #expect(selected?.id == 2)
+    }
+
+    @Test("rejects another song whose title only starts with the searched one")
+    func rejectsAnotherSongWithTheSearchedTitleAsItsPrefix() {
+        // "Home" by CODE KUNST (2:38) is not in LRCLib; its full-text search answers with the
+        // artist's "HoMe boy (feat. LeeHi)" (4:06), which is another song.
+        let info = LyricsSearchInfo(
+            title: "Home",
+            artist: "CODE KUNST",
+            album: "Remember Archive",
+            duration: 158,
+            videoId: "video-id"
+        )
+
+        let otherSong = LRCLibModel(
+            id: 5_732_673,
+            trackName: "HoMe boy (feat. LeeHi)",
+            artistName: "CODE KUNST",
+            albumName: "Remember Archive",
+            duration: 246,
+            instrumental: false,
+            plainLyrics: "Plain",
+            syncedLyrics: "[00:20.99]Line"
+        )
+
+        #expect(LRCLibProvider.selectBestMatch(from: [otherSong], info: info) == nil)
+    }
+
+    @Test("rejects the same title at another length")
+    func rejectsSameTitleWithAnotherLength() {
+        let info = LyricsSearchInfo(
+            title: "Home",
+            artist: "CODE KUNST",
+            album: nil,
+            duration: 158,
+            videoId: "video-id"
+        )
+
+        let longerRecording = LRCLibModel(
+            id: 1,
+            trackName: "Home",
+            artistName: "CODE KUNST",
+            albumName: nil,
+            duration: 246,
+            instrumental: false,
+            plainLyrics: "Plain",
+            syncedLyrics: "[00:20.99]Line"
+        )
+
+        #expect(LRCLibProvider.selectBestMatch(from: [longerRecording], info: info) == nil)
+    }
+
+    @Test("accepts a submission that only adds a featured credit")
+    func acceptsFeaturedCreditDecoration() {
+        let info = LyricsSearchInfo(
+            title: "Song (feat. Artist B)",
+            artist: "Artist A",
+            album: nil,
+            duration: 180,
+            videoId: "video-id"
+        )
+
+        let submission = LRCLibModel(
+            id: 7,
+            trackName: "Song",
+            artistName: "Artist A feat. Artist B",
+            albumName: nil,
+            duration: 182,
+            instrumental: false,
+            plainLyrics: "Plain",
+            syncedLyrics: "[00:00.00]Line"
+        )
+
+        #expect(LRCLibProvider.selectBestMatch(from: [submission], info: info)?.id == 7)
     }
 }

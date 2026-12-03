@@ -699,10 +699,17 @@ queue show the album art, and keeps the video for the sidebar video. See
 |-----------|------|---------|
 | `SongVariantMatcher` | `Sources/Kaset/Services/Player/SongVariantMatcher.swift` | Resolves entries to the song variant, scores search candidates, caches results |
 | `PlaylistPanelItemParser` | `Sources/Kaset/Services/API/Parsers/PlaylistPanelItemParser.swift` | Reads the `playlistPanelVideoWrapperRenderer` counterpart |
+| `AlbumQueueParser` | `Sources/Kaset/Services/API/AlbumSongVariants.swift` | Reads field 52 of an album queue's watch endpoint params |
+| `AlbumSongResolver` | `Sources/Kaset/Services/Player/AlbumSongResolver.swift` | Puts an album's songs at its videos' places for playback |
 | `SongCounterpart` | `Sources/Kaset/Models/Song.swift` | Flat pairing stored on `Song` |
 
 - The pairing is the API's song/video switcher when present, else a filtered song search scored on
 title, artist and length (`searchSongs`).
+- An album's own queue names its songs: each music video's watch endpoint `params` carry the song's
+video id (field 52), and `music/get_queue` answers with that song's entry. Playing an album reads the
+mapping once and swaps the rows before they start (`YTMusicClient.getAlbumSongVariants` +
+`AlbumSongResolver`), so its tracks never play as videos and no search runs for them. Rows the album
+names no song for fall back to the search above.
 - Resolution runs ahead of playback for the next `PlayerService.variantResolutionWindow` entries,
 and `play(song:)` resolves the row it is about to play before choosing a page, replacing that row in
 the queue. A row with no `musicVideoType` — a link, or a browsed row whose response omitted the

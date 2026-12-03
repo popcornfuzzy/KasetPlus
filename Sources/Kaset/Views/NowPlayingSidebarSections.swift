@@ -445,8 +445,12 @@ struct NowPlayingSidebarMediaControls: View {
                     .padding(.leading, 8)
             }
         }
-        .frame(height: visibleHeight, alignment: .topLeading)
-        .frame(maxWidth: .infinity, alignment: .top)
+        // Full width, exactly the visible height, and the controls on the media's own bottom-leading
+        // corner. The order matters: a height frame around the content first, then a full-width frame
+        // aligned to the top, shrank this container to the button's own width and centred it — the
+        // toggle floated at the top of the column, in the middle, instead of on the media's corner.
+        .frame(maxWidth: .infinity, alignment: .bottomLeading)
+        .frame(height: visibleHeight, alignment: .bottomLeading)
     }
 
     private var canvasSwitchLabel: String {
