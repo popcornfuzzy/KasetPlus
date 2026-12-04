@@ -6,32 +6,25 @@ A native macOS YouTube Music client built with Swift and SwiftUI.
 
 This is a fork of [Kaset made by sozercan](https://github.com/sozercan/kaset) that removes the option to watch YouTube videos completely, focusing solely on music playback and also add some additional features like the add to playlist button in the player bar and a fullscreen view for lyrics.
 
-<img src="docs/screenshot.webp" alt="Kaset Screenshot">
-<img src="docs/lyrics-animation.webp" alt="Lyrics-Animation"
+<img src="docs/screenshot.webp" alt="Kaset Screenshot" width="100%">
+
+<img src="docs/lyrics-animation.webp" alt="Lyrics Animation" width="100%">
 
 ## Features
 
-- ⏯️ **Add Songs to Playlist** – Easily add songs to your playlists from the player bar 
-- 🎵 **Native macOS Experience** — Apple Music-style UI with Liquid Glass player bar and clean sidebar navigation
-- 🎛️ **System Integration** — Now Playing in Control Center, media key support
-- 🎧 **Discord Rich Presence** — Show what you're listening to on your Discord profile: the track, the artists, artwork, a progress bar, and buttons for the song and Kaset on GitHub
-- 📳 **Trackpad Support** — Tactile feedback on Force Touch trackpads for player controls and navigation
-- 📺 **Google Cast** — Send audio to Chromecast and other Cast devices from the player bar
-- 🔊 **Background Audio** — Music continues playing when the window is closed; stops on quit
-- ⌨️ **[Keyboard Shortcuts](docs/keyboard-shortcuts.md)** — Full keyboard control for playback, navigation, and more
-- 🧭 **Explore** — Discover new releases, charts, and moods & genres
-- 🎙️ **Podcasts** — Browse and listen to podcasts with episode progress tracking and support for video
-- 📚 **Library Access** — Browse your playlists, liked songs, and subscribed podcasts
-- 🔍 **Search** — Find songs, albums, artists, playlists, and podcasts
-- 📜 **Lyrics** — View plain and synced lyrics with line-by-line highlighting when timing data is available
-- 💾 **Lyrics Caching** – Caches lyrics of songs you have played so lyrics load faster on future plays  
-- 📃 **Queue Management** — View, reorder, shuffle, and clear your playback queue
-- 📣 **Share** — Share songs, playlists, albums, and artists via the native macOS share sheet
-- 🧑‍🎤 **Fullscreen View** – Open fullscreen view to focus on the lyrics with beautiful animations
-- ﹗ **Only Youtube Music – no Youtube bloat** – This fork removes the option to watch Youtube videos completely 
-- 🎵 **Song/Video Matching** – Music videos play as their song-only version with proper album art; the video stays one miniplayer click away
-- 📼 **Picture in Picture** – Watch music videos in a small window along with your song (not available for tracks with no video counterpart)
-  
+| Feature | What it does |
+| --- | --- |
+| **Song ↔ video matching** | A music video plays as its song-only version with proper album art; the video is one click away in the miniplayer or Picture in Picture. |
+| **Karaoke lyrics** | Line- and word-synced lyrics, cached after the first play, plus a fullscreen lyrics player. |
+| **Queue** | View, reorder, shuffle, and clear it from the side panel. |
+| **Add to playlist** | Add the current track to any playlist straight from the player bar. |
+| **Background audio & sleep timer** | Keeps playing with the window closed; pauses after 5–60 minutes from the Playback menu. |
+| **Explore, Radios, Library, History** | New releases, moods & genres, and stations built from any song or artist; your playlists, liked songs, and everything you played. |
+| **Podcasts** | Episodes with progress, transcripts, and a fullscreen episode player. |
+| **System integration** | Now Playing in Control Center, media keys, Force Touch feedback on the player controls. |
+| **Discord Rich Presence** | Track, artists, artwork, progress, and buttons on your profile. |
+| **Google Cast** | Send audio to Chromecast and other Cast devices. |
+| **Last.fm** | Scrobbles with an offline queue, so dropped connections lose nothing. |
 
 ## Requirements
 
