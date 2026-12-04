@@ -20,9 +20,8 @@ struct ExploreViewModelTests {
         #expect(self.viewModel.sections.isEmpty)
     }
 
-    @Test("Load success filters out Charts section")
+    @Test("Load success keeps every section")
     func loadSuccess() async {
-        // "Charts" section is filtered out by ExploreViewModel since it's in the sidebar
         let expectedSections = [
             TestFixtures.makeHomeSection(title: "New releases"),
             TestFixtures.makeHomeSection(title: "Charts"),
@@ -34,10 +33,10 @@ struct ExploreViewModelTests {
 
         #expect(self.mockClient.getExploreCalled == true)
         #expect(self.viewModel.loadingState == .loaded)
-        // "Charts" section is filtered out, so we expect 2 sections
-        #expect(self.viewModel.sections.count == 2)
+        #expect(self.viewModel.sections.count == 3)
         #expect(self.viewModel.sections[0].title == "New releases")
-        #expect(self.viewModel.sections[1].title == "Moods & genres")
+        #expect(self.viewModel.sections[1].title == "Charts")
+        #expect(self.viewModel.sections[2].title == "Moods & genres")
     }
 
     @Test("Load error sets error state")

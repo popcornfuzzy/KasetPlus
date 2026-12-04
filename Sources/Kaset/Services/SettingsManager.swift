@@ -41,7 +41,7 @@ final class SettingsManager {
     enum LaunchPage: String, CaseIterable, Identifiable {
         case home
         case explore
-        case charts
+        case radios
         case moodsAndGenres
         case newReleases
         case likedMusic
@@ -56,7 +56,7 @@ final class SettingsManager {
             switch self {
             case .home: String(localized: "Home")
             case .explore: String(localized: "Explore")
-            case .charts: String(localized: "Charts")
+            case .radios: String(localized: "Radios")
             case .moodsAndGenres: String(localized: "Moods & Genres")
             case .newReleases: String(localized: "New Releases")
             case .likedMusic: String(localized: "Liked Music")
@@ -70,7 +70,7 @@ final class SettingsManager {
             switch self {
             case .home: .home
             case .explore: .explore
-            case .charts: .charts
+            case .radios: .radios
             case .moodsAndGenres: .moodsAndGenres
             case .newReleases: .newReleases
             case .likedMusic: .likedMusic

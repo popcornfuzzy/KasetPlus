@@ -1,15 +1,18 @@
 import SwiftUI
 
-/// Charts view displaying top songs, albums, and trending charts.
+/// Radios view displaying the account's mixes and its artists' radios.
 @available(macOS 26.0, *)
-struct ChartsView: View {
-    @State var viewModel: ChartsViewModel
+struct RadiosView: View {
+    @State var viewModel: RadiosViewModel
     @Environment(PlayerService.self) private var playerService
+    @Environment(SongLikeStatusManager.self) private var likeStatusManager
+    @Environment(LibraryViewModel.self) private var libraryViewModel: LibraryViewModel?
+    @Environment(AccountService.self) private var accountService: AccountService?
     @State private var navigationPath = NavigationPath()
     @State private var networkMonitor = NetworkMonitor.shared
 
     var body: some View {
-        PageNavigationStack(id: "charts", path: self.$navigationPath) {
+        PageNavigationStack(id: "radios", path: self.$navigationPath) {
             Group {
                 if !self.networkMonitor.isConnected, !self.viewModel.loadingState.hasContent {
                     ErrorView(
@@ -21,7 +24,7 @@ struct ChartsView: View {
                 } else {
                     switch self.viewModel.loadingState {
                     case .idle, .loading:
-                        LoadingView(String(localized: "Loading charts..."))
+                        HomeLoadingView()
                     case .loaded, .loadingMore:
                         self.contentView
                     case let .error(error):
@@ -32,17 +35,23 @@ struct ChartsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .pageTitle(id: "charts", title: String(localized: "Charts"))
+            .pageTitle(id: "radios", title: String(localized: "Radios"))
             .navigationDestinations(client: self.viewModel.client, artistPath: self.$navigationPath)
+            // The pane draws the bar itself (`PlayerBar`); the page reserves the band it sits in.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 PlayerBar.reservedBand
             }
         }
+        // The mixes belong to the account, so the page tells its model which account it is showing.
         .onAppear {
-            if self.viewModel.loadingState == .idle {
-                Task {
-                    await self.viewModel.load()
-                }
+            let accountID = self.accountService?.currentAccount?.id
+            Task {
+                await self.viewModel.activate(accountID: accountID)
+            }
+        }
+        .onChange(of: self.accountService?.currentAccount?.id) { _, accountID in
+            Task {
+                await self.viewModel.activate(accountID: accountID)
             }
         }
         .refreshable {
@@ -53,54 +62,27 @@ struct ChartsView: View {
     // MARK: - Views
 
     private var contentView: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 32) {
-                ForEach(self.viewModel.sections) { section in
-                    self.sectionView(section)
-                }
-            }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 20)
-        }
-    }
-
-    private func sectionView(_ section: HomeSection) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(section.title)
-                .font(.title2)
-                .fontWeight(.semibold)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 16) {
-                    if section.isChart {
-                        ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
-                            HomeSectionItemCard(item: item, rank: index + 1) {
-                                self.playItem(item, in: section, at: index)
-                            }
-                        }
-                    } else {
-                        ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
-                            HomeSectionItemCard(item: item) {
-                                self.playItem(item, in: section, at: index)
-                            }
-                        }
-                    }
-                }
-            }
-            .scrollClipDisabled()
-            .horizontalRowEdgeFade()
-        }
+        HomeFeedCollectionView(
+            sections: self.viewModel.sections,
+            client: self.viewModel.client,
+            playerService: self.playerService,
+            likeStatusManager: self.likeStatusManager,
+            libraryViewModel: self.libraryViewModel,
+            onSelect: { item in self.playItem(item) }
+        )
     }
 
     // MARK: - Actions
 
-    private func playItem(_ item: HomeSectionItem, in _: HomeSection, at _: Int) {
+    private func playItem(_ item: HomeSectionItem) {
         switch item {
         case let .song(song):
+            // Play the song and fetch similar songs (radio queue) in the background
             Task {
                 await self.playerService.playWithRadio(song: song)
             }
         case let .playlist(playlist):
+            // Mixes and artist radios are playlists: their page is the station.
             self.navigationPath.append(playlist)
         case let .album(album):
             let playlist = Playlist(
@@ -121,6 +103,6 @@ struct ChartsView: View {
 #Preview {
     let authService = AuthService()
     let client = YTMusicClient(authService: authService, webKitManager: .shared)
-    ChartsView(viewModel: ChartsViewModel(client: client))
+    RadiosView(viewModel: RadiosViewModel(client: client))
         .environment(PlayerService())
 }

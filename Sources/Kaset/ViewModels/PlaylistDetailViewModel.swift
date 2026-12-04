@@ -316,16 +316,20 @@ final class PlaylistDetailViewModel {
     }
 
     private func fetchPlaylistDetail() async throws -> (detail: PlaylistDetail, hasMore: Bool, hasRecommendations: Bool) {
-        // For radio playlists (RDCLAK prefix), use the queue API to get all tracks at once
-        // This bypasses the broken continuation pagination for these playlists
-        // Check for both VL-prefixed and raw RDCLAK IDs
         let playlistId = self.playlist.id
-        let isRadioPlaylist = playlistId.contains("RDCLAK") || playlistId.hasPrefix("RD")
-        self.logger.debug("Playlist ID: \(playlistId), isRadioPlaylist: \(isRadioPlaylist)")
 
         let response = try await client.getPlaylist(id: playlistId)
         var detail = response.detail
         var hasMore = response.hasMore
+
+        // A station has no page of its own — `VL` + an `RDEM…`/`RDAMVM…` ID answers with an empty
+        // document — so its tracks are the queue, and the header comes from the card it was opened
+        // from. A curated radio (`RDCLAK…`) has a page but paginates badly. A mix (`RDTMAK…`) has a
+        // page and keeps it.
+        let normalizedId = self.playlist.normalizedId
+        let pageIsEmpty = detail.title == "Unknown Playlist" && detail.tracks.isEmpty
+        let isRadioPlaylist = normalizedId.hasPrefix("RDCLAK") || (normalizedId.hasPrefix("RD") && pageIsEmpty)
+        self.logger.debug("Playlist ID: \(playlistId), isRadioPlaylist: \(isRadioPlaylist)")
 
         // If it's a radio playlist, always fetch all tracks via queue API
         // The browse API often returns hasMore=false even when there are more tracks

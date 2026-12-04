@@ -119,7 +119,7 @@ enum HomeResponseParser {
             return self.parseMusicImmersiveCarouselShelf(immersiveCarouselRenderer)
         }
 
-        // Try gridRenderer (used for charts and grids)
+        // Try gridRenderer (used for grids)
         if let gridRenderer = data["gridRenderer"] as? [String: Any] {
             return self.parseGridRenderer(gridRenderer)
         }
@@ -270,7 +270,7 @@ enum HomeResponseParser {
         {
             text
         } else {
-            "Charts"
+            "Featured"
         }
 
         guard let items = data["items"] as? [[String: Any]] else {

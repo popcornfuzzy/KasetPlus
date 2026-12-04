@@ -649,16 +649,6 @@ struct CommandBarView: View {
                 await self.playSearchResult(query: query, description: description)
             }
 
-        case .charts:
-            // Try to get songs from Charts
-            if let songs = await self.findSongsFromCharts() {
-                await self.playerService.playQueue(songs, startingAt: 0)
-                self.resultMessage = "Playing top songs"
-            } else {
-                // Fallback to search
-                await self.playSearchResult(query: query, description: description)
-            }
-
         case .search:
             await self.playSearchResult(query: query, description: description)
         }
@@ -675,19 +665,6 @@ struct CommandBarView: View {
                 } else {
                     self.playerService.appendToQueue(songs)
                     self.resultMessage = "Added \(description.isEmpty ? "curated songs" : description) to queue"
-                }
-            } else {
-                await self.queueSearchResult(query: query, description: description)
-            }
-
-        case .charts:
-            if let songs = await self.findSongsFromCharts() {
-                if self.playerService.queue.isEmpty {
-                    await self.playerService.playQueue(songs, startingAt: 0)
-                    self.resultMessage = "Playing top songs"
-                } else {
-                    self.playerService.appendToQueue(songs)
-                    self.resultMessage = "Added top songs to queue"
                 }
             } else {
                 await self.queueSearchResult(query: query, description: description)
@@ -739,29 +716,6 @@ struct CommandBarView: View {
             return nil
         } catch {
             self.logger.error("Failed to fetch Moods & Genres: \(error.localizedDescription)")
-            return nil
-        }
-    }
-
-    /// Finds top songs from Charts.
-    private func findSongsFromCharts() async -> [Song]? {
-        do {
-            let response = try await client.getCharts()
-
-            // Look for song sections in charts
-            for section in response.sections {
-                let songs = section.items.compactMap { item -> Song? in
-                    if case let .song(song) = item { return song }
-                    return nil
-                }
-                if songs.count >= 5 {
-                    return Array(songs.prefix(25))
-                }
-            }
-
-            return nil
-        } catch {
-            self.logger.error("Failed to fetch Charts: \(error.localizedDescription)")
             return nil
         }
     }

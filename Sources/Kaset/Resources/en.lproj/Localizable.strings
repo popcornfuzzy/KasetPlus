@@ -214,7 +214,11 @@
 
 "Change your system language to English or another supported language." = "Change your system language to English or another supported language.";
 
-"Charts" = "Charts";
+"Radios" = "Radios";
+
+"Mixed for you" = "Mixed for you";
+
+"Artist radios" = "Artist radios";
 
 "Check Now" = "Check Now";
 
@@ -370,8 +374,6 @@
 "Load More" = "Load More";
 
 "Loading artist..." = "Loading artist...";
-
-"Loading charts..." = "Loading charts...";
 
 "Loading explore content..." = "Loading explore content...";
 

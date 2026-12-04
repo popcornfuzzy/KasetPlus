@@ -498,6 +498,40 @@ struct PlaylistDetailViewModelTests {
         #expect(self.viewModel.playlistDetail?.title == "Test Playlist")
     }
 
+    /// A station has no page of its own: `VL` + an `RDEM…` ID answers with a document that carries
+    /// no header and no tracks. Its tracks are the queue, and its header is the card it was opened
+    /// from — which is what made an artist radio read "Unknown Playlist" or fail outright.
+    @Test("A station page is built from the queue and the card that opened it")
+    func stationPageUsesQueueTracks() async {
+        let stationId = "RDEMM4X5Iw6jJcE3QuCh8BdQYw"
+        let station = TestFixtures.makePlaylist(id: stationId, title: "Tate McRae")
+        let viewModel = PlaylistDetailViewModel(
+            playlist: station,
+            client: self.mockClient,
+            cache: self.cache
+        )
+        viewModel.prefetchesFollowingPage = false
+
+        self.mockClient.playlistDetails[stationId] = PlaylistDetail(
+            playlist: Playlist(
+                id: stationId,
+                title: "Unknown Playlist",
+                description: nil,
+                thumbnailURL: nil,
+                trackCount: nil,
+                author: nil
+            ),
+            tracks: []
+        )
+        self.mockClient.playlistContinuationTracks[stationId] = [TestFixtures.makeSongs(count: 5)]
+
+        await viewModel.load()
+
+        #expect(viewModel.playlistDetail?.tracks.count == 5)
+        #expect(viewModel.playlistDetail?.title == "Tate McRae")
+        #expect(viewModel.hasMore == false)
+    }
+
     // MARK: - Artist Tests
 
     @Test("Album tracks without bylines inherit the album's artists")

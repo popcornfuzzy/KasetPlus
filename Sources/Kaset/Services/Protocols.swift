@@ -58,14 +58,8 @@ protocol YTMusicClientProtocol: Sendable {
     /// Whether more explore sections are available to load.
     var hasMoreExploreSections: Bool { get }
 
-    /// Fetches the charts page content (initial sections only for fast display).
-    func getCharts() async throws -> HomeResponse
-
-    /// Fetches the next batch of charts sections via continuation.
-    func getChartsContinuation() async throws -> [HomeSection]?
-
-    /// Whether more charts sections are available to load.
-    var hasMoreChartsSections: Bool { get }
+    /// Fetches the radios page content: the account's mixes and its artists' radios.
+    func getRadios() async throws -> HomeResponse
 
     /// Fetches the moods and genres page content (initial sections only for fast display).
     func getMoodsAndGenres() async throws -> HomeResponse

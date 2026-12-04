@@ -14,10 +14,6 @@ final class MockUITestYTMusicClient: YTMusicClientProtocol {
         false
     }
 
-    var hasMoreChartsSections: Bool {
-        false
-    }
-
     var hasMoreMoodsAndGenresSections: Bool {
         false
     }
@@ -80,13 +76,9 @@ final class MockUITestYTMusicClient: YTMusicClientProtocol {
         nil
     }
 
-    func getCharts() async throws -> HomeResponse {
+    func getRadios() async throws -> HomeResponse {
         try? await Task.sleep(for: .milliseconds(100))
         return HomeResponse(sections: Self.defaultHomeSections())
-    }
-
-    func getChartsContinuation() async throws -> [HomeSection]? {
-        nil
     }
 
     func getMoodsAndGenres() async throws -> HomeResponse {

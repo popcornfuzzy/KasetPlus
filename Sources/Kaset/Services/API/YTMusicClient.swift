@@ -9,7 +9,6 @@ import os
 enum PaginatedContentType: String, Hashable {
     case home = "FEmusic_home"
     case explore = "FEmusic_explore"
-    case charts = "FEmusic_charts"
     case moodsAndGenres = "FEmusic_moods_and_genres"
     case newReleases = "FEmusic_new_releases"
     case podcasts = "FEmusic_podcasts"
@@ -20,7 +19,6 @@ enum PaginatedContentType: String, Hashable {
         switch self {
         case .home: "home"
         case .explore: "explore"
-        case .charts: "charts"
         case .moodsAndGenres: "moods and genres"
         case .newReleases: "new releases"
         case .podcasts: "podcasts"
@@ -176,19 +174,78 @@ final class YTMusicClient: YTMusicClientProtocol {
         self.hasMoreSections(for: .explore)
     }
 
-    /// Fetches the charts page content (initial sections only for fast display).
-    func getCharts() async throws -> HomeResponse {
-        try await self.fetchPaginatedContent(type: .charts)
+    /// Fetches the radios page: the account's own mixes and its artists' radios.
+    ///
+    /// The mixes come from YouTube Music's own "Mixed for you" page, the grid behind the home
+    /// feed's shelf of the same name. The radios are the stations each artist in the account's
+    /// library carries, read from the library's artists listing.
+    func getRadios() async throws -> HomeResponse {
+        var sections: [HomeSection] = []
+        if let mixes = try await self.fetchPersonalMixes() {
+            sections.append(mixes)
+        }
+        if let artistRadios = await self.fetchArtistRadios() {
+            sections.append(artistRadios)
+        }
+        self.logger.info("Radios page loaded: \(sections.count) sections")
+        return HomeResponse(sections: sections)
     }
 
-    /// Fetches the next batch of charts sections via continuation.
-    func getChartsContinuation() async throws -> [HomeSection]? {
-        try await self.fetchContinuation(type: .charts)
+    /// YouTube Music's "Mixed for you" grid, the "More" behind the home feed's mix shelf.
+    private static let mixedForYouBrowseId = "FEmusic_mixed_for_you"
+    private static let mixedForYouParams = "ggMEgAKCBA%3D%3D"
+
+    /// The account's own mixes, as one section.
+    private func fetchPersonalMixes() async throws -> HomeSection? {
+        let body: [String: Any] = [
+            "browseId": Self.mixedForYouBrowseId,
+            "params": Self.mixedForYouParams,
+        ]
+        let data = try await self.request("browse", body: body, ttl: APICache.TTL.home)
+
+        // The grid has no header of its own; the page names it.
+        let items = HomeResponseParser.parse(data)
+            .sections
+            .flatMap(\.items)
+            .filter { item in
+                // Liked Music is an auto playlist, not a mix.
+                guard case let .playlist(playlist) = item else { return true }
+                return playlist.normalizedId != "LM"
+            }
+        guard !items.isEmpty else { return nil }
+
+        let title = String(localized: "Mixed for you")
+        return HomeSection(
+            id: ParsingHelpers.stableId(title: title, components: items.first?.id ?? ""),
+            title: title,
+            items: items
+        )
     }
 
-    /// Whether more charts sections are available to load.
-    var hasMoreChartsSections: Bool {
-        self.hasMoreSections(for: .charts)
+    /// Radio stations for the artists in the account's library.
+    ///
+    /// Best-effort: an empty library answers without the section, and a failure here must not blank
+    /// the mixes above it.
+    private func fetchArtistRadios() async -> HomeSection? {
+        do {
+            let data = try await self.request(
+                "browse",
+                body: ["browseId": "FEmusic_library_corpus_track_artists"],
+                ttl: APICache.TTL.library
+            )
+            let items = RadioParser.parseArtistRadios(data)
+            guard !items.isEmpty else { return nil }
+
+            let title = String(localized: "Artist radios")
+            return HomeSection(
+                id: ParsingHelpers.stableId(title: title, components: items.first?.id ?? ""),
+                title: title,
+                items: items
+            )
+        } catch {
+            self.logger.warning("Radios: artist radios unavailable: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     /// Fetches the moods and genres page content (initial sections only for fast display).
@@ -764,16 +821,12 @@ final class YTMusicClient: YTMusicClientProtocol {
     func getPlaylist(id: String) async throws -> PlaylistTracksResponse {
         self.logger.info("Fetching playlist: \(id)")
 
-        // Handle different ID formats:
-        // - VL... = playlist (already has prefix)
-        // - PL... = playlist (needs VL prefix)
-        // - RD... = radio/mix (use as-is)
-        // - OLAK... = album (use as-is)
-        // - MPRE... = album (use as-is)
-        let browseId: String = if id.hasPrefix("VL") || id.hasPrefix("RD") || id.hasPrefix("OLAK") || id.hasPrefix("MPRE") || id.hasPrefix("UC") {
+        // Playlist pages are browsed under `VL` + the playlist's ID, and that includes a mix
+        // (`RDTMAK…`) and a station (`RDEM…`, `RDAMVM…`): browsed raw, an `RD…` ID answers HTTP 400.
+        // An album page (`MPREb_…`), its audio playlist (`OLAK5uy_…`) and a channel (`UC…`) are
+        // browsed by their own spelling.
+        let browseId: String = if id.hasPrefix("VL") || id.hasPrefix("OLAK") || id.hasPrefix("MPRE") || id.hasPrefix("UC") {
             id
-        } else if id.hasPrefix("PL") {
-            "VL\(id)"
         } else {
             "VL\(id)"
         }

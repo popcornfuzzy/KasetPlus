@@ -14,7 +14,7 @@ struct SettingsManagerTests {
     func launchPageDisplayNames() {
         #expect(SettingsManager.LaunchPage.home.displayName == "Home")
         #expect(SettingsManager.LaunchPage.explore.displayName == "Explore")
-        #expect(SettingsManager.LaunchPage.charts.displayName == "Charts")
+        #expect(SettingsManager.LaunchPage.radios.displayName == "Radios")
         #expect(SettingsManager.LaunchPage.moodsAndGenres.displayName == "Moods & Genres")
         #expect(SettingsManager.LaunchPage.newReleases.displayName == "New Releases")
         #expect(SettingsManager.LaunchPage.likedMusic.displayName == "Liked Music")
@@ -42,7 +42,7 @@ struct SettingsManagerTests {
     func launchPageNavigationItem() {
         #expect(SettingsManager.LaunchPage.home.navigationItem == .home)
         #expect(SettingsManager.LaunchPage.explore.navigationItem == .explore)
-        #expect(SettingsManager.LaunchPage.charts.navigationItem == .charts)
+        #expect(SettingsManager.LaunchPage.radios.navigationItem == .radios)
         #expect(SettingsManager.LaunchPage.moodsAndGenres.navigationItem == .moodsAndGenres)
         #expect(SettingsManager.LaunchPage.newReleases.navigationItem == .newReleases)
         #expect(SettingsManager.LaunchPage.likedMusic.navigationItem == .likedMusic)
@@ -213,9 +213,9 @@ struct SettingsManagerTests {
         let originalLastUsed = manager.lastUsedPage
 
         manager.defaultLaunchPage = .lastUsed
-        manager.lastUsedPage = .charts
+        manager.lastUsedPage = .radios
 
-        #expect(manager.launchPage == .charts)
+        #expect(manager.launchPage == .radios)
 
         // Restore
         manager.defaultLaunchPage = originalPage

@@ -509,6 +509,7 @@ let authRequiredEndpoints = Set([
     "FEmusic_library_non_music_audio_list",
     "FEmusic_recently_played",
     "FEmusic_offline",
+    "FEmusic_mixed_for_you",
     "FEmusic_library_privately_owned_landing",
     "FEmusic_library_privately_owned_tracks",
     "FEmusic_library_privately_owned_albums",

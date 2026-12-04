@@ -96,7 +96,7 @@ struct MainWindow: View {
     @State private var homeViewModel: HomeViewModel?
     @State private var exploreViewModel: ExploreViewModel?
     @State private var searchViewModel: SearchViewModel?
-    @State private var chartsViewModel: ChartsViewModel?
+    @State private var radiosViewModel: RadiosViewModel?
     @State private var moodsAndGenresViewModel: MoodsAndGenresViewModel?
     @State private var newReleasesViewModel: NewReleasesViewModel?
     @State private var podcastsViewModel: PodcastsViewModel?
@@ -110,7 +110,7 @@ struct MainWindow: View {
         _homeViewModel = State(initialValue: HomeViewModel(client: client))
         _exploreViewModel = State(initialValue: ExploreViewModel(client: client))
         _searchViewModel = State(initialValue: SearchViewModel(client: client))
-        _chartsViewModel = State(initialValue: ChartsViewModel(client: client))
+        _radiosViewModel = State(initialValue: RadiosViewModel(client: client))
         _moodsAndGenresViewModel = State(initialValue: MoodsAndGenresViewModel(client: client))
         _newReleasesViewModel = State(initialValue: NewReleasesViewModel(client: client))
         _podcastsViewModel = State(initialValue: PodcastsViewModel(client: client))
@@ -908,8 +908,8 @@ struct MainWindow: View {
                 if let vm = exploreViewModel { ExploreView(viewModel: vm) }
             case .search:
                 if let vm = searchViewModel { SearchView(viewModel: vm) }
-            case .charts:
-                if let vm = chartsViewModel { ChartsView(viewModel: vm) }
+            case .radios:
+                if let vm = radiosViewModel { RadiosView(viewModel: vm) }
             case .moodsAndGenres:
                 if let vm = moodsAndGenresViewModel { MoodsAndGenresView(viewModel: vm) }
             case .newReleases:
@@ -1042,7 +1042,7 @@ struct MainWindow: View {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await self.homeViewModel?.refresh() }
             group.addTask { await self.exploreViewModel?.refresh() }
-            group.addTask { await self.chartsViewModel?.refresh() }
+            group.addTask { await self.radiosViewModel?.refresh() }
             group.addTask { await self.moodsAndGenresViewModel?.refresh() }
             group.addTask { await self.newReleasesViewModel?.refresh() }
             group.addTask { await self.podcastsViewModel?.refresh() }
@@ -1058,7 +1058,7 @@ enum NavigationItem: String, Hashable, CaseIterable, Identifiable {
     case home = "Home"
     case explore = "Explore"
     case search = "Search"
-    case charts = "Charts"
+    case radios = "Radios"
     case moodsAndGenres = "Moods & Genres"
     case newReleases = "New Releases"
     case podcasts = "Podcasts"
@@ -1078,8 +1078,8 @@ enum NavigationItem: String, Hashable, CaseIterable, Identifiable {
             String(localized: "Explore")
         case .search:
             String(localized: "Search")
-        case .charts:
-            String(localized: "Charts")
+        case .radios:
+            String(localized: "Radios")
         case .moodsAndGenres:
             String(localized: "Moods & Genres")
         case .newReleases:
@@ -1103,8 +1103,8 @@ enum NavigationItem: String, Hashable, CaseIterable, Identifiable {
             "globe"
         case .search:
             "magnifyingglass"
-        case .charts:
-            "chart.line.uptrend.xyaxis"
+        case .radios:
+            "dot.radiowaves.left.and.right"
         case .moodsAndGenres:
             "theatermask.and.paintbrush"
         case .newReleases:

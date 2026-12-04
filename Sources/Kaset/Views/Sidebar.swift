@@ -64,8 +64,8 @@ struct Sidebar: View {
                         self.navigationRow(.explore)
                             .accessibilityIdentifier(AccessibilityID.Sidebar.exploreItem)
 
-                        self.navigationRow(.charts)
-                            .accessibilityIdentifier(AccessibilityID.Sidebar.chartsItem)
+                        self.navigationRow(.radios)
+                            .accessibilityIdentifier(AccessibilityID.Sidebar.radiosItem)
 
                         self.navigationRow(.moodsAndGenres)
                             .accessibilityIdentifier(AccessibilityID.Sidebar.moodsAndGenresItem)

@@ -110,7 +110,11 @@
 
 "Change your system language to English or another supported language." = "Sistem dilinizi İngilizceye veya desteklenen başka bir dile değiştirin.";
 
-"Charts" = "Listeler";
+"Radios" = "Radyolar";
+
+"Mixed for you" = "Sizin için karışımlar";
+
+"Artist radios" = "Sanatçı radyoları";
 
 "Check Now" = "Şimdi Denetle";
 
@@ -263,8 +267,6 @@
 "Load More" = "Daha Fazla Yükle";
 
 "Loading artist..." = "Sanatçı yükleniyor...";
-
-"Loading charts..." = "Listeler yükleniyor...";
 
 "Loading explore content..." = "Keşif içeriği yükleniyor...";
 

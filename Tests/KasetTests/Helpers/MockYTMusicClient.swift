@@ -26,8 +26,7 @@ final class MockYTMusicClient: YTMusicClientProtocol {
     var homeContinuationSections: [[HomeSection]] = []
     var exploreResponse: HomeResponse = .init(sections: [])
     var exploreContinuationSections: [[HomeSection]] = []
-    var chartsResponse: HomeResponse = .init(sections: [])
-    var chartsContinuationSections: [[HomeSection]] = []
+    var radiosResponse: HomeResponse = .init(sections: [])
     var moodsAndGenresResponse: HomeResponse = .init(sections: [])
     var moodsAndGenresContinuationSections: [[HomeSection]] = []
     var newReleasesResponse: HomeResponse = .init(sections: [])
@@ -112,7 +111,6 @@ final class MockYTMusicClient: YTMusicClientProtocol {
 
     private var _homeContinuationIndex = 0
     private var _exploreContinuationIndex = 0
-    private var _chartsContinuationIndex = 0
     private var _moodsAndGenresContinuationIndex = 0
     private var _newReleasesContinuationIndex = 0
     private var _historyContinuationIndex = 0
@@ -127,10 +125,6 @@ final class MockYTMusicClient: YTMusicClientProtocol {
 
     var hasMoreExploreSections: Bool {
         self._exploreContinuationIndex < self.exploreContinuationSections.count
-    }
-
-    var hasMoreChartsSections: Bool {
-        self._chartsContinuationIndex < self.chartsContinuationSections.count
     }
 
     var hasMoreMoodsAndGenresSections: Bool {
@@ -175,6 +169,8 @@ final class MockYTMusicClient: YTMusicClientProtocol {
     private(set) var getExploreCalled = false
     private(set) var getExploreCallCount = 0
     private(set) var getHistoryCallCount = 0
+    private(set) var getRadiosCalled = false
+    private(set) var getRadiosCallCount = 0
     private(set) var getExploreContinuationCalled = false
     private(set) var getExploreContinuationCallCount = 0
     private(set) var searchCalled = false
@@ -298,20 +294,11 @@ final class MockYTMusicClient: YTMusicClientProtocol {
         return sections
     }
 
-    func getCharts() async throws -> HomeResponse {
-        self._chartsContinuationIndex = 0
+    func getRadios() async throws -> HomeResponse {
+        self.getRadiosCalled = true
+        self.getRadiosCallCount += 1
         if let error = shouldThrowError { throw error }
-        return self.chartsResponse
-    }
-
-    func getChartsContinuation() async throws -> [HomeSection]? {
-        if let error = shouldThrowError { throw error }
-        guard self._chartsContinuationIndex < self.chartsContinuationSections.count else {
-            return nil
-        }
-        let sections = self.chartsContinuationSections[self._chartsContinuationIndex]
-        self._chartsContinuationIndex += 1
-        return sections
+        return self.radiosResponse
     }
 
     func getMoodsAndGenres() async throws -> HomeResponse {
@@ -544,7 +531,6 @@ final class MockYTMusicClient: YTMusicClientProtocol {
         self.resetSessionStateForAccountSwitchCallCount += 1
         self._homeContinuationIndex = 0
         self._exploreContinuationIndex = 0
-        self._chartsContinuationIndex = 0
         self._moodsAndGenresContinuationIndex = 0
         self._newReleasesContinuationIndex = 0
         self._historyContinuationIndex = 0
@@ -1033,7 +1019,6 @@ final class MockYTMusicClient: YTMusicClientProtocol {
         self.getExploreContinuationCalled = false
         self.getExploreContinuationCallCount = 0
         self._exploreContinuationIndex = 0
-        self._chartsContinuationIndex = 0
         self._moodsAndGenresContinuationIndex = 0
         self._newReleasesContinuationIndex = 0
         self._historyContinuationIndex = 0

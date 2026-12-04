@@ -110,7 +110,11 @@
 
 "Change your system language to English or another supported language." = "시스템 언어를 영어 또는 다른 지원 언어로 변경하세요.";
 
-"Charts" = "차트";
+"Radios" = "라디오";
+
+"Mixed for you" = "내 믹스";
+
+"Artist radios" = "아티스트 라디오";
 
 "Check Now" = "지금 확인";
 
@@ -272,8 +276,6 @@
 "Load More" = "더 보기";
 
 "Loading artist..." = "아티스트 로드 중...";
-
-"Loading charts..." = "차트 로드 중...";
 
 "Loading explore content..." = "둘러보기 콘텐츠 로드 중...";
 

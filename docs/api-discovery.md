@@ -155,12 +155,13 @@ Browse endpoints use `POST /browse` with a `browseId` parameter.
 |-----------|------|------|-------------|--------|
 | `FEmusic_home` | Home | 🌐 | Personalized recommendations, mixes, quick picks | `HomeResponseParser` |
 | `FEmusic_explore` | Explore | 🌐 | New releases, charts, moods shortcuts | `HomeResponseParser` |
-| `FEmusic_charts` | Charts | 🌐 | Top songs, albums by country/genre | `HomeResponseParser` |
+| `FEmusic_mixed_for_you` | Mixed for you | 🔐 | The account's mixes: My Supermix, My Mix 1–7, mood mixes, recaps | `HomeResponseParser` |
 | `FEmusic_moods_and_genres` | Moods & Genres | 🌐 | Browse by mood/genre grids | `HomeResponseParser` |
 | `FEmusic_new_releases` | New Releases | 🌐 | Recent albums, singles, videos | `HomeResponseParser` |
 | `FEmusic_library_landing` | Library Landing | 🔐 | Library shelves (playlists, podcasts, artists — **not** saved albums) | `PlaylistParser.parseLibraryContent` |
 | `FEmusic_liked_playlists` | Library Playlists | 🔐 | User's saved/created playlists | `PlaylistParser` |
 | `FEmusic_liked_albums` | Library Albums | 🔐 | User's saved albums, listed by album page (`MPREb_…`) | `PlaylistParser.parseLibraryContent` |
+| `FEmusic_library_corpus_track_artists` | Library Artists | 🔐 | Followed artists, each row naming its `RDEM…` artist-radio playlist | `PlaylistParser.parseLibraryArtists`, `RadioParser` |
 | `VLLM` | Liked Songs | 🔐 | All songs user has liked (with pagination) | `PlaylistParser` |
 | `VL{playlistId}` | Playlist Detail | 🌐 | Playlist tracks and metadata | `PlaylistParser` |
 | `UC{channelId}` | Artist Detail | 🌐 | Artist page with songs, albums | `ArtistParser` |
@@ -168,7 +169,7 @@ Browse endpoints use `POST /browse` with a `browseId` parameter.
 | `FEmusic_podcasts` | Podcasts Discovery | 🌐 | Podcast shows and episodes carousel | `PodcastParser` |
 | `MPSPP{id}` | Podcast Show Detail | 🌐 | Podcast episodes with playback progress | `PodcastParser` |
 
-> **Note**: Charts, Moods & Genres, and New Releases all use `HomeResponseParser` since they share the same section-based response structure. `VLLM` is a special case of `VL{playlistId}` where `LM` is the Liked Music playlist ID. Do NOT use `FEmusic_liked_videos` — it returns only ~13 songs without pagination.
+> **Note**: Mixed for you, Moods & Genres, and New Releases all use `HomeResponseParser` since they share the same section-based response structure. `VLLM` is a special case of `VL{playlistId}` where `LM` is the Liked Music playlist ID. Do NOT use `FEmusic_liked_videos` — it returns only ~13 songs without pagination.
 >
 > ⚠️ **Saved albums are not in the landing.** They live behind their own filter, `FEmusic_liked_albums`
 > (verified 2026-10-16: `HTTP 200`, sign-in gated, so the ID is real), the way followed artists have
@@ -338,22 +339,44 @@ let playlistId = "P" + suffix              // "PLXz2p9abc123def"
 
 ---
 
-#### Charts (`FEmusic_charts`)
+#### Mixed for you (`FEmusic_mixed_for_you`)
+
+This is the page behind the Home feed's "Mixed for you" shelf's **More** button. It needs sign-in: the
+browse ID alone answers `HTTP 401`, while the request with credentials answers `HTTP 200`.
 
 ```swift
-let body = ["browseId": "FEmusic_charts"]
+let body = [
+    "browseId": "FEmusic_mixed_for_you",
+    "params": "ggMEgAKCBA%3D%3D",
+]
 ```
 
-**Response structure**:
-- Top songs chart (ranked list)
-- Top albums chart
-- Trending videos
-- Genre-specific charts
-- Country-specific charts (via params)
+**Response structure**: a single untitled `gridRenderer` of `musicTwoRowItemRenderer` cards
+- My Supermix and My Mix 1–7
+- Mood mixes: Chill, Focus, Workout, Energy, Party, Feel Good, Romantic, Sad Songs, Sleep
+- Recap and release mixes
+- Liked Music (`VLLM`), which is an auto playlist rather than a mix
 
-**Implementation suggestion**:
+There is no continuation: the grid is the whole set.
+
+**Implementation**: `YTMusicClient.getRadios()` (see ADR-0060).
+
+---
+
+#### Artist radios (`FEmusic_library_corpus_track_artists`)
+
+One request lists the account's followed artists. Each `musicResponsiveListItemRenderer` row carries
+the artist's station in its menu: the "Start mix" entry's `watchPlaylistEndpoint.playlistId` is an
+`RDEM…` playlist. `RadioParser` reads those rows into radio cards.
+
+A station has no browsable page. Browsing the raw `RDEM…` ID answers `HTTP 400` (*invalid argument*),
+and browsing it under its playlist spelling (`VLRDEM…`) answers `HTTP 200` with no header and no
+tracks. The tracks are the queue: `music/get_queue` with the raw playlist ID returns the whole station
+(199 entries for one artist). `PlaylistDetailViewModel` therefore builds a station's page from the
+queue and takes its title and artwork from the card that opened it.
+
 ```swift
-func getCharts(country: String? = nil) async throws -> ChartsResponse
+let body = ["browseId": "FEmusic_library_corpus_track_artists"]
 ```
 
 ---
@@ -1233,7 +1256,7 @@ let result = try await RetryPolicy.execute(
 | Feature | Endpoint | Effort | Impact |
 |---------|----------|--------|--------|
 | History | `FEmusic_history` | Medium | High |
-| Charts | `FEmusic_charts` | Low | High |
+| Radios | `FEmusic_mixed_for_you` | Low | High |
 | Moods & Genres | `FEmusic_moods_and_genres` | Low | High |
 | Queue Display | `music/get_queue` | Low | High |
 

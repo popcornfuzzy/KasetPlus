@@ -312,11 +312,11 @@ struct MusicIntent {
             return .search
         }
 
-        // Keywords suggesting popularity/charts
+        // Popularity requests have no curated page behind them: search is the source that ranks them.
         let popularityKeywords = ["top", "popular", "trending", "best", "hits", "charts"]
         let queryLower = self.query.lowercased()
         if popularityKeywords.contains(where: { queryLower.contains($0) }) {
-            return .charts
+            return .search
         }
 
         // Pure mood requests are great for Moods & Genres
@@ -380,8 +380,6 @@ enum ContentSource: String, CustomStringConvertible {
     case search
     /// Use Moods & Genres curated playlists
     case moodsAndGenres
-    /// Use Charts for popularity-based requests
-    case charts
 
     var description: String {
         rawValue

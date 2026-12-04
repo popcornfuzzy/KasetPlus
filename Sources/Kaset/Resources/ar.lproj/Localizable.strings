@@ -110,7 +110,11 @@
 
 "Change your system language to English or another supported language." = "غيّر لغة النظام إلى الإنجليزية أو لغة مدعومة أخرى.";
 
-"Charts" = "الأكثر رواجًا";
+"Radios" = "الراديو";
+
+"Mixed for you" = "مزيج مخصص لك";
+
+"Artist radios" = "راديو الفنانين";
 
 "Check Now" = "تحقق الآن";
 
@@ -263,8 +267,6 @@
 "Load More" = "تحميل المزيد";
 
 "Loading artist..." = "جارٍ تحميل الفنان...";
-
-"Loading charts..." = "جارٍ تحميل الأكثر رواجًا...";
 
 "Loading explore content..." = "جارٍ تحميل محتوى الاستكشاف...";
 

@@ -326,8 +326,8 @@ struct MusicIntentTests {
         #expect(intent.suggestedContentSource() == .search)
     }
 
-    @Test("Popularity keywords suggest charts")
-    func popularityKeywordsSuggestCharts() {
+    @Test("Popularity keywords suggest search")
+    func popularityKeywordsSuggestSearch() {
         let intent = MusicIntent(
             action: .play,
             query: "top hits",
@@ -340,7 +340,7 @@ struct MusicIntentTests {
             activity: ""
         )
 
-        #expect(intent.suggestedContentSource() == .charts)
+        #expect(intent.suggestedContentSource() == .search)
     }
 
     @Test("Mood-only query suggests moodsAndGenres")
@@ -437,13 +437,11 @@ struct ContentSourceTests {
     func contentSourceRawValues() {
         #expect(ContentSource.search.rawValue == "search")
         #expect(ContentSource.moodsAndGenres.rawValue == "moodsAndGenres")
-        #expect(ContentSource.charts.rawValue == "charts")
     }
 
     @Test("ContentSource description matches raw value")
     func contentSourceDescription() {
         #expect(ContentSource.search.description == "search")
         #expect(ContentSource.moodsAndGenres.description == "moodsAndGenres")
-        #expect(ContentSource.charts.description == "charts")
     }
 }
