@@ -56,3 +56,5 @@ Kaset+ is licensed under the [GNU General Public License v3.0](LICENSE) (or any 
 
 ## Disclaimer
 Kaset is an unofficial application and not affiliated with YouTube or Google Inc. in any way. "YouTube", "YouTube Music" and the "YouTube Logo" are registered trademarks of Google Inc.
+
+Kaset does not host, upload, or distribute any music, videos, or other media. It plays streams directly from YouTube Music, just like the official website. It does not bypass DRM, and Premium-only features like higher audio quality still require your own YouTube Music Premium subscription.
