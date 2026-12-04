@@ -504,12 +504,22 @@ final class AppleMusicCanvasProvider: CanvasProvider {
 
     /// Finds a motion video URL inside an editorial data object, honoring the
     /// preferred key order before falling back to any nested `video` string.
+    ///
+    /// The square cuts come first. Apple ships each album's motion artwork as a
+    /// 1:1 cut (`motionSquareVideo1x1`, `motionDetailSquare`) and a 3:4 cut
+    /// (`motionTallVideo3x4`, `motionDetailTall`), and every canvas here is drawn
+    /// in a square card. A 3:4 video under `aspectFill` is cropped a quarter of
+    /// its height and the remainder is enlarged by a third, which is why the
+    /// animated cover sat visibly closer to the viewer than the still artwork it
+    /// crossfades over. A tall cut is used only when the album has no square one;
+    /// `motionDetailRaw` names no shape, so it cannot be trusted to fill a square
+    /// and follows the explicit square cuts.
     static func videoURL(in editorialData: [String: Any]) -> URL? {
         let preferredKeys = [
+            "motionSquareVideo1x1",
+            "motionDetailSquare",
             "motionDetailRaw",
             "motionDetailTall",
-            "motionDetailSquare",
-            "motionSquareVideo1x1",
             "motionTallVideo3x4",
         ]
         for key in preferredKeys {

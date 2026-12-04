@@ -176,6 +176,9 @@ protocol YTMusicClientProtocol: Sendable {
     /// This returns all tracks in a single request, which is more reliable for radio playlists.
     func getPlaylistAllTracks(playlistId: String) async throws -> [Song]
 
+    /// Fetches the song each music video of an album stands for, from the album queue's own mapping.
+    func getAlbumSongVariants(albumId: String) async throws -> [AlbumSongVariant]
+
     /// Fetches the next batch of playlist tracks via continuation.
     /// Returns nil if no more tracks are available.
     func getPlaylistContinuation() async throws -> PlaylistContinuationResponse?

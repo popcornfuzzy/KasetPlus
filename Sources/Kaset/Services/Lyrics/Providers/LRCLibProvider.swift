@@ -36,8 +36,6 @@ final class LRCLibProvider: LyricsProvider {
         }
 
         do {
-            var validParams: [LRCLibModel] = []
-
             for titleQuery in titleQueries {
                 for artistQuery in artistQueries {
                     let results = try await Self.requestSearchResults(
@@ -46,31 +44,22 @@ final class LRCLibProvider: LyricsProvider {
                         userAgent: self.userAgent
                     )
 
-                    let filtered = results.filter {
+                    let withLyrics = results.filter {
                         ($0.syncedLyrics != nil || $0.plainLyrics != nil) &&
                             ($0.instrumental == false || $0.instrumental == nil)
                     }
 
-                    if !filtered.isEmpty {
-                        validParams = filtered
-                        break
+                    // A query that only answers with other songs is a miss, not an answer: the next
+                    // spelling deserves its own chance before the search gives up.
+                    guard let bestMatch = Self.selectBestMatch(from: withLyrics, info: info) else { continue }
+
+                    if let synced = bestMatch.syncedLyrics, let parsed = LRCParser.parse(synced) {
+                        let withSource = SyncedLyrics(lines: parsed.lines, source: self.name)
+                        return .synced(withSource)
+                    } else if let plain = bestMatch.plainLyrics {
+                        return .plain(Lyrics(text: plain, source: "Source: \(self.name)"))
                     }
                 }
-
-                if !validParams.isEmpty {
-                    break
-                }
-            }
-
-            guard !validParams.isEmpty else { return .unavailable }
-
-            let bestMatch = Self.selectBestMatch(from: validParams, info: info)
-
-            if let synced = bestMatch.syncedLyrics, let parsed = LRCParser.parse(synced) {
-                let withSource = SyncedLyrics(lines: parsed.lines, source: self.name)
-                return .synced(withSource)
-            } else if let plain = bestMatch.plainLyrics {
-                return .plain(Lyrics(text: plain, source: "Source: \(self.name)"))
             }
 
             return .unavailable
@@ -80,7 +69,7 @@ final class LRCLibProvider: LyricsProvider {
     }
 
     private static func requestSearchResults(title: String, artist: String, userAgent: String) async throws -> [LRCLibModel] {
-        var components = URLComponents(string: "https://lrclib.net/api/search")!
+        guard var components = URLComponents(string: "https://lrclib.net/api/search") else { return [] }
         components.queryItems = [
             URLQueryItem(name: "track_name", value: title),
             URLQueryItem(name: "artist_name", value: artist),
@@ -99,10 +88,14 @@ final class LRCLibProvider: LyricsProvider {
         return try JSONDecoder().decode([LRCLibModel].self, from: data)
     }
 
-    static func selectBestMatch(from candidates: [LRCLibModel], info: LyricsSearchInfo) -> LRCLibModel {
-        guard let first = candidates.first else {
-            preconditionFailure("selectBestMatch requires at least one candidate")
-        }
+    /// The best candidate that is the same recording as `info`, or `nil` when none is.
+    ///
+    /// Ranking alone cannot reject a wrong answer: LRCLib's search is full-text, so a track it does
+    /// not have answers with the artist's other titles that contain the words, and a title that
+    /// contains the queried one plus a matching artist scores in the thousands. See ADR-0059.
+    static func selectBestMatch(from candidates: [LRCLibModel], info: LyricsSearchInfo) -> LRCLibModel? {
+        let candidates = candidates.filter { Self.isSameRecording($0, info: info) }
+        guard let first = candidates.first else { return nil }
 
         let queryArtist = LyricsArtistNormalizer.normalizeForSearch(info.artist)
         let queryArtistComponents = LyricsArtistNormalizer.artistComponents(info.artist)
@@ -133,6 +126,32 @@ final class LRCLibProvider: LyricsProvider {
         }
 
         return bestCandidate
+    }
+
+    /// Lengths of two recordings of one song differ by an intro, a tag or a re-edit; a submission
+    /// more than this far from the track is another recording of it, whose timing cannot fit.
+    private static let durationTolerance: TimeInterval = 10
+
+    /// Whether `candidate` can be the track `info` describes at all.
+    ///
+    /// The title has to be the song's (see `LyricsArtistNormalizer.normalizeTitleForMatching`), so
+    /// "Home" is not the artist's "HoMe boy"; and a known length has to agree, so another version
+    /// of the same song is not mistaken for this one. A candidate that fails is no lyrics for this
+    /// provider — never the nearest text.
+    static func isSameRecording(_ candidate: LRCLibModel, info: LyricsSearchInfo) -> Bool {
+        let queryTitle = LyricsArtistNormalizer.normalizeTitleForMatching(info.title)
+        let candidateTitle = LyricsArtistNormalizer.normalizeTitleForMatching(candidate.trackName ?? "")
+        if !queryTitle.isEmpty, !candidateTitle.isEmpty, queryTitle != candidateTitle {
+            return false
+        }
+
+        if let duration = info.duration, let candidateDuration = candidate.duration,
+           abs(candidateDuration - duration) > Self.durationTolerance
+        {
+            return false
+        }
+
+        return true
     }
 
     private static func matchScore(

@@ -83,6 +83,30 @@ Verified against `1x1wjGKHjBI` ("Tongue Tied"): `swift run api-explorer variants
 `MUSIC_VIDEO_TYPE_OMV` with no counterpart, while the filtered song search for "Tongue Tied
 GROUPLOVE" returns the ATV `UCcGuJzewCo` as its first result.
 
+### An album's queue names its songs
+
+An album page lists tracks, and the album's own queue holds the music videos it plays. For each of
+those, the entry's watch endpoint `params` name the song at that place: a URL-safe base64 protobuf
+whose field 52 is the song's video id (`AlbumQueueParser.songVideoId(inParams:)`). Only the queue
+(`next` with the album's `OLAK…` playlist) carries them — `music/get_queue` drops the params — and
+only a music video has one, so a song row costs no lookup.
+
+Album playback reads that mapping before it starts. `YTMusicClient.getAlbumSongVariants(albumId:)`
+resolves the album's audio playlist from its page's canonical URL, reads the queue's links, then asks
+`music/get_queue` for every song at once: one request for the whole album instead of one search per
+track. `AlbumSongResolver` puts each song at its video's place, keeping the album's artwork and the
+video as the counterpart, so the sidebar's Video toggle still finds it. The counterpart is typed as the
+video even when the page listed the row without a type: the pairing says it is one, and an untyped
+counterpart reads as the audio variant, which made the album's upload play and hid the toggle. Rows the queue names no song
+for are left as they are. The replacement happens on the playback rows only (`SongActionsHelper`'s
+album actions and `PlaylistDetailView`'s play paths): the album page keeps listing what the API gave
+it.
+
+Verified 2026-12-03 with `swift run api-explorer albumqueue MPREb_14H0ovdOv1k`: 11 of 11 music
+videos named their song, and the single `MPREb_FzRyldffIf8` — whose queue holds only its music video
+— named none, which is the case the name search above still serves. Radio, mixes, generated
+playlists and direct links are not album queues, so they keep using it too.
+
 ### Model
 
 `Song` cannot recursively store a `Song`, so the pairing is a flat `SongCounterpart`

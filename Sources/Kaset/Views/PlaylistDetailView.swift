@@ -1237,7 +1237,8 @@ struct PlaylistDetailView: View {
             forceLikedStatus: Self.isLikedMusicPlaylistId(self.playlist.id)
         )
         Task {
-            await self.playerService.playQueue(cleanedTracks, startingAt: index)
+            let songs = await self.viewModel.songsForPlayback(cleanedTracks)
+            await self.playerService.playQueue(songs, startingAt: index)
         }
     }
 
@@ -1250,7 +1251,8 @@ struct PlaylistDetailView: View {
             forceLikedStatus: Self.isLikedMusicPlaylistId(self.playlist.id)
         )
         Task {
-            await self.playerService.playQueue(cleanedTracks, startingAt: 0)
+            let songs = await self.viewModel.songsForPlayback(cleanedTracks)
+            await self.playerService.playQueue(songs, startingAt: 0)
         }
     }
 
@@ -1262,9 +1264,9 @@ struct PlaylistDetailView: View {
             fallbackAlbum: fallbackAlbum,
             forceLikedStatus: Self.isLikedMusicPlaylistId(self.playlist.id)
         )
-        let shuffledTracks = cleanedTracks.shuffled()
         Task {
-            await self.playerService.playQueue(shuffledTracks, startingAt: 0)
+            let songs = await self.viewModel.songsForPlayback(cleanedTracks).shuffled()
+            await self.playerService.playQueue(songs, startingAt: 0)
         }
     }
 

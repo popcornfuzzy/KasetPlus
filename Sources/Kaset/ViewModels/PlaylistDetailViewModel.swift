@@ -484,6 +484,24 @@ final class PlaylistDetailViewModel {
         )
     }
 
+    /// The album's songs in place of the music videos its page lists, for playback.
+    ///
+    /// The page keeps showing the rows the API gave it; playback is where a music video becomes the
+    /// album's song (see ``AlbumSongResolver``), so the list does not change under the reader.
+    func songsForPlayback(_ tracks: [Song]) async -> [Song] {
+        guard let detail = self.playlistDetail, detail.isAlbum else { return tracks }
+
+        let album = Album(
+            id: detail.id,
+            title: detail.title,
+            artists: detail.artists,
+            thumbnailURL: detail.thumbnailURL,
+            year: nil,
+            trackCount: detail.trackCount
+        )
+        return await AlbumSongResolver.songs(for: tracks, album: album, client: self.client)
+    }
+
     /// Loads more tracks via continuation.
     ///
     /// Driven by scroll proximity rather than a row callback, so the request starts while there

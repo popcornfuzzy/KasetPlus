@@ -677,6 +677,17 @@ final class MockYTMusicClient: YTMusicClientProtocol {
         return allTracks
     }
 
+    /// The album songs the mock reports, keyed by album ID. An album it does not name has no
+    /// music videos to map, which is the state most fixtures are in.
+    var albumSongVariants: [String: [AlbumSongVariant]] = [:]
+    var getAlbumSongVariantsCallCount = 0
+
+    func getAlbumSongVariants(albumId: String) async throws -> [AlbumSongVariant] {
+        self.getAlbumSongVariantsCallCount += 1
+        if let error = self.shouldThrowError { throw error }
+        return self.albumSongVariants[albumId] ?? []
+    }
+
     func getArtist(id: String) async throws -> ArtistDetail {
         self.getArtistCalled = true
         self.getArtistIds.append(id)

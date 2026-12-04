@@ -212,7 +212,17 @@ struct SyncedLyrics: Equatable, Codable, Sendable {
         self.attribution = attribution
     }
 
-    static let defaultPauseGapThresholdMs = 600
+    /// The shortest silence worth a pause row: two scroll leads.
+    ///
+    /// The dots are the only row that shows silence, and the sheet has to be *on* the row to show
+    /// them. It travels to a pause row when the silence begins — a row with nothing to sing takes
+    /// neither a baton nor a travel early — and leaves for the next line one
+    /// `KaraokeTiming.scrollLeadMs` before that line's first word. So the dots stand still for
+    /// `gap - scrollLeadMs`, and a threshold of one lead (600 ms) left them up for a tenth of a
+    /// second: the travel arriving and the travel leaving, which reads as a stutter in the scroll
+    /// rather than as a pause. Two leads is the shortest gap that leaves the dots in place for a
+    /// lead of their own, and it is derived from the scroll so the two cannot drift apart.
+    static let defaultPauseGapThresholdMs = Int(KaraokeTiming.standard.scrollLeadMs * 2)
 
     var isEmpty: Bool {
         self.lines.isEmpty

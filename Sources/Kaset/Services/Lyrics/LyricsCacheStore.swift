@@ -12,8 +12,8 @@ import Foundation
 /// actor for quick reads/writes as well as from detached tasks for background
 /// migration work.
 struct LyricsCacheStore: Sendable {
-    /// Bumped whenever a change to parsing, to the lyrics model, or to the words a search runs with
-    /// would make a previously cached result wrong.
+    /// Bumped whenever a change to parsing, to the lyrics model, to the words a search runs with, or
+    /// to the matching that chose the result would make a previously cached result wrong.
     ///
     /// A stale payload still decodes cleanly — the model is the same, only the
     /// parse that produced it changed (backing vocals were once folded into the
@@ -22,8 +22,9 @@ struct LyricsCacheStore: Sendable {
     /// schema, is the only signal that a cache file must be discarded and re-fetched.
     ///
     /// Version 4 records the words each result was found with (see ``save(_:for:searchText:)``),
-    /// and entries written before that carry none.
-    static let schemaVersion = 4
+    /// and entries written before that carry none. Version 5 followed the provider match gate
+    /// (ADR-0059), which made results chosen from another song's submission stale.
+    static let schemaVersion = 5
 
     /// Directory that holds one file per cached song.
     let directoryURL: URL

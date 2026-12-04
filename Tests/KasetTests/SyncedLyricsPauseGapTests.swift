@@ -41,6 +41,34 @@ struct SyncedLyricsPauseGapTests {
         #expect(lyrics.withPauseInterludes().lines.count == 2)
     }
 
+    @Test("A gap that only just outlasts the scroll lead is not a pause")
+    func gapShorterThanTwoScrollLeadsIsNotAPause() {
+        // The sheet travels to the dots when the silence begins and leaves them a scroll lead
+        // before the next line's first word, so a gap of one lead would show them for the travel
+        // alone. Two leads is the shortest silence they can be held still for.
+        let lead = Int(KaraokeTiming.standard.scrollLeadMs)
+        let shortGap = self.sheet([(0, 1_000, "First"), (1_000 + lead * 2 - 100, 1_000, "Second")])
+
+        #expect(shortGap.withPauseInterludes().lines.count == 2)
+
+        // A provider that spelled the same silence out gets no dots either: the row falls back to
+        // the short `♪` gap the renderer draws for a silence too short for them.
+        let spelledOut = SyncedLyrics(
+            lines: [
+                SyncedLyricLine(timeInMs: 0, duration: 1_000, text: "First", words: nil),
+                SyncedLyricLine(timeInMs: 1_000, duration: lead * 2 - 100, text: "", words: nil),
+                SyncedLyricLine(timeInMs: 1_000 + lead * 2 - 100, duration: 1_000, text: "Second", words: nil),
+            ],
+            source: "UnitTest"
+        )
+        #expect(!spelledOut.isPauseLine(at: 1))
+        #expect(spelledOut.pauseInterlude(forLineAt: 1) == nil)
+
+        // Two leads exactly is a row: the boundary is inclusive.
+        let atTheThreshold = self.sheet([(0, 1_000, "First"), (1_000 + lead * 2, 1_000, "Second")])
+        #expect(atTheThreshold.withPauseInterludes().isPauseLine(at: 1))
+    }
+
     @Test("A source that spells its interlude out does not get a second row for it")
     func explicitPauseLineIsNotDoubled() {
         let lines = [
