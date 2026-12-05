@@ -89,7 +89,18 @@ plain_dmg() {
 verify_dmg() {
   local mount_point
   mount_point=$(mktemp -d "${TMPDIR:-/tmp}/kaset-dmg-mount.XXXXXX")
-  if ! hdiutil attach "$1" -nobrowse -readonly -mountpoint "$mount_point" -quiet >/dev/null 2>&1; then
+  # hdiutil now and then refuses an attach right after another image was created and
+  # detached, while the image itself is fine; give the attach a few tries before
+  # calling the image broken.
+  local attached=0
+  for _ in 1 2 3 4 5; do
+    if hdiutil attach "$1" -nobrowse -readonly -mountpoint "$mount_point" -quiet >/dev/null 2>&1; then
+      attached=1
+      break
+    fi
+    sleep 1
+  done
+  if [[ "$attached" -ne 1 ]]; then
     rmdir "$mount_point" 2>/dev/null || true
     return 1
   fi

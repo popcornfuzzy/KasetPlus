@@ -17,7 +17,7 @@ import Testing
 /// This drives the real controller in a real window, because that is the only arrangement in which the
 /// rule has any meaning: the title's visibility is the window's.
 @MainActor
-@Suite(.tags(.model))
+@Suite(.tags(.model), .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct WindowShellTitleTests {
     private func makeController() -> (WindowShellController, NSWindow) {
         let controller = WindowShellController()

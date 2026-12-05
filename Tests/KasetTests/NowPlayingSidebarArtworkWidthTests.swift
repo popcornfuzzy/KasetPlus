@@ -19,7 +19,7 @@ import Testing
 /// The cover comes from a file, not the network: the same filled-width rule only shows once an image is
 /// there, and a test must not depend on YouTube answering.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct NowPlayingSidebarArtworkWidthTests {
     /// The column at its floor: the width the report was made at.
     private static let columnWidth: CGFloat = 300

@@ -16,7 +16,7 @@ import Testing
 /// wide text and every other line a two-letter one, so "which lines are on screen" is a question the
 /// ink answers: the window can only be as wide as the widest line visible in it.
 @MainActor
-@Suite(.tags(.model))
+@Suite(.tags(.model), .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct NowPlayingSidebarLyricsWindowTests {
     /// Advances the run loop so the hosted view actually renders and its tasks run.
     private func pump(_ seconds: Double) {

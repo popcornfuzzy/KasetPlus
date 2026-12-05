@@ -9,7 +9,7 @@ import Testing
 /// that row invisible, and a recycled row view keeps the hidden flag, which makes it permanent. The queue
 /// row that is playing used to be exactly that case: refused as a source and invisible for good after a
 /// drag. These tests state both halves: every row offers a drag, and a release puts a stranded row back.
-@Suite(.serialized)
+@Suite(.serialized, .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 @MainActor
 struct QueueRowDragStrandTests {
     private func makeCoordinator(

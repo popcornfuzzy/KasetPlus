@@ -12,7 +12,7 @@ import Testing
 /// is not — so these tests render the real views at the widths the column can have and read what they
 /// drew. A wrapped row would be twice as tall as a row of buttons, which is what the height says, and
 /// the two versions are about 257pt and 94pt wide, which is what the ink says.
-@Suite("Queue and lyric footers")
+@Suite("Queue and lyric footers", .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 @MainActor
 struct QueueFooterLayoutTests {
     /// Reports the size the hosted content laid out to, and the ink it drew.

@@ -6,7 +6,7 @@ import Testing
 /// The bar surface is the app's, so when it is visible is a rule worth stating: the pointer at the top
 /// edge or content under the band shows it, a page sitting at its top does not, and fullscreen is
 /// AppKit's own bar.
-@Suite("Window bar surface")
+@Suite("Window bar surface", .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct WindowBarBackdropTests {
     private func policy(
         fullscreen: Bool = false,

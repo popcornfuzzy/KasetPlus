@@ -70,20 +70,60 @@ We integrate [Sparkle 2.x](https://sparkle-project.org/) for automatic update ch
 
 ### Update Flow
 
-1. **On app launch** (if automatic checks enabled):
+1. **Background check** (on by default, once a day):
    - Sparkle fetches `appcast.xml` from GitHub
    - Compares version against current app version
-   - If newer version exists, shows update dialog
 
-2. **User clicks "Install Update"**:
-   - Sparkle downloads the DMG from GitHub Releases
-   - Verifies EdDSA signature
-   - Extracts and replaces app bundle
-   - Relaunches the app
+2. **Background download** (no click):
+   - A newer version downloads while the app runs, and its EdDSA signature is verified
+   - Sparkle stages it for installation when the app quits
 
-3. **Manual check** (Kaset → Check for Updates...):
-   - Same flow but user-initiated
-   - Shows "You're up to date" if no update available
+3. **Applying it**:
+   - Kaset quitting installs the staged update, so the next launch is the new build
+   - A reader who keeps Kaset open is offered the update by Sparkle's own window at the next
+     check (see
+     [Automatic Downloads and the Relaunch Offer](#automatic-downloads-and-the-relaunch-offer))
+
+4. **Manual check** (Kaset → Check for Updates...):
+   - User-initiated, so Sparkle shows its own dialog: "Install Update" when one exists, "You're up
+     to date" (with version history) when none does
+
+### Automatic Downloads and the Relaunch Offer
+
+The workflow a reader gets without touching anything is: check daily, download in the background,
+apply on the next launch, and offer a relaunch if they never quit.
+
+- **Checks are on by default.** `SUEnableAutomaticChecks` being present in `Info.plist` is what
+  keeps Sparkle from asking permission on first launch, and `SUScheduledCheckInterval` sets the
+  once-a-day cadence. Both are in `Scripts/build-app.sh`, which is the plist the released app ships.
+- **Downloads are on by default.** `SUAllowsAutomaticUpdates` permits automatic updates and
+  `SUAutomaticallyUpdate` turns them on, so a version Sparkle finds downloads by itself, verifies,
+  and stages for an install on quit. The plist value is only the default: once the reader unchecks
+  "Automatically download and install updates in the future" in Sparkle's own alert, their choice is
+  stored in user defaults and wins.
+- **A background download shows no UI, and Sparkle offers it anyway.** The automatic update driver
+  downloads, verifies and extracts silently, then installs on quit — which is the point, and also why
+  a reader who keeps Kaset running for days stays on the old build. Sparkle answers that itself:
+  after staging an update, its next check is due at
+  `max(SUScheduledCheckInterval, SUScheduledImpatientCheckInterval)`, and that check presents the
+  staged update in Sparkle's own ready-to-install window. Both keys are a day (`86400`), so an update
+  a reader never quit for is offered at the next daily check.
+- **The offer is Sparkle's window, not Kaset's.** An earlier draft put up its own "Update Ready"
+  alert ten minutes after the download, taking control through
+  `updater(_:willInstallUpdateOnQuit:immediateInstallationBlock:)`. It was cut. The prompt is
+  Sparkle's to give; the custom one needed a `@State` mirror to dismiss, a wait for its sheet to
+  detach before the app could quit (AppKit drops a termination asked for while a sheet is up, so
+  Sparkle's installer waited for a process that never went away), and it stalled Sparkle's update
+  cycle while it was on screen. Sparkle's own window needs none of that, and costs only that the
+  offer arrives at the next check rather than ten minutes after the download.
+- **The app's only hook is a log line.** `UpdateCycleLogger` reports the extraction through
+  `DiagnosticsLogger`, and decides nothing.
+- **The flow is verifiable without a click.** `Scripts/test-update-flow.sh` shortens
+  `SUScheduledCheckInterval` to a second, waits for the extracted line, quits the throwaway app the
+  way a reader quits, and requires the installed build to report its version when the run opens it
+  again — so the install-on-quit path is verified, not just written.
+- **Major upgrades and informational updates are unaffected.** Sparkle refuses to auto-download
+  those, so they still ask before anything happens.
 
 ### Release Process
 
@@ -137,6 +177,17 @@ We integrate [Sparkle 2.x](https://sparkle-project.org/) for automatic update ch
 
 <key>SUScheduledCheckInterval</key>
 <integer>86400</integer>
+
+<!-- The check after a staged update is due at max(check, impatient); a day means the
+     offer to a reader who never quits arrives at the next daily check. -->
+<key>SUScheduledImpatientCheckInterval</key>
+<integer>86400</integer>
+
+<!-- Permit automatic updates, and turn background downloads on by default. -->
+<key>SUAllowsAutomaticUpdates</key>
+<true/>
+<key>SUAutomaticallyUpdate</key>
+<true/>
 
 <!-- Required because Kaset is sandboxed; see Sandboxed Installation below. -->
 <key>SUEnableInstallerLauncherService</key>

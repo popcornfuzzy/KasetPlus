@@ -13,7 +13,7 @@ import Testing
 /// open the name under the pointer — the album header lost a release to a row that handed one click to
 /// every link in it (ADR-0023).
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct NowPlayingSidebarTrackCreditsClickTests {
     /// What the credit row asked the window to open.
     @Observable

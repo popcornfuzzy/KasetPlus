@@ -49,7 +49,6 @@ final class AppWindowState {
 
 /// Main entry point for the Kaset macOS application.
 @available(macOS 26.0, *)
-@main
 struct KasetApp: App {
     /// App delegate for lifecycle management (background playback).
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
@@ -166,14 +165,25 @@ struct KasetApp: App {
         }
     }
 
-    /// A real binding to one of the window's UI-state properties.
+    /// The app's services, gathered into the one type the window's view tree is built from.
     ///
-    /// `AppWindowState` is an `@Observable` class, so a binding built here observes it like any other: the
-    /// views that read through it re-render when the property changes, and writes reach the menus.
-    private func binding<T>(_ keyPath: ReferenceWritableKeyPath<AppWindowState, T>) -> Binding<T> {
-        Binding(
-            get: { self.ui[keyPath: keyPath] },
-            set: { self.ui[keyPath: keyPath] = $0 }
+    /// The offscreen harness builds the same type from fixtures, so the window's environment has one
+    /// definition rather than one for the app and one for the tests.
+    private var services: KasetServices {
+        KasetServices(
+            authService: self.authService,
+            webKitManager: self.webKitManager,
+            playerService: self.playerService,
+            client: self.sharedClient,
+            accountService: self.accountService,
+            likeStatusManager: self.likeStatusManager,
+            scrobblingCoordinator: self.scrobblingCoordinator,
+            discordPresenceService: self.discordPresenceService,
+            syncedLyricsService: self.syncedLyricsService,
+            podcastTranscriptService: self.podcastTranscriptService,
+            canvasService: self.canvasService,
+            castService: self.castService,
+            updaterService: self.updaterService
         )
     }
 
@@ -184,22 +194,7 @@ struct KasetApp: App {
     /// app, so the view is built here and handed to the delegate in `init`.
     @MainActor
     private func makeRootView() -> some View {
-        MainWindow(navigationSelection: self.binding(\.navigationSelection), client: self.sharedClient)
-            .environment(self.authService)
-            .environment(self.webKitManager)
-            .environment(self.playerService)
-            .environment(self.likeStatusManager)
-            .environment(self.accountService)
-            .environment(self.scrobblingCoordinator)
-            .environment(self.discordPresenceService)
-            .environment(self.syncedLyricsService)
-            .environment(self.podcastTranscriptService)
-            .environment(self.canvasService)
-            .environment(self.castService)
-            .environment(\.searchFocusTrigger, self.binding(\.searchFocusTrigger))
-            .environment(\.navigationSelection, self.binding(\.navigationSelection))
-            .environment(\.showCommandBar, self.binding(\.showCommandBar))
-            .environment(\.showWhatsNew, self.binding(\.showWhatsNew))
+        KasetRootView(services: self.services, windowState: self.ui)
             .onAppear {
                 // Wire up PlayerService to AppDelegate for dock menu and AppleScript actions
                 // This runs synchronously so AppleScript commands can access playerService immediately

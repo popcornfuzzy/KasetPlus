@@ -435,7 +435,7 @@ Manages application updates via Sparkle framework:
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `automaticChecksEnabled` | `Bool` | Auto-check on launch |
+| `automaticChecksEnabled` | `Bool` | Daily background checks (on by default) |
 | `canCheckForUpdates` | `Bool` | Whether check is allowed now |
 
 **Key Methods**:

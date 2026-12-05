@@ -272,7 +272,20 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
     <true/>
     <key>SUScheduledCheckInterval</key>
     <integer>86400</integer>
+
+    <!-- After staging a downloaded update Sparkle waits max(check, impatient) for its
+         next check, and that check is the one that offers the update to a reader who
+         never quit. A day, like the check: the offer lands at the next daily check.
+         See docs/adr/0007-sparkle-auto-updates.md. -->
+    <key>SUScheduledImpatientCheckInterval</key>
+    <integer>86400</integer>
     <key>SUAllowsAutomaticUpdates</key>
+    <true/>
+
+    <!-- Every update Sparkle finds is downloaded in the background and installed when
+         Kaset quits, so the next launch runs it. See
+         docs/adr/0007-sparkle-auto-updates.md. -->
+    <key>SUAutomaticallyUpdate</key>
     <true/>
 
     <!-- Kaset is sandboxed, so Sparkle has to install updates from outside the sandbox

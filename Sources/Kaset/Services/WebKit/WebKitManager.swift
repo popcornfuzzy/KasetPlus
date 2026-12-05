@@ -463,6 +463,14 @@ final class WebKitManager: NSObject, WebKitManagerProtocol {
     /// Shared singleton instance.
     static let shared = WebKitManager()
 
+    /// A manager that never restores the saved session: no Keychain read, no archived cookies.
+    ///
+    /// For the offscreen harness and `--probe`. Restoring the archive is what makes macOS ask for the
+    /// Keychain, and the whole point of those is to run without touching the reader's account.
+    static func makingIsolated() -> WebKitManager {
+        WebKitManager(restoresSavedSession: false)
+    }
+
     /// The persistent website data store used across all WebViews.
     let dataStore: WKWebsiteDataStore
 
@@ -495,7 +503,10 @@ final class WebKitManager: NSObject, WebKitManagerProtocol {
 
     private let logger = DiagnosticsLogger.webKit
 
-    override private init() {
+    /// - Parameter restoresSavedSession: Whether to restore the archived cookies at launch. The app
+    ///   leaves this on. The offscreen harness turns it off, because restoring reads the Keychain —
+    ///   which shows the reader a permission prompt in the middle of a test run.
+    private init(restoresSavedSession: Bool = true) {
         // Use the default persistent data store
         // This is more reliable than custom identifiers as it:
         // 1. Is the standard WebKit approach
@@ -510,7 +521,7 @@ final class WebKitManager: NSObject, WebKitManagerProtocol {
 
         // Restore auth cookies on startup.
         // Keychain is the source of truth; in DEBUG builds we also export to cookies.dat for tooling.
-        if !UITestConfig.isRunningUnitTests {
+        if restoresSavedSession, !UITestConfig.isRunningUnitTests {
             self.initialCookieRestoreTask = Task { @MainActor in
                 await self.restoreAuthCookiesFromBackup()
                 self.initialCookieRestoreTask = nil

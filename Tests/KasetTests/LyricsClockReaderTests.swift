@@ -16,7 +16,7 @@ import Testing
 /// that does not read the clock at all, publishes samples the way the poll does, and counts what was
 /// rebuilt. The probe is the surface: if it is rebuilt by a sample, the surface is too.
 @MainActor
-@Suite(.tags(.model))
+@Suite(.tags(.model), .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct LyricsClockReaderTests {
     /// Advances the run loop so the hosted view actually renders.
     private func pump(_ seconds: Double) {

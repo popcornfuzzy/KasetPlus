@@ -16,7 +16,7 @@ import Testing
 /// page's leading edge and end at its trailing one, where an inset would show it starting at 14 and
 /// ending 14 early.
 @MainActor
-@Suite(.tags(.model))
+@Suite(.tags(.model), .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct NowPlayingSidebarQueuePageTests {
     /// The queue's own height at the column's floor; only the horizontal geometry is the question.
     private static let pageSize = CGSize(width: 300, height: 600)

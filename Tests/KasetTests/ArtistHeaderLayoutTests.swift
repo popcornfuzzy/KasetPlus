@@ -12,7 +12,7 @@ import Testing
 /// widths the page can have and read the height it laid out to: a cluster that hugs its content stays
 /// near the artwork's height, content that grows makes it taller, and a two-line name is taller than a
 /// one-line name rather than being clipped to one.
-@Suite("Artist header layout")
+@Suite("Artist header layout", .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 @MainActor
 struct ArtistHeaderLayoutTests {
     @MainActor

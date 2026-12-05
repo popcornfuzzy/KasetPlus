@@ -52,6 +52,13 @@ swift test --skip KasetUITests --filter "WindowShellTitleTests|PageNavigationOpe
 # The full unit suite (never combine with UI tests). Serial; the environment-dependent suites skip themselves
 swift test -q --no-parallel --skip KasetUITests
 
+# Window-hosting suites put a real window on screen, so they are troubleshooting tools, not a gate
+KASET_WINDOW_TESTS=1 swift test --skip KasetUITests --filter "WindowToolbarTests|WindowShellDividerTests"
+
+# The app's own window, offscreen (nothing appears): state, navigation, press, render, scenarios
+Scripts/kaset-probe.sh state
+Scripts/kaset-probe.sh scenario feed
+
 # Environment-dependent tests (opt-in: on-device model, real AVFoundation playback, frame-cost benchmark)
 KASET_INTEGRATION_TESTS=1 swift test --skip KasetUITests --filter MusicIntentIntegrationTests
 KASET_INTEGRATION_TESTS=1 swift test --skip KasetUITests --filter CanvasVideoViewTests

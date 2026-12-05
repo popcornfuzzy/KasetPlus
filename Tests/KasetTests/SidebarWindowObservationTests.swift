@@ -17,7 +17,7 @@ import Testing
 /// put the view in one. The install has to happen on the second step, and `BackingView.viewDidMoveToWindow`
 /// is what makes it.
 @MainActor
-@Suite(.tags(.model))
+@Suite(.tags(.model), .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct SidebarWindowObservationTests {
     /// A table with a row count the test can move, so a scroll can reach a list that has rows.
     private final class StubSource: NSObject, NSTableViewDataSource {

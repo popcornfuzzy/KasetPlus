@@ -17,7 +17,7 @@ import Testing
 /// own setting was correctly suppressed there — and every test of the slide failed on CI while passing
 /// locally.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct PageSlideTransitionTests {
     @Observable
     final class PathBox {

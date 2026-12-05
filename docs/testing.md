@@ -46,6 +46,52 @@ The parallel run is faster (~79s) but the timing-sensitive suites flake under it
 and the budget use the serial command. The build is a separate cost: a warm build is a few seconds, a
 cold one is minutes.
 
+### The App Itself, Offscreen
+
+`swift test` mounts the app's **real window** through `KasetHarness`: the root view `KasetApp` hands
+to its window, the real services, the real pages. The window is transparent, ordered in beyond the
+display, never key, in a `.prohibited` process — nothing appears and nothing takes focus. See
+[ADR-0056](adr/0056-offscreen-app-harness.md).
+
+```bash
+# structural + rendering facts about the app, in-process
+swift test --skip KasetUITests --filter "KasetHarnessTests"
+
+# the same harness in a launched app process, from a shell (JSON out, non-zero on failure)
+Scripts/kaset-probe.sh state
+Scripts/kaset-probe.sh open library
+Scripts/kaset-probe.sh render /tmp/kaset.png      # draw the window offscreen
+Scripts/kaset-probe.sh scenario feed              # content check: exits non-zero on failure
+```
+
+What each layer can and cannot see — worth knowing before writing an assertion:
+
+- **In-process** (`swift test`): mounting, layout, drawing, navigation by `AppWindowState`,
+  `litFraction()`, `renderPNG`. The window's pages never get `onAppear`, so their view models stay on
+  their skeletons — do not assert on loaded content here.
+- **`--probe`** (app process, still invisible): everything above **and** content, because the panes'
+  tasks run. `scenario feed` is the shape a gate takes: exit 0 or 1.
+- **There is no accessibility tree to read offscreen.** SwiftUI builds it for an attached client, so
+  an unattended process sees only anonymous groups with no identifiers. Content is asserted through
+  the client the window drove (`getHomeCalled`) or the render.
+- **A PNG is evidence, not a verdict.** `renderPNG` is for "why is this clipped"; a pass/fail claim
+  about a look needs a golden comparison, which is not built yet.
+
+### Window Tests Are Opt-In
+
+Suites that host a real window are troubleshooting tools: they measure a frame, a pixel, an animation
+trace or AppKit's own toolbar layout, and they **appear on the reader's screen** while they run. They
+are behind `WindowTestGate`, so a plain run skips them with that as the stated reason.
+
+```bash
+KASET_WINDOW_TESTS=1 swift test --skip KasetUITests --filter WindowShellTitleTests
+KASET_WINDOW_TESTS=1 swift test --skip KasetUITests --filter "WindowToolbarTests|WindowShellDividerTests"
+```
+
+Anything that has to run on every change belongs in `KasetHarnessTests` (invisible, always on) rather
+than in one of these. `--probe` reaches the same window from a shell when a reader is reporting what
+they see.
+
 ### Build Only
 
 ```bash
@@ -688,13 +734,16 @@ It builds two versions of Kaset under a throwaway bundle identifier (`…updatet
 preferences and sandbox container are untouched), packages **both** as signed DMGs - which is what
 makes the feed carry a delta from the old build to the new one - serves them plus the generated
 appcast over `http://localhost`, installs the older build from its own DMG (a delta is generated
-against exactly what is on disk, and that is also how a user receives it), then launches it with
-automatic downloads enabled and waits for it to replace itself. It passes only if the installed
-build reaches the new one **and** the served request was the `.delta`: a run that silently fell back
-to the full archive would only re-test the path releases already cover. The entitlements and signing
-come from `Scripts/build-app.sh`, because those are what is under test; the only test-only overrides
-are `SUAutomaticallyUpdate`, a one second `SUScheduledCheckInterval`, and an ATS exception for
-loopback. The script writes `version.env` while it runs and restores it afterwards.
+against exactly what is on disk, and that is also how a user receives it), launches it, waits for
+its updater to report the extracted background download, quits it the way a reader does so Sparkle
+installs what it staged, then opens the app again and checks that the installed build reports the new
+version from its own process. It passes only if the installed
+build reaches the new one, a new process starts from it, **and** the served request was the
+`.delta`: a run that silently fell back to the full archive would only re-test the path releases
+already cover. The entitlements and signing
+come from `Scripts/build-app.sh`, because those are what is under test; the test-only overrides are
+a one second `SUScheduledCheckInterval` and an ATS exception for loopback. Automatic downloads
+(`SUAutomaticallyUpdate`) are the shipped default, not an override. The script writes `version.env` while it runs and restores it afterwards.
 
 The appcast job's own selection - which release is published, which asset is signed, which archives
 are staged as delta bases - lives in `Scripts/appcast-release.sh`, so it can be checked without
@@ -714,12 +763,11 @@ Expect the update test to launch the app briefly (with `open -g`, so it stays in
 fetch a few megabytes, and take a couple of minutes - most of it building. Pass `--keep-work-dir` to keep
 `.build/update-e2e/`, which holds the captured Sparkle log, the server log and both app bundles.
 
-If Kaset's Keychain items already exist on the machine, macOS shows a Keychain access prompt for them,
-because the ad-hoc test app is a different code signature from whatever created them. Answer it or
-leave it up: the read runs off the main actor, so the app keeps working and the update proceeds either
-way. An update that never starts, on the other hand, means the test app is wedged - check
-`sample <pid>` for main-thread keychain work before blaming Sparkle (see
-[common-bug-patterns.md](common-bug-patterns.md)).
+The test app is launched with `-UITestMode`, which keeps it away from the login Keychain: Kaset's
+Last.fm credentials were written by another code signature, so asking for them raises a password
+prompt that parks `KasetApp.init` in `SecItemCopyMatching` - the app never reaches its run loop, and
+its update cycle never starts. If an update never starts anyway, check `sample <pid>` for main-thread
+Keychain work before blaming Sparkle (see [common-bug-patterns.md](common-bug-patterns.md)).
 
 Release mechanics are covered by
 [adr/0019-release-pipeline-and-appcast-publication.md](adr/0019-release-pipeline-and-appcast-publication.md),

@@ -53,6 +53,10 @@ struct MainWindow: View {
     @Environment(CastService.self) private var castService: CastService?
     @Environment(\.showCommandBar) private var showCommandBar
     @Environment(\.showWhatsNew) private var showWhatsNew
+    /// Whether the real player WebView may be mounted. Off in the offscreen harness, which must not
+    /// create a `WKWebView` or load music.youtube.com from inside a test. See
+    /// `EnvironmentValues.playerSurfaceEnabled`.
+    @Environment(\.playerSurfaceEnabled) private var playerSurfaceEnabled
 
     /// Binding to navigation selection for keyboard shortcut control from parent.
     @Binding var navigationSelection: SidebarSelection?
@@ -183,6 +187,7 @@ struct MainWindow: View {
         .overlayPreferenceValue(PodcastVideoSlotAnchor.self) { anchor in
             GeometryReader { proxy in
                 if showsPodcastFullscreen,
+                   self.playerSurfaceEnabled,
                    let videoId = playerService.pendingPlayVideoId
                 {
                     self.podcastVideoLayer(videoId: videoId, slot: anchor.map { proxy[$0] } ?? .zero)
@@ -194,7 +199,7 @@ struct MainWindow: View {
         }
         .sheet(item: self.$whatsNewToPresent) { presentedWhatsNew in
             WhatsNewView(whatsNew: presentedWhatsNew.whatsNew) {
-                self.dismissWhatsNew(presentedWhatsNew)
+                self.whatsNewToPresent = nil
             }
         }
         .overlay {
@@ -371,6 +376,7 @@ struct MainWindow: View {
     /// while the fullscreen podcast view does: one WebView, one superview, so only one host at a
     /// time or the surface blanks — and a DRM stream does not survive being re-parented mid-song.
     private func hostsPlayerWebView(showsPodcastFullscreen: Bool) -> Bool {
+        guard self.playerSurfaceEnabled else { return false }
         guard !showsPodcastFullscreen else { return false }
         if SidebarVideoHosting.keepsSurface(
             isSidebarVisible: self.playerService.isNowPlayingSidebarVisible,
@@ -1003,12 +1009,6 @@ struct MainWindow: View {
     }
 
     @MainActor
-    private func dismissWhatsNew(_ whatsNew: PresentedWhatsNew) {
-        WhatsNewVersionStore().markPresented(whatsNew.requestedVersion)
-        self.whatsNewToPresent = nil
-    }
-
-    @MainActor
     private func presentCurrentWhatsNew(
         respectingPresentedVersions: Bool = true,
         allowsGenericFallback: Bool = false
@@ -1019,8 +1019,19 @@ struct MainWindow: View {
             respectingPresentedVersions: respectingPresentedVersions
         ) ?? (allowsGenericFallback ? WhatsNewProvider.fallbackCollection.first : nil)
 
-        guard let whatsNew else { return }
+        guard let whatsNew else {
+            DiagnosticsLogger.app.info(
+                "What's New: nothing to present for \(currentVersion.description, privacy: .public)"
+            )
+            return
+        }
 
+        DiagnosticsLogger.app.info("What's New: presenting \(currentVersion.description, privacy: .public)")
+
+        // The version counts as shown once the sheet is presented, not when its Continue button is
+        // pressed: a sheet dismissed with Escape or ⌘W never reaches `dismissWhatsNew`, and that
+        // unrecorded version came back on the next launch, and again after every relaunch.
+        WhatsNewVersionStore().markPresented(currentVersion)
         self.whatsNewToPresent = PresentedWhatsNew(
             whatsNew: whatsNew,
             requestedVersion: currentVersion

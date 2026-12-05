@@ -30,7 +30,7 @@ import Testing
 /// The last test guards the shipped source, because none of the measurements say anything about the row
 /// that is actually built: the controls below mirror the row's own modifier stack and the shape list they
 /// are measured as is held against `PlaylistDetailView.shapeLadder`.
-@Suite("Header action row")
+@Suite("Header action row", .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 @MainActor
 struct HeaderActionRowTests {
     /// Mirrors `PlaylistDetailView.actionRowControlHeight`; the source guard fails if they part.

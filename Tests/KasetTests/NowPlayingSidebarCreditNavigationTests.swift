@@ -19,7 +19,7 @@ import Testing
 ///
 /// Not covered here, and not coverable offscreen: what the column looks like while all this happens.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct NowPlayingSidebarCreditNavigationTests {
     /// The page the credits were pushed onto, read from the destination views themselves.
     @Observable

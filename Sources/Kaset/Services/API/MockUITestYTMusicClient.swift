@@ -57,7 +57,13 @@ final class MockUITestYTMusicClient: YTMusicClientProtocol {
 
     // MARK: - Protocol Implementation
 
+    /// Whether the feed was asked for. The offscreen harness asserts on this: it is the end-to-end
+    /// proof that a mounted window ran its own view models and tasks, which the accessibility tree
+    /// cannot show (SwiftUI builds it only for an attached client).
+    private(set) var getHomeCalled = false
+
     func getHome() async throws -> HomeResponse {
+        self.getHomeCalled = true
         // Simulate network delay
         try? await Task.sleep(for: .milliseconds(100))
         return HomeResponse(sections: self.homeSections)

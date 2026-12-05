@@ -10,7 +10,7 @@ import Testing
 /// there is no `menuForRow` on `NSTableViewDelegate` — so a right click on a queue row opened nothing at
 /// all. These tests state both halves of the fix: the menu the coordinator builds, and the table routing
 /// a right click to it.
-@Suite(.serialized)
+@Suite(.serialized, .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 @MainActor
 struct QueueSidePanelMenuTests {
     private func makeCoordinator(

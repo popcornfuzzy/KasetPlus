@@ -10,7 +10,7 @@ import Testing
 /// region's items are laid out against its trailing edge — so "the page's controls stop at the Now Playing
 /// column" is a statement about this array, and about nothing else. It is covered here because the window
 /// it drives cannot be.
-@Suite("Window toolbar item order")
+@Suite("Window toolbar item order", .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 @MainActor
 struct WindowToolbarLayoutTests {
     private func items(

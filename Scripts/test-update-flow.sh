@@ -15,14 +15,17 @@
 # identifier, so it never touches the copy of Kaset you actually use:
 #
 #   1. Builds an old Kaset (KASET_E2E_FROM_*) and a new one (KASET_E2E_TO_*).
-#   2. Enables automatic downloads in both builds - the one test-only override -
-#      so the check, the download and the install need no clicks at all.
+#   2. Uses the shipped automatic-download setting in both builds, so the check,
+#      the download and the install need no clicks at all.
 #   3. Packages both builds as DMGs, so the feed carries a delta from the old one
 #      to the new one, signs them with Sparkle's EdDSA key, and serves them plus
 #      the generated appcast over http://localhost.
 #   4. Installs the old build from its own DMG - a delta is generated against
 #      exactly what sits on disk, and that is also how users get it - launches it,
-#      and waits for it to replace itself, then reads the version off disk.
+#      waits for it to download and extract the update in the background with no
+#      click, then quits it the way a reader does, which is when Sparkle installs
+#      the staged update. The run then opens the app again, and the installed build
+#      reports its own version, so the new build is told apart from the old one.
 #
 # Exit status is 0 only if the app on disk reaches the new build number *and* the
 # update arrived as a delta. On failure, the Sparkle log lines explaining the
@@ -30,7 +33,8 @@
 #
 # Environment overrides: KASET_E2E_FROM_VERSION, KASET_E2E_FROM_BUILD,
 # KASET_E2E_TO_VERSION, KASET_E2E_TO_BUILD, KASET_E2E_BUNDLE_ID, KASET_E2E_PORT,
-# KASET_E2E_TIMEOUT. The Sparkle private key comes from Scripts/.env,
+# KASET_E2E_TIMEOUT, KASET_E2E_DOWNLOAD_TIMEOUT.
+# The Sparkle private key comes from Scripts/.env,
 # releases/.env, $SPARKLE_PRIVATE_KEY, or the login keychain.
 
 set -euo pipefail
@@ -50,6 +54,7 @@ TO_BUILD="${KASET_E2E_TO_BUILD:-9001}"
 BUNDLE_ID="${KASET_E2E_BUNDLE_ID:-com.popcornfuzzy.Kaset.updatetest}"
 PORT="${KASET_E2E_PORT:-8931}"
 INSTALL_TIMEOUT="${KASET_E2E_TIMEOUT:-150}"
+DOWNLOAD_TIMEOUT="${KASET_E2E_DOWNLOAD_TIMEOUT:-90}"
 
 FEED_DIR="$WORK/feed"
 FEED_URL="http://localhost:$PORT/appcast.xml"
@@ -57,15 +62,22 @@ FROM_APP="$WORK/from/Kaset.app"
 TO_APP="$WORK/to/Kaset.app"
 ENTITLEMENTS="$WORK/Kaset.entitlements"
 SPARKLE_LOG="$WORK/sparkle.log"
+# The app's own updater log: the extraction line comes from Sparkle's background driver
+# through the app's delegate, so it is the proof that a check downloaded the update.
+UPDATER_LOG="$WORK/updater.log"
+# The marker `UITestConfig` reads from the real home directory; the app is sandboxed, so the
+# script cannot write the one inside its container.
+UI_TEST_MARKER="$HOME/Library/Application Support/Kaset/UITestMode"
 SERVER_PID=""
 LOG_PID=""
+UPDATER_LOG_PID=""
 ORIGINAL_VERSION_ENV=""
 
 KEEP_WORK_DIR=0
 for arg in "$@"; do
   case "$arg" in
     --keep-work-dir) KEEP_WORK_DIR=1 ;;
-    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,38p' "$0"; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 64 ;;
   esac
 done
@@ -78,6 +90,43 @@ NC='\033[0m'
 step() { echo -e "\n${GREEN}==>${NC} $1"; }
 warn() { echo -e "${YELLOW}Warning:${NC} $1"; }
 fail() { echo -e "${RED}Error:${NC} $1" >&2; }
+
+# Waits for a line in the app's updater log, for at most $2 seconds.
+wait_for_log() {
+  local deadline
+  deadline=$((SECONDS + $2))
+  while [[ "$SECONDS" -lt "$deadline" ]]; do
+    grep -q "$1" "$UPDATER_LOG" 2>/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+# The last matching updater line, without its log prefix.
+show_updater_line() {
+  grep "$1" "$UPDATER_LOG" 2>/dev/null | tail -1 | sed 's/^.*Updater] //' || true
+}
+
+# What the app (and, with 1, Sparkle) said, for a failure report.
+dump_logs() {
+  echo "  The app's updater said:" >&2
+  tail -20 "$UPDATER_LOG" >&2 2>/dev/null || true
+  if [[ "${1:-0}" == "1" ]]; then
+    echo "" >&2
+    echo "  Sparkle said:" >&2
+    tail -20 "$SPARKLE_LOG" >&2 2>/dev/null || true
+  fi
+}
+
+# Stops this run's own copy of Kaset, repeatedly: the installer relaunches the app when it
+# finishes, and a copy left running would answer the next run's `open`.
+stop_test_app() {
+  for _ in $(seq 1 20); do
+    pkill -f "$FROM_APP/Contents/MacOS/Kaset" 2>/dev/null || true
+    pgrep -f "$FROM_APP/Contents/MacOS/Kaset" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+}
 
 # --- Local key material -----------------------------------------------------
 #
@@ -107,8 +156,12 @@ cleanup() {
   if [[ -n "$LOG_PID" ]]; then
     kill "$LOG_PID" 2>/dev/null || true
   fi
+  if [[ -n "$UPDATER_LOG_PID" ]]; then
+    kill "$UPDATER_LOG_PID" 2>/dev/null || true
+  fi
   # Only the test copy is stopped; a Kaset you launched yourself is left alone.
-  pkill -f "$FROM_APP/Contents/MacOS/Kaset" 2>/dev/null || true
+  stop_test_app
+  rm -f "$UI_TEST_MARKER"
   defaults delete "$BUNDLE_ID" >/dev/null 2>&1 || true
   if [[ -n "$ORIGINAL_VERSION_ENV" && -f "$ORIGINAL_VERSION_ENV" ]]; then
     cp "$ORIGINAL_VERSION_ENV" "$ROOT/version.env"
@@ -190,15 +243,19 @@ install_from_dmg() {
   rmdir "$mount" 2>/dev/null || true
 }
 
-# The only test-only overrides: automatic downloads turn the update into a
-# headless one, a 1 second check interval skips Sparkle's day-long scheduler, and
-# the ATS exception lets the app fetch a loopback feed over plain http.
+# The test-only overrides: a 1 second check interval skips Sparkle's day-long scheduler, and
+# the ATS exception lets the app fetch a loopback feed over plain http. Automatic downloads
+# are the shipped default, not an override, and the shipped day-long
+# `SUScheduledImpatientCheckInterval` keeps Sparkle's own offer away, so the run ends by
+# quitting the app.
 patch_for_test() {
   local app="$1"
   local plist="$app/Contents/Info.plist"
 
-  /usr/libexec/PlistBuddy -c "Add :SUAutomaticallyUpdate bool true" "$plist" >/dev/null
+  /usr/libexec/PlistBuddy -c "Set :SUAutomaticallyUpdate true" "$plist" >/dev/null
   /usr/libexec/PlistBuddy -c "Set :SUScheduledCheckInterval 1" "$plist" >/dev/null
+  # One exception, whatever the build already carries.
+  /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" "$plist" >/dev/null 2>&1 || true
   /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$plist" >/dev/null
   /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSExceptionDomains dict" "$plist" >/dev/null
   /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSExceptionDomains:localhost dict" "$plist" >/dev/null
@@ -280,30 +337,98 @@ echo "  $FEED_URL is reachable"
 
 # --- Run the update ---------------------------------------------------------
 
-step "Launching Kaset $FROM_VERSION and waiting for it to update itself"
+step "Launching Kaset $FROM_VERSION and waiting for it to download its update in the background"
 
-# A fresh defaults domain means Sparkle has no record of a recent check and runs
-# one immediately.
+# A fresh defaults domain means Sparkle has no record of a recent check and runs one
+# immediately; its staged installation in the cache beside it would otherwise be resumed.
 defaults delete "$BUNDLE_ID" >/dev/null 2>&1 || true
+rm -rf "$HOME/Library/Caches/$BUNDLE_ID"
+
+# Start from no instance: a copy an earlier run left behind (or relaunched into) would
+# answer `open` and this run would measure that one instead of the build just installed.
+stop_test_app
 
 log stream --style compact --predicate 'subsystem == "org.sparkle-project.Sparkle"' > "$SPARKLE_LOG" 2>&1 &
 LOG_PID=$!
+log stream --style compact --level info --predicate 'subsystem == "com.popcornfuzzy.Kaset" AND category == "Updater"' > "$UPDATER_LOG" 2>&1 &
+UPDATER_LOG_PID=$!
 sleep 1
 
+# UI test mode keeps the throwaway app off the login Keychain, where Kaset's Last.fm
+# credentials belong to another code signature and asking for them parks `KasetApp.init` in
+# `SecItemCopyMatching` behind a password prompt, before the updater exists. It goes through
+# the marker file because the second launch, the one this script opens, carries no arguments.
+mkdir -p "$(dirname "$UI_TEST_MARKER")"
+touch "$UI_TEST_MARKER"
 open -g "$FROM_APP"
 
-INSTALLED_BUILD=""
-deadline=$((SECONDS + INSTALL_TIMEOUT))
-while [[ "$SECONDS" -lt "$deadline" ]]; do
-  INSTALLED_BUILD=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$FROM_APP/Contents/Info.plist" 2>/dev/null || echo "")
+# One download with no click: a background check has to find the feed, fetch the delta and
+# extract it, which is what the app's delegate reports.
+if ! wait_for_log "extracted; it installs when Kaset quits" "$DOWNLOAD_TIMEOUT"; then
+  fail "Kaset never downloaded and extracted an update, so nothing would install on quit."
+  echo "  A background check has to find the feed, download the delta and extract it," >&2
+  echo "  with no click anywhere." >&2
+  echo "" >&2
+  dump_logs 1
+  exit 1
+fi
+echo "  $(show_updater_line "extracted; it installs when Kaset quits")"
+
+# Quitting is the install: Sparkle hands the staged update to its installer once this process
+# is gone, so the quit is the app's own Quit Apple event rather than a kill. Sparkle does not
+# relaunch a quit the reader asked for, so opening the app again is the next launch after an update.
+step "Quitting Kaset so the staged update installs"
+if ! osascript -e "tell application id \"$BUNDLE_ID\" to quit" > "$WORK/quit.log" 2>&1; then
+  fail "Could not ask Kaset to quit."
+  cat "$WORK/quit.log" >&2
+  dump_logs
+  exit 1
+fi
+
+step "Waiting for the installer to replace the app"
+INSTALLED=0
+INSTALLED_BUILD="?"
+DEADLINE=$((SECONDS + INSTALL_TIMEOUT))
+while [[ "$SECONDS" -lt "$DEADLINE" ]]; do
+  INSTALLED_BUILD=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" \
+    "$FROM_APP/Contents/Info.plist" 2>/dev/null || echo "?")
   if [[ "$INSTALLED_BUILD" == "$TO_BUILD" ]]; then
+    INSTALLED=1
     break
   fi
-  sleep 2
+  sleep 1
 done
+if [[ "$INSTALLED" -ne 1 ]]; then
+  fail "Kaset quit but the app on disk is still build $INSTALLED_BUILD, not $TO_BUILD."
+  echo "  Sparkle installs the staged update when the app terminates; this one did not." >&2
+  echo "" >&2
+  dump_logs 1
+  exit 1
+fi
+echo "  The app on disk is $TO_VERSION ($INSTALLED_BUILD)"
+
+# The next launch is the proof: the installed bundle reports its own version when its
+# UpdaterService starts, and it can only do that from the new build.
+step "Launching the installed build"
+open -g "$FROM_APP"
+STARTED=0
+if wait_for_log "UpdaterService initialized (version: $TO_VERSION ($TO_BUILD)" "$INSTALL_TIMEOUT"; then
+  STARTED=1
+fi
+
+if [[ "$STARTED" -ne 1 ]]; then
+  fail "The installed build never started."
+  echo "  The update is on disk without the new build having started from it." >&2
+  echo "" >&2
+  echo "  The app's updater said:" >&2
+  tail -20 "$UPDATER_LOG" >&2 2>/dev/null || true
+  exit 1
+fi
 
 kill "$LOG_PID" 2>/dev/null || true
 LOG_PID=""
+kill "$UPDATER_LOG_PID" 2>/dev/null || true
+UPDATER_LOG_PID=""
 
 # --- Verdict ----------------------------------------------------------------
 
@@ -313,7 +438,7 @@ INSTALLED_BUILD=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$FROM_APP/
 if [[ "$INSTALLED_BUILD" == "$TO_BUILD" ]]; then
   # The delta is a separate download, so the server log says which path ran.
   if grep -q '\.delta' "$WORK/server.log"; then
-    echo -e "\n${GREEN}PASS${NC} - Kaset updated itself from $FROM_VERSION ($FROM_BUILD) to $INSTALLED_VERSION ($INSTALLED_BUILD) through the delta"
+    echo -e "\n${GREEN}PASS${NC} - Kaset downloaded $FROM_VERSION ($FROM_BUILD) -> $INSTALLED_VERSION ($INSTALLED_BUILD) in the background through the delta, and quitting installed it, so the next launch ran the new build"
     exit 0
   fi
 

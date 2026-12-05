@@ -9,7 +9,7 @@ import Testing
 /// open that page, but the card is the thing the reader sees as one surface, so its padding, its empty
 /// space and the gap between the rows in its lyric window must open it too. These tests press the card
 /// itself, away from any label inside it.
-@Suite(.serialized)
+@Suite(.serialized, .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 @MainActor
 struct NowPlayingSidebarCardTapTests {
     // MARK: - Harness

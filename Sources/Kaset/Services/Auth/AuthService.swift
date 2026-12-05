@@ -32,8 +32,17 @@ final class AuthService: AuthServiceProtocol {
     private let webKitManager: WebKitManagerProtocol
     private let logger = DiagnosticsLogger.auth
 
-    init(webKitManager: WebKitManagerProtocol = WebKitManager.shared) {
+    /// - Parameter initialState: A session to start in, for tests and the offscreen harness. `nil`
+    ///   (what the app passes) means the state is resolved from the launched mode and the cookies.
+    init(
+        webKitManager: WebKitManagerProtocol = WebKitManager.shared,
+        initialState: State? = nil
+    ) {
         self.webKitManager = webKitManager
+        if let initialState {
+            self.state = initialState
+            return
+        }
         // In UI test mode with skip auth, start in logged-in state immediately
         // This avoids async delays that can cause UI test flakiness
         let isUITest = UITestConfig.isUITestMode
