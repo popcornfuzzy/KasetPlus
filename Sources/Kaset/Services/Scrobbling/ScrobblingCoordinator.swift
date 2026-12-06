@@ -112,6 +112,7 @@ final class ScrobblingCoordinator {
         self.isMonitoring = true
         self.logger.info("Scrobbling coordinator started monitoring")
 
+        self.observePlayerForScrobbling()
         self.startPolling()
         self.startQueueFlush()
     }
@@ -146,14 +147,43 @@ final class ScrobblingCoordinator {
 
     // MARK: - Polling
 
+    private func nextPollInterval() -> Duration {
+        (self.hasAnyEnabledConnectedService && self.playerService.isPlaying)
+            ? .milliseconds(500)
+            : .seconds(5)
+    }
+
+    /// Wakes scrobbling immediately on track or playback state changes so idle sleep never adds lag.
+    private func observePlayerForScrobbling() {
+        guard self.isMonitoring else { return }
+        withObservationTracking {
+            _ = self.playerService.currentTrack
+            _ = self.playerService.isPlaying
+        } onChange: {
+            Task.detached { [weak self] in
+                await self?.handleObservedPlayerChange()
+            }
+        }
+    }
+
+    private func handleObservedPlayerChange() {
+        guard self.isMonitoring else { return }
+        self.observePlayerForScrobbling()
+        self.pollPlayerState()
+        // Restart the sleep timer when transitioning into active playback so we switch to 500ms immediately.
+        if self.hasAnyEnabledConnectedService, self.playerService.isPlaying {
+            self.startPolling()
+        }
+    }
+
     private func startPolling() {
         self.pollingTask?.cancel()
         self.pollingTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-
             while !Task.isCancelled {
+                guard let self else { return }
                 self.pollPlayerState()
-                try? await Task.sleep(for: .milliseconds(500))
+                let interval = self.nextPollInterval()
+                try? await Task.sleep(for: interval)
             }
         }
     }
@@ -349,12 +379,10 @@ final class ScrobblingCoordinator {
     private func startQueueFlush() {
         self.flushTask?.cancel()
         self.flushTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
 
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, let self else { return }
                 await self.flushQueue()
             }
         }

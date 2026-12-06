@@ -23,6 +23,22 @@ on:
       - "Scripts/**"
       - ".github/workflows/dev-build.yml"
   workflow_dispatch:
+    inputs:
+      arch:
+        description: "Target architecture (arm64 for Apple Silicon, universal for arm64 + x86_64)"
+        type: choice
+        default: arm64
+        options:
+          - arm64
+          - universal
+      run_tests:
+        description: "Run deterministic unit test suite before packaging"
+        type: boolean
+        default: false
+      lto:
+        description: "Enable ThinLTO optimization"
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -34,17 +50,41 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4
 
       - name: Select Xcode version
-        run: sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
-
-      - name: Show Swift version
-        run: swift --version
+        run: |
+          set -euo pipefail
+          PREFERRED="/Applications/Xcode_26.2.app/Contents/Developer"
+          if [ -d "$PREFERRED" ]; then
+            sudo xcode-select -s "$PREFERRED"
+          else
+            echo "::warning::Xcode 26.2 is not installed on this runner; using the default."
+            ls -d /Applications/Xcode*.app || true
+          fi
+          xcode-select -p
+          swift --version
 
       - name: Clear SPM artifacts cache
         run: rm -rf ~/Library/Caches/org.swift.swiftpm/artifacts
 
-      - name: Get short SHA
+      - name: Get short SHA and target architectures
         id: slug
-        run: echo "sha_short=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+        env:
+          INPUT_ARCH: ${{ inputs.arch }}
+        run: |
+          set -euo pipefail
+          echo "sha_short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          if [ "${INPUT_ARCH:-arm64}" = "universal" ]; then
+            echo "arches=arm64 x86_64" >> "$GITHUB_OUTPUT"
+            echo "arch_slug=universal" >> "$GITHUB_OUTPUT"
+          else
+            echo "arches=arm64" >> "$GITHUB_OUTPUT"
+            echo "arch_slug=arm64" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run unit tests (optional)
+        if: ${{ inputs.run_tests == true }}
+        run: |
+          set -euo pipefail
+          swift test -q --no-parallel --skip "KasetUITests|MusicIntentIntegrationTests|CanvasVideoViewTests"
 
       - name: Set up the code signing identity
         id: signing
@@ -66,8 +106,10 @@ jobs:
         env:
           KASET_SIGNING: ${{ steps.signing.outputs.mode }}
           APP_IDENTITY: ${{ steps.signing.outputs.identity }}
-          ARCHES: "arm64 x86_64"
+          ARCHES: ${{ steps.slug.outputs.arches }}
+          KASET_LTO: ${{ inputs.lto == true && '1' || '0' }}
         run: |
+          set -euo pipefail
           # Override version for dev builds
           echo "MARKETING_VERSION=0.0.0-dev.${{ steps.slug.outputs.sha_short }}" > version.env
           echo "BUILD_NUMBER=${{ github.run_number }}" >> version.env
@@ -75,31 +117,15 @@ jobs:
 
       - name: Create DMG
         run: |
-          APP_PATH=".build/app/Kaset.app"
-
-          if [ ! -d "$APP_PATH" ]; then
-            echo "Error: Could not find Kaset.app"
-            exit 1
-          fi
-
-          echo "Found app at: $APP_PATH"
-
-          # Create a temporary directory for DMG contents
-          mkdir -p dmg_contents
-          cp -R "$APP_PATH" dmg_contents/
-
-          # Create DMG
-          hdiutil create -volname "Kaset-dev" \
-            -srcfolder dmg_contents \
-            -ov -format UDZO \
-            kaset-dev.dmg
+          set -euo pipefail
+          Scripts/create-dmg.sh "kaset-dev-${{ steps.slug.outputs.arch_slug }}.dmg" .build/app/Kaset.app
 
       - name: Upload DMG
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v4
         if: github.event_name != 'pull_request'
         with:
-          name: kaset-dev-${{ steps.slug.outputs.sha_short }}
-          path: kaset-dev.dmg
+          name: kaset-dev-${{ steps.slug.outputs.sha_short }}-${{ steps.slug.outputs.arch_slug }}
+          path: kaset-dev-${{ steps.slug.outputs.arch_slug }}.dmg
           retention-days: 30
 
       - name: Remove the temporary keychain

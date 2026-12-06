@@ -82,6 +82,28 @@ extension URL {
         self.highQualityThumbnailCandidates.first
     }
 
+    private static let thumbnailSizeUpgrades: [(token: String, replacements: [String])] = [
+        ("w60-h60", ["w544-h544", "w320-h320", "w226-h226"]),
+        ("w120-h120", ["w544-h544", "w320-h320", "w226-h226"]),
+        ("w180-h180", ["w544-h544", "w320-h320", "w226-h226"]),
+        ("w226-h226", ["w544-h544", "w320-h320"]),
+    ]
+
+    private static let thumbnailScalarUpgrades: [String] = ["=s60", "=s88", "=s120", "=s160"]
+
+    private static let thumbnailNamedUpgrades: [(variant: String, upgrades: [String])] = [
+        ("/default.jpg", ["/maxresdefault.jpg", "/hq720.jpg", "/sddefault.jpg", "/hqdefault.jpg"]),
+        ("/mqdefault.jpg", ["/maxresdefault.jpg", "/hq720.jpg", "/sddefault.jpg", "/hqdefault.jpg"]),
+        // The original still follows this chain (step 5), so `sddefault` only has to look upward.
+        ("/sddefault.jpg", ["/maxresdefault.jpg", "/hq720.jpg"]),
+        ("/hqdefault.jpg", ["/maxresdefault.jpg", "/hq720.jpg", "/sddefault.jpg"]),
+    ]
+
+    private static let thumbnailSizeDownsizes: [(token: String, replacements: [String])] = [
+        ("w544-h544", ["w320-h320", "w226-h226"]),
+        ("w320-h320", ["w226-h226"]),
+    ]
+
     /// Returns ordered thumbnail URL candidates, best quality first and the exact URL last.
     ///
     /// The first candidate is the preferred HQ variant; the tail is a fallback chain, because the
@@ -90,13 +112,14 @@ extension URL {
     /// that body instead of rendering the placeholder it contains). Callers that render artwork
     /// should walk the whole chain.
     var highQualityThumbnailCandidates: [URL] {
-        guard host?.contains("ytimg.com") == true || host?.contains("googleusercontent.com") == true else {
+        let isYtImg = self.host?.contains("ytimg.com") == true
+        guard isYtImg || self.host?.contains("googleusercontent.com") == true else {
             return [self]
         }
 
-        let original = self
-        let originalString = original.absoluteString
+        let originalString = self.absoluteString
         var candidates: [URL] = []
+        candidates.reserveCapacity(6)
         var seen: Set<String> = []
 
         func appendCandidate(_ urlString: String) {
@@ -106,23 +129,14 @@ extension URL {
         }
 
         // 1) Promote known YouTube-style size tokens (largest first).
-        let sizeUpgrades = [
-            "w60-h60": ["w544-h544", "w320-h320", "w226-h226"],
-            "w120-h120": ["w544-h544", "w320-h320", "w226-h226"],
-            "w180-h180": ["w544-h544", "w320-h320", "w226-h226"],
-            "w226-h226": ["w544-h544", "w320-h320"],
-        ]
-
-        for (token, replacements) in sizeUpgrades {
-            guard originalString.contains(token) else { continue }
+        for (token, replacements) in Self.thumbnailSizeUpgrades where originalString.contains(token) {
             for replacement in replacements {
                 appendCandidate(originalString.replacingOccurrences(of: token, with: replacement))
             }
         }
 
         // 2) Promote googleusercontent '=sXX' style size parameters.
-        let scalarUpgrades = ["=s60", "=s88", "=s120", "=s160"]
-        for token in scalarUpgrades where originalString.contains(token) {
+        for token in Self.thumbnailScalarUpgrades where originalString.contains(token) {
             appendCandidate(originalString.replacingOccurrences(of: token, with: "=s544"))
             appendCandidate(originalString.replacingOccurrences(of: token, with: "=s320"))
             appendCandidate(originalString.replacingOccurrences(of: token, with: "=s226"))
@@ -137,16 +151,8 @@ extension URL {
         // `maxresdefault.jpg` / `hq720.jpg` (1280x720) exists for the same video. The promoted stills are
         // also true 16:9 where the 4:3 defaults are letterboxed, so this is a visible win, not just a
         // sharper one.
-        if host?.contains("ytimg.com") == true {
-            let namedUpgrades: [(variant: String, upgrades: [String])] = [
-                ("/default.jpg", ["/maxresdefault.jpg", "/hq720.jpg", "/sddefault.jpg", "/hqdefault.jpg"]),
-                ("/mqdefault.jpg", ["/maxresdefault.jpg", "/hq720.jpg", "/sddefault.jpg", "/hqdefault.jpg"]),
-                // The original still follows this chain (step 5), so `sddefault` only has to look upward.
-                ("/sddefault.jpg", ["/maxresdefault.jpg", "/hq720.jpg"]),
-                ("/hqdefault.jpg", ["/maxresdefault.jpg", "/hq720.jpg", "/sddefault.jpg"]),
-            ]
-
-            for (variant, upgrades) in namedUpgrades where originalString.contains(variant) {
+        if isYtImg {
+            for (variant, upgrades) in Self.thumbnailNamedUpgrades where originalString.contains(variant) {
                 for upgrade in upgrades {
                     appendCandidate(originalString.replacingOccurrences(of: variant, with: upgrade))
                 }
@@ -154,8 +160,12 @@ extension URL {
         }
 
         // 4) Keep previous behavior as a deterministic fallback candidate.
-        appendCandidate(originalString.replacingOccurrences(of: "w60-h60", with: "w226-h226"))
-        appendCandidate(originalString.replacingOccurrences(of: "w120-h120", with: "w226-h226"))
+        if originalString.contains("w60-h60") {
+            appendCandidate(originalString.replacingOccurrences(of: "w60-h60", with: "w226-h226"))
+        }
+        if originalString.contains("w120-h120") {
+            appendCandidate(originalString.replacingOccurrences(of: "w120-h120", with: "w226-h226"))
+        }
 
         // 5) End with the exact URL. Every promoted variant can be unavailable, but this URL is the
         // one the API/WebView actually served, so it is the last resort before the artwork is blank.
@@ -164,7 +174,7 @@ extension URL {
         // 6) Degrade to variants that exist more often. Placed after the original so the preferred size
         // stays first: a URL that was already promoted to the largest variant must still be able to
         // fall back to a smaller one (`hqdefault.jpg` always exists).
-        if host?.contains("ytimg.com") == true {
+        if isYtImg {
             if originalString.contains("/maxresdefault.jpg") {
                 appendCandidate(originalString.replacingOccurrences(of: "/maxresdefault.jpg", with: "/sddefault.jpg"))
                 appendCandidate(originalString.replacingOccurrences(of: "/maxresdefault.jpg", with: "/hqdefault.jpg"))
@@ -177,13 +187,7 @@ extension URL {
         }
 
         // Same idea for size tokens: the largest variants are the ones most often missing.
-        let sizeDownsizes = [
-            "w544-h544": ["w320-h320", "w226-h226"],
-            "w320-h320": ["w226-h226"],
-        ]
-
-        for (token, replacements) in sizeDownsizes {
-            guard originalString.contains(token) else { continue }
+        for (token, replacements) in Self.thumbnailSizeDownsizes where originalString.contains(token) {
             for replacement in replacements {
                 appendCandidate(originalString.replacingOccurrences(of: token, with: replacement))
             }

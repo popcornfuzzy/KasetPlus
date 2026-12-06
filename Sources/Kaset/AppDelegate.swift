@@ -59,7 +59,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Focus and click tracing. A control that does nothing and a sidebar that looks inactive have
         // one shared set of causes — whether the window is actually key, and whether the click reaches
         // the app at all — and neither is visible from a view's own state.
-        self.installUITrace()
+        // Enabled in DEBUG/UI-test builds or opt-in via KASET_UI_TRACE=1 to avoid running an extra
+        // AppKit hitTest() and os_log formatting on every mouse click in Release builds.
+        #if DEBUG
+            self.installUITrace()
+        #else
+            if UITestConfig.isUITestMode || ProcessInfo.processInfo.environment["KASET_UI_TRACE"] == "1" {
+                self.installUITrace()
+            }
+        #endif
 
         // Measures a main thread that stops answering, from a thread that is still running — the one
         // thing the app cannot log about itself. See `MainThreadStallReporter`.

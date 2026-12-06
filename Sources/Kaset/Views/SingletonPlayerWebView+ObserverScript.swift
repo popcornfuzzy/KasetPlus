@@ -10,6 +10,9 @@ extension SingletonPlayerWebView {
             let lastTitle = '';
             let lastArtist = '';
             let lastVideoId = '';
+            let lastHasVideo = false;
+            let lastHasVideoForId = '';
+            let attachedVideo = null;
             let isPollingActive = false;
             let pollIntervalId = null;
             let lastUpdateTime = 0;
@@ -32,12 +35,26 @@ extension SingletonPlayerWebView {
             // window.__kasetTargetPlaybackRate is set by the rate control script.
             let isEnforcingRate = false; // Prevent feedback loops
 
+            function getVideo() {
+                if (attachedVideo && attachedVideo.isConnected !== false) {
+                    return attachedVideo;
+                }
+                const video = document.querySelector('video');
+                if (video && video.__kasetListenersAttached) {
+                    attachedVideo = video;
+                } else if (!video) {
+                    attachedVideo = null;
+                }
+                return video;
+            }
+
             // YouTube recreates the video element (and resets the rate) on track changes
             // and ad transitions, so the target rate is re-asserted rather than set once.
-            function enforcePlaybackRateNow() {
+            function enforcePlaybackRateNow(videoOverride) {
                 const targetRate = window.__kasetTargetPlaybackRate;
-                const v = document.querySelector('video');
-                if (!v || typeof targetRate !== 'number') return;
+                if (typeof targetRate !== 'number') return;
+                const v = videoOverride || getVideo();
+                if (!v) return;
                 if (Math.abs(v.playbackRate - targetRate) <= 0.01) return;
                 isEnforcingRate = true;
                 v.playbackRate = targetRate;
@@ -45,10 +62,11 @@ extension SingletonPlayerWebView {
             }
 
             // Reusable 3-way volume enforcement (video element + YouTube APIs)
-            function enforceVolumeNow() {
+            function enforceVolumeNow(videoOverride) {
                 const targetVol = window.__kasetTargetVolume;
-                const v = document.querySelector('video');
-                if (!v || typeof targetVol !== 'number' || Math.abs(v.volume - targetVol) <= 0.01) return;
+                if (typeof targetVol !== 'number') return;
+                const v = videoOverride || getVideo();
+                if (!v || Math.abs(v.volume - targetVol) <= 0.01) return;
                 isEnforcingVolume = true;
                 v.volume = targetVol;
                 const ytVol = Math.round(targetVol * 100);
@@ -74,9 +92,11 @@ extension SingletonPlayerWebView {
                 function attachVideoListeners() {
                     const video = document.querySelector('video');
                     if (!video) {
+                        attachedVideo = null;
                         setTimeout(attachVideoListeners, 500);
                         return;
                     }
+                    attachedVideo = video;
                     if (video.__kasetListenersAttached) return;
                     video.__kasetListenersAttached = true;
 
@@ -84,7 +104,7 @@ extension SingletonPlayerWebView {
                     video.addEventListener('playing', startPolling);
                     // Enforce volume on playing event to catch all track changes
                     // (auto-advance, SPA navigation, button clicks)
-                    video.addEventListener('playing', () => enforceVolumeNow());
+                    video.addEventListener('playing', () => enforceVolumeNow(video));
                     video.addEventListener('pause', stopPolling);
                     video.addEventListener('ended', (event) => {
                         sendTrackEnded(event);
@@ -103,34 +123,34 @@ extension SingletonPlayerWebView {
                     video.addEventListener('volumechange', () => {
                         if (isEnforcingVolume) return;
                         if (window.__kasetIsSettingVolume) return;
-                        enforceVolumeNow();
+                        enforceVolumeNow(video);
                     });
 
                     // Enforce volume at media lifecycle events where YouTube resets volume.
                     // YouTube's player often restores its stored volume at these points.
-                    video.addEventListener('loadedmetadata', () => enforceVolumeNow());
-                    video.addEventListener('loadeddata', () => enforceVolumeNow());
-                    video.addEventListener('canplay', () => enforceVolumeNow());
+                    video.addEventListener('loadedmetadata', () => enforceVolumeNow(video));
+                    video.addEventListener('loadeddata', () => enforceVolumeNow(video));
+                    video.addEventListener('canplay', () => enforceVolumeNow(video));
 
                     // Rate enforcement: revert external rate changes (YouTube resets it on
                     // segment changes) and re-apply the podcast speed to new video elements.
                     video.addEventListener('ratechange', () => {
                         if (isEnforcingRate) return;
-                        enforcePlaybackRateNow();
+                        enforcePlaybackRateNow(video);
                     });
-                    video.addEventListener('loadedmetadata', () => enforcePlaybackRateNow());
-                    video.addEventListener('canplay', () => enforcePlaybackRateNow());
+                    video.addEventListener('loadedmetadata', () => enforcePlaybackRateNow(video));
+                    video.addEventListener('canplay', () => enforcePlaybackRateNow(video));
 
                     // Apply target volume immediately when video element is first detected
-                    enforceVolumeNow();
-                    enforcePlaybackRateNow();
+                    enforceVolumeNow(video);
+                    enforcePlaybackRateNow(video);
 
                     // Startup enforcement burst: YouTube may reset volume up to ~2s after
                     // playback starts (via internal player init, quality switching, etc.).
                     // Enforce every 200ms for the first 3 seconds to catch delayed resets.
                     let burstCount = 0;
                     const burstInterval = setInterval(() => {
-                        enforceVolumeNow();
+                        enforceVolumeNow(video);
                         if (++burstCount >= 15) clearInterval(burstInterval);
                     }, 200);
 
@@ -141,8 +161,13 @@ extension SingletonPlayerWebView {
                 }
                 attachVideoListeners();
 
-                // Also watch for video element replacement (YouTube may recreate it)
+                // Also watch for video element replacement (YouTube may recreate it).
+                // Fast-path when the attached element is still connected to avoid walking
+                // the full SPA DOM tree on every unrelated mutation.
                 const videoObserver = new MutationObserver(() => {
+                    if (attachedVideo && attachedVideo.isConnected !== false && attachedVideo.__kasetListenersAttached) {
+                        return;
+                    }
                     const video = document.querySelector('video');
                     if (video && !video.__kasetListenersAttached) {
                         attachVideoListeners();
@@ -167,8 +192,8 @@ extension SingletonPlayerWebView {
                 return null;
             }
 
-            function currentVideoId() {
-                const playerData = currentPlayerData();
+            function currentVideoId(playerDataOverride) {
+                const playerData = playerDataOverride !== undefined ? playerDataOverride : currentPlayerData();
                 if (playerData) {
                     const playerVideoId = playerData.video_id || playerData.videoId || '';
                     if (playerVideoId) return playerVideoId;
@@ -182,7 +207,7 @@ extension SingletonPlayerWebView {
                 }
             }
 
-            function isAdPlaybackActive() {
+            function isAdPlaybackActive(playerDataOverride) {
                 try {
                     const moviePlayer = document.getElementById('movie_player');
                     if (moviePlayer) {
@@ -191,7 +216,7 @@ extension SingletonPlayerWebView {
                         if (typeof moviePlayer.isAdPlaying === 'function' && moviePlayer.isAdPlaying()) return true;
                     }
 
-                    const playerData = currentPlayerData();
+                    const playerData = playerDataOverride !== undefined ? playerDataOverride : currentPlayerData();
                     if (playerData && (playerData.isAd === true || playerData.adType)) {
                         return true;
                     }
@@ -213,34 +238,38 @@ extension SingletonPlayerWebView {
             }
 
             let lyricsPollId = null;
+            let lastLyricsTime = -1;
+            function emitLyricsTime(force) {
+                const v = getVideo();
+                if (!v) return;
+                const time = v.currentTime;
+                // Avoid waking Swift's MainActor 10x/sec with identical timestamps while paused.
+                if (!force && v.paused && lastLyricsTime === time) {
+                    return;
+                }
+                lastLyricsTime = time;
+                bridge.postMessage({
+                    type: 'LYRICS_TIME',
+                    time: time
+                });
+            }
+
             window.startLyricsPoll = function() {
                 // A page can be told the poll is wanted before it can report a position: its own
                 // position restore starts it then (see `seekWhenReady`).
                 window.__kasetLyricsPollRequested = true;
                 if (lyricsPollId) return;
-                const sendLyricsTime = () => {
-                    const v = document.querySelector('video');
-                    if (v) {
-                        bridge.postMessage({
-                            type: 'LYRICS_TIME',
-                            time: v.currentTime
-                        });
-                    }
-                };
-                window.sendLyricsTime = sendLyricsTime;
-                sendLyricsTime();
-                lyricsPollId = setInterval(sendLyricsTime, 100);
+                emitLyricsTime(true);
+                lyricsPollId = setInterval(() => emitLyricsTime(false), 100);
             };
 
-            window.sendLyricsTime = window.sendLyricsTime || function() {
-                const v = document.querySelector('video');
-                if (v) {
-                    bridge.postMessage({ type: 'LYRICS_TIME', time: v.currentTime });
-                }
+            window.sendLyricsTime = function() {
+                emitLyricsTime(true);
             };
 
             window.stopLyricsPoll = function() {
                 window.__kasetLyricsPollRequested = false;
+                lastLyricsTime = -1;
                 if (lyricsPollId) {
                     clearInterval(lyricsPollId);
                     lyricsPollId = null;
@@ -324,7 +353,7 @@ extension SingletonPlayerWebView {
                 let endedAt = 0;
                 let endedDuration = 0;
                 try {
-                    const video = event && event.target ? event.target : document.querySelector('video');
+                    const video = event && event.target ? event.target : getVideo();
                     endedAt = video && isFinite(video.currentTime) ? video.currentTime : 0;
                     endedDuration = video && isFinite(video.duration) ? video.duration : 0;
                 } catch (error) {}
@@ -337,6 +366,23 @@ extension SingletonPlayerWebView {
                 });
             }
 
+            function detectSongVideoToggle() {
+                // Scope to YouTube Music's AV toggle / player page first to avoid scanning every button
+                // in the SPA, and read textContent only (innerText forces synchronous layout reflow).
+                const scope = document.querySelector('ytmusic-av-toggle')
+                    || document.querySelector('ytmusic-player-page')
+                    || document;
+                if (!scope || typeof scope.querySelectorAll !== 'function') return false;
+                const toggleButtons = scope.querySelectorAll('tp-yt-paper-button, button, [role="button"]');
+                for (const btn of toggleButtons) {
+                    const text = (btn.textContent || '').trim().toLowerCase();
+                    if (text === 'video' || text === 'song') {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
             function sendUpdate() {
                 // Throttle updates
                 const now = Date.now();
@@ -346,23 +392,23 @@ extension SingletonPlayerWebView {
                 lastUpdateTime = now;
 
                 try {
+                    const video = getVideo();
                     // Keep the podcast speed applied as YouTube swaps video elements.
-                    enforcePlaybackRateNow();
+                    enforcePlaybackRateNow(video);
 
                     // Use video element's paused property for language-agnostic detection
                     // Previously checked button title/aria-label which fails for non-English locales
-                    const video = document.querySelector('video');
                     const isPlaying = video ? !video.paused : false;
 
                     const progressBar = document.querySelector('#progress-bar');
+                    const playerBar = document.querySelector('ytmusic-player-bar');
 
                     // The track the player bar itself is describing. It lags an in-page track swap:
                     // its text then belongs to the previous track while the player already plays the
                     // new one, and Swift must not record another song's title and artist for this one.
-                    function playerBarVideoId() {
+                    function playerBarVideoId(bar) {
                         try {
-                            const bar = document.querySelector('ytmusic-player-bar');
-                            if (!bar) return '';
+                            if (!bar || typeof bar.querySelector !== 'function') return '';
                             const link = bar.querySelector('a[href*="v="]');
                             if (!link) return '';
                             return new URL(link.href, window.location.href).searchParams.get('v') || '';
@@ -386,7 +432,7 @@ extension SingletonPlayerWebView {
 
                     let title = titleEl ? titleEl.textContent.trim() : '';
                     let artist = artistEl ? artistEl.textContent.trim() : '';
-                    const videoId = currentVideoId();
+                    const videoId = currentVideoId(playerData);
                     let thumbnailUrl = '';
 
                     // Prefer player API metadata when the DOM appears to be lagging behind the actual video.
@@ -398,7 +444,7 @@ extension SingletonPlayerWebView {
                     // song's title on screen for good when the text was trusted. `metadataFromPlayer`
                     // says which source won, so Swift can tell "a stale bar" (keep what it has) from
                     // "the player's own words" (believe them).
-                    const barVideoId = playerBarVideoId();
+                    const barVideoId = playerBarVideoId(playerBar);
                     let metadataFromPlayer = false;
                     if (playerTitle && title && playerTitle !== title) {
                         title = playerTitle;
@@ -419,9 +465,8 @@ extension SingletonPlayerWebView {
                     // and an unscoped query would take whichever renders first; the bar's button is
                     // the one that describes the track the bar names.
                     let likeStatus = 'INDIFFERENT';
-                    const likeButtonHost = document.querySelector('ytmusic-player-bar');
-                    const likeRenderer = likeButtonHost && typeof likeButtonHost.querySelector === 'function'
-                        ? likeButtonHost.querySelector('ytmusic-like-button-renderer')
+                    const likeRenderer = playerBar && typeof playerBar.querySelector === 'function'
+                        ? playerBar.querySelector('ytmusic-like-button-renderer')
                         : null;
                     if (likeRenderer && typeof likeRenderer.getAttribute === 'function') {
                         const status = likeRenderer.getAttribute('like-status');
@@ -429,7 +474,7 @@ extension SingletonPlayerWebView {
                         else if (status === 'DISLIKE') likeStatus = 'DISLIKE';
                     }
 
-                    const isAd = isAdPlaybackActive();
+                    const isAd = isAdPlaybackActive(playerData);
                     sendAdStateIfChanged(isAd);
 
                     // Check if track changed
@@ -444,21 +489,20 @@ extension SingletonPlayerWebView {
                         if (videoId !== '') {
                             lastVideoId = videoId;
                         }
+                        lastHasVideo = false;
+                        lastHasVideoForId = '';
                     }
 
-                    // Detect if actual video content is available
-                    // This is a quick DOM check for initial detection.
-                    // The API-based musicVideoType detection in fetchSongMetadata
-                    // will provide the authoritative value once metadata is loaded.
+                    // Detect if actual video content is available.
+                    // Cache positive detection per videoId so 1Hz ticks don't rescan buttons repeatedly.
                     let hasVideo = false;
-
-                    // Quick check: Look for Song/Video toggle buttons
-                    const toggleButtons = document.querySelectorAll('tp-yt-paper-button, button, [role="button"]');
-                    for (const btn of toggleButtons) {
-                        const text = (btn.textContent || btn.innerText || '').trim().toLowerCase();
-                        if (text === 'video' || text === 'song') {
-                            hasVideo = true;
-                            break;
+                    if (videoId && lastHasVideo && lastHasVideoForId === videoId) {
+                        hasVideo = true;
+                    } else {
+                        hasVideo = detectSongVideoToggle();
+                        if (hasVideo && videoId) {
+                            lastHasVideo = true;
+                            lastHasVideoForId = videoId;
                         }
                     }
 

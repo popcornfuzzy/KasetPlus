@@ -33,6 +33,7 @@ actor CanvasCache {
 
     private static let foundTTL: TimeInterval = 60 * 60 * 24 // 24 hours
     private static let notFoundTTL: TimeInterval = 60 * 60 * 6 // 6 hours
+    private static let maxMemoryEntries = 256
 
     /// Bumped when a provider's answers change, so entries written by an earlier
     /// build are not served again. `v2` invalidated the lookups that held Apple
@@ -72,6 +73,7 @@ actor CanvasCache {
               entry.expiresAt > Date()
         else { return nil }
 
+        self.pruneMemoryIfNeeded()
         self.memory[key] = entry
         return entry.result
     }
@@ -85,9 +87,19 @@ actor CanvasCache {
         case .notFound: ttl = Self.notFoundTTL
         }
         let entry = StoredEntry(artwork: result.artwork, expiresAt: Date().addingTimeInterval(ttl))
+        self.pruneMemoryIfNeeded()
         self.memory[key] = entry
         if let data = try? JSONEncoder().encode(entry) {
             try? data.write(to: self.fileURL(for: key), options: .atomic)
+        }
+    }
+
+    private func pruneMemoryIfNeeded() {
+        guard self.memory.count >= Self.maxMemoryEntries else { return }
+        let now = Date()
+        self.memory = self.memory.filter { $0.value.expiresAt > now }
+        if self.memory.count >= Self.maxMemoryEntries {
+            self.memory.removeAll(keepingCapacity: true)
         }
     }
 
@@ -127,13 +139,18 @@ actor CanvasCache {
         }
     }
 
+    private static let allowedFileNameScalars = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+
     /// Sanitizes a video ID for use as a file name.
     static func safeFileName(for videoId: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        let sanitized = videoId.unicodeScalars.map { scalar -> String in
-            allowed.contains(scalar) ? String(scalar) : "_"
-        }.joined()
-        return sanitized.isEmpty ? "unknown" : sanitized
+        guard !videoId.isEmpty else { return "unknown" }
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(videoId.unicodeScalars.count)
+        let underscore: UnicodeScalar = "_"
+        for scalar in videoId.unicodeScalars {
+            scalars.append(Self.allowedFileNameScalars.contains(scalar) ? scalar : underscore)
+        }
+        return String(scalars)
     }
 
     static func defaultDirectory() -> URL {
@@ -162,16 +179,21 @@ actor CanvasCache {
 actor CanvasVideoFileCache {
     static let shared = CanvasVideoFileCache()
 
+    /// Maximum disk budget for downloaded canvas MP4s (250 MB).
+    private static let maxDiskCacheSize: Int64 = 250 * 1024 * 1024
+
     private let fileManager = FileManager.default
     private let directoryURL: URL
     private var knownKeys: Set<String>
     private var inFlightDownloads: [String: Task<URL?, Never>] = [:]
+    private var isEvicting = false
 
     /// - Parameter directory: Override for unit tests; defaults to the app
     ///   Caches directory.
     init(directory: URL? = nil) {
-        let cacheDir = directory ?? FileManager.default
-            .urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let cacheDir = directory
+            ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         self.directoryURL = cacheDir.appendingPathComponent("com.kaset.canvascache", isDirectory: true)
         try? self.fileManager.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
 
@@ -195,6 +217,8 @@ actor CanvasVideoFileCache {
             self.knownKeys.remove(key)
             return nil
         }
+        // Touch modification date so frequently replayed canvas videos stay hot for LRU eviction.
+        try? self.fileManager.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
         return url
     }
 
@@ -232,11 +256,62 @@ actor CanvasVideoFileCache {
             try? self.fileManager.removeItem(at: destination)
             try self.fileManager.moveItem(at: temporaryURL, to: destination)
             self.knownKeys.insert(key)
+            self.scheduleEvictionIfNeeded()
             return destination
         } catch {
             DiagnosticsLogger.api.error("Canvas video download failed: \(error.localizedDescription)")
             return nil
         }
+    }
+
+    private func scheduleEvictionIfNeeded() {
+        guard !self.isEvicting else { return }
+        self.isEvicting = true
+        let directory = self.directoryURL
+        let maxBytes = Self.maxDiskCacheSize
+        Task(priority: .utility) {
+            let removedKeys = await Task.detached(priority: .utility) { () -> [String] in
+                let fm = FileManager.default
+                guard let files = try? fm.contentsOfDirectory(
+                    at: directory,
+                    includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+                    options: [.skipsHiddenFiles]
+                ) else { return [] }
+
+                var entries: [(url: URL, key: String, modified: Date, size: Int64)] = []
+                entries.reserveCapacity(files.count)
+                var total: Int64 = 0
+                for file in files {
+                    guard let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+                          let size = values.fileSize
+                    else { continue }
+                    let modified = values.contentModificationDate ?? .distantPast
+                    total += Int64(size)
+                    entries.append((file, file.lastPathComponent, modified, Int64(size)))
+                }
+
+                guard total > maxBytes else { return [] }
+                entries.sort { $0.modified < $1.modified }
+
+                var removed: [String] = []
+                var bytesToFree = total - maxBytes
+                for entry in entries where bytesToFree > 0 {
+                    if (try? fm.removeItem(at: entry.url)) != nil {
+                        removed.append(entry.key)
+                        bytesToFree -= entry.size
+                    }
+                }
+                return removed
+            }.value
+            self.finishEviction(removedKeys: removedKeys)
+        }
+    }
+
+    private func finishEviction(removedKeys: [String]) {
+        for key in removedKeys {
+            self.knownKeys.remove(key)
+        }
+        self.isEvicting = false
     }
 
     /// Clears all cached video files.
@@ -266,9 +341,7 @@ actor CanvasVideoFileCache {
     /// cached file must keep one. Direct-download files are always MP4
     /// containers, which is the fallback when the source URL has no extension.
     static func cacheKey(for url: URL) -> String {
-        let data = Data(url.absoluteString.utf8)
-        let hash = SHA256.hash(data: data)
-        let digest = hash.compactMap { String(format: "%02x", $0) }.joined()
+        let digest = SHA256.hash(data: Data(url.absoluteString.utf8)).hexEncodedString
         let sanitizedExtension = url.pathExtension.lowercased().filter { $0.isLetter || $0.isNumber }
         return sanitizedExtension.isEmpty ? "\(digest).mp4" : "\(digest).\(sanitizedExtension)"
     }
