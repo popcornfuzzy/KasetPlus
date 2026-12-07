@@ -181,3 +181,32 @@ struct PodcastsViewModelTests {
         #expect(self.viewModel.sections.isEmpty)
     }
 }
+
+
+/// The page belongs to the account it was requested for: a load already in flight when the account
+/// changes must not paint the previous channel's feed.
+@Suite(.serialized, .tags(.viewModel), .timeLimit(.minutes(1)))
+@MainActor
+struct PodcastsViewModelAccountSwitchTests {
+    @Test("Activate discards a feed requested for the previous account")
+    func activateDiscardsInFlightLoad() async {
+        let mockClient = MockYTMusicClient()
+        let viewModel = PodcastsViewModel(client: mockClient)
+        mockClient.podcastsSections = [PodcastSection(id: "previous", title: "Previous channel", items: [])]
+        mockClient.podcastsResponseDelay = .milliseconds(200)
+
+        let staleLoad = Task { await viewModel.load() }
+        // Wait for the first request to be in flight — the mock counts it before its delay.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while mockClient.getPodcastsCallCount == 0, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+
+        mockClient.podcastsSections = [PodcastSection(id: "current", title: "Current channel", items: [])]
+        await viewModel.activate(accountID: "account-b")
+        await staleLoad.value
+
+        #expect(viewModel.sections.map(\.title) == ["Current channel"])
+        #expect(viewModel.loadingState == .loaded)
+    }
+}

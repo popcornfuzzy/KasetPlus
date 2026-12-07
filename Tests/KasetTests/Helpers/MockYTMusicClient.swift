@@ -25,16 +25,25 @@ final class MockYTMusicClient: YTMusicClientProtocol {
     var homeResponseDelays: [Duration] = []
     var homeContinuationSections: [[HomeSection]] = []
     var exploreResponse: HomeResponse = .init(sections: [])
+    /// One-shot latency for `getExplore()`, so a test can look at a page while its first request
+    /// is still in flight.
+    var exploreResponseDelay: Duration?
     var exploreContinuationSections: [[HomeSection]] = []
     var radiosResponse: HomeResponse = .init(sections: [])
     var moodsAndGenresResponse: HomeResponse = .init(sections: [])
+    /// One-shot latency for `getMoodsAndGenres()`, consumed by the next call.
+    var moodsAndGenresResponseDelay: Duration?
     var moodsAndGenresContinuationSections: [[HomeSection]] = []
     var newReleasesResponse: HomeResponse = .init(sections: [])
+    /// One-shot latency for `getNewReleases()`, consumed by the next call.
+    var newReleasesResponseDelay: Duration?
     var newReleasesContinuationSections: [[HomeSection]] = []
     var historyResponse: HomeResponse = .init(sections: [])
     var historyResponseSequence: [HomeResponse] = []
     var historyContinuationSections: [[HomeSection]] = []
     var podcastsSections: [PodcastSection] = []
+    /// One-shot latency for `getPodcasts()`, consumed by the next call.
+    var podcastsResponseDelay: Duration?
     var podcastsContinuationSections: [[PodcastSection]] = []
     /// The page `getPodcastShow` answers with. `nil` answers with an empty show.
     var podcastShowDetail: PodcastShowDetail?
@@ -161,6 +170,9 @@ final class MockYTMusicClient: YTMusicClientProtocol {
     private(set) var getHomeContinuationCallCount = 0
     private(set) var getExploreCalled = false
     private(set) var getExploreCallCount = 0
+    private(set) var getMoodsAndGenresCallCount = 0
+    private(set) var getNewReleasesCallCount = 0
+    private(set) var getPodcastsCallCount = 0
     private(set) var getHistoryCallCount = 0
     private(set) var getRadiosCalled = false
     private(set) var getRadiosCallCount = 0
@@ -268,8 +280,13 @@ final class MockYTMusicClient: YTMusicClientProtocol {
         self.getExploreCalled = true
         self.getExploreCallCount += 1
         self._exploreContinuationIndex = 0
+        let response = self.exploreResponse
+        if let delay = self.exploreResponseDelay {
+            self.exploreResponseDelay = nil
+            try? await Task.sleep(for: delay)
+        }
         if let error = shouldThrowError { throw error }
-        return self.exploreResponse
+        return response
     }
 
     func getExploreContinuation() async throws -> [HomeSection]? {
@@ -292,9 +309,15 @@ final class MockYTMusicClient: YTMusicClientProtocol {
     }
 
     func getMoodsAndGenres() async throws -> HomeResponse {
+        self.getMoodsAndGenresCallCount += 1
         self._moodsAndGenresContinuationIndex = 0
+        let response = self.moodsAndGenresResponse
+        if let delay = self.moodsAndGenresResponseDelay {
+            self.moodsAndGenresResponseDelay = nil
+            try? await Task.sleep(for: delay)
+        }
         if let error = shouldThrowError { throw error }
-        return self.moodsAndGenresResponse
+        return response
     }
 
     func getMoodsAndGenresContinuation() async throws -> [HomeSection]? {
@@ -308,9 +331,15 @@ final class MockYTMusicClient: YTMusicClientProtocol {
     }
 
     func getNewReleases() async throws -> HomeResponse {
+        self.getNewReleasesCallCount += 1
         self._newReleasesContinuationIndex = 0
+        let response = self.newReleasesResponse
+        if let delay = self.newReleasesResponseDelay {
+            self.newReleasesResponseDelay = nil
+            try? await Task.sleep(for: delay)
+        }
         if let error = shouldThrowError { throw error }
-        return self.newReleasesResponse
+        return response
     }
 
     func getNewReleasesContinuation() async throws -> [HomeSection]? {
@@ -344,9 +373,15 @@ final class MockYTMusicClient: YTMusicClientProtocol {
     }
 
     func getPodcasts() async throws -> [PodcastSection] {
+        self.getPodcastsCallCount += 1
         self._podcastsContinuationIndex = 0
+        let sections = self.podcastsSections
+        if let delay = self.podcastsResponseDelay {
+            self.podcastsResponseDelay = nil
+            try? await Task.sleep(for: delay)
+        }
         if let error = shouldThrowError { throw error }
-        return self.podcastsSections
+        return sections
     }
 
     func getPodcastsContinuation() async throws -> [PodcastSection]? {
@@ -995,6 +1030,9 @@ final class MockYTMusicClient: YTMusicClientProtocol {
         self._homeContinuationIndex = 0
         self.getExploreCalled = false
         self.getExploreCallCount = 0
+        self.getMoodsAndGenresCallCount = 0
+        self.getNewReleasesCallCount = 0
+        self.getPodcastsCallCount = 0
         self.getExploreContinuationCalled = false
         self.getExploreContinuationCallCount = 0
         self._exploreContinuationIndex = 0

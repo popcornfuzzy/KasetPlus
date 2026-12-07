@@ -77,3 +77,32 @@ struct ExploreViewModelTests {
         #expect(self.mockClient.getExploreCallCount == 2)
     }
 }
+
+
+/// The page belongs to the account it was requested for: a load already in flight when the account
+/// changes must not paint the previous channel's feed.
+@Suite(.serialized, .tags(.viewModel), .timeLimit(.minutes(1)))
+@MainActor
+struct ExploreViewModelAccountSwitchTests {
+    @Test("Activate discards a feed requested for the previous account")
+    func activateDiscardsInFlightLoad() async {
+        let mockClient = MockYTMusicClient()
+        let viewModel = ExploreViewModel(client: mockClient)
+        mockClient.exploreResponse = HomeResponse(sections: [TestFixtures.makeHomeSection(title: "Previous channel")])
+        mockClient.exploreResponseDelay = .milliseconds(200)
+
+        let staleLoad = Task { await viewModel.load() }
+        // Wait for the first request to be in flight — the mock counts it before its delay.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while mockClient.getExploreCallCount == 0, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+
+        mockClient.exploreResponse = HomeResponse(sections: [TestFixtures.makeHomeSection(title: "Current channel")])
+        await viewModel.activate(accountID: "account-b")
+        await staleLoad.value
+
+        #expect(viewModel.sections.map(\.title) == ["Current channel"])
+        #expect(viewModel.loadingState == .loaded)
+    }
+}

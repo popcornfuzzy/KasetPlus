@@ -17,10 +17,17 @@ final class ExploreViewModel {
 
     /// The API client (exposed for navigation to detail views).
     let client: any YTMusicClientProtocol
+    /// The account whose feed is on screen.
+    private(set) var accountID: String?
     private let logger = DiagnosticsLogger.api
     /// Task for background loading, cancelled in deinit.
     /// nonisolated(unsafe) required for deinit access; Swift 6.2 warning is expected.
     nonisolated(unsafe) private var backgroundLoadTask: Task<Void, Never>?
+
+    /// Bumped by every refresh. A response requested before the bump belongs to the feed the
+    /// reader has already left behind — after an account switch, the previous channel's — and
+    /// must not be able to land on screen once the new request has started.
+    private var loadGeneration: UInt64 = 0
 
     /// Number of background continuations loaded.
     private var continuationsLoaded = 0
@@ -36,15 +43,40 @@ final class ExploreViewModel {
         self.backgroundLoadTask?.cancel()
     }
 
+    /// Points the page at the account whose feed it should show, loading it the first time.
+    ///
+    /// The shelf feed follows the account, so a change of account discards what is displayed rather
+    /// than letting the other channel's feed stand while the new request is out.
+    func activate(accountID: String?) async {
+        if self.accountID == accountID {
+            if self.loadingState == .idle { await self.load() }
+            return
+        }
+
+        self.accountID = accountID
+        self.loadGeneration &+= 1
+        self.backgroundLoadTask?.cancel()
+        self.sections = []
+        self.hasMoreSections = true
+        self.continuationsLoaded = 0
+        self.loadingState = .idle
+        await self.load()
+    }
+
     /// Loads explore content with fast initial load.
     func load() async {
         guard self.loadingState != .loading else { return }
 
+        let generation = self.loadGeneration
         self.loadingState = .loading
         self.logger.info("Loading explore content")
 
         do {
             let response = try await client.getExplore()
+            guard generation == self.loadGeneration else {
+                self.logger.debug("Discarding explore content requested before the latest refresh")
+                return
+            }
             self.sections = response.sections
             self.hasMoreSections = self.client.hasMoreExploreSections
             self.loadingState = .loaded
@@ -53,19 +85,21 @@ final class ExploreViewModel {
             self.logger.info("Explore content loaded: \(sectionCount) sections")
 
             // Start background loading of additional sections
-            self.startBackgroundLoading()
+            self.startBackgroundLoading(generation: generation)
         } catch is CancellationError {
             // Task was cancelled (e.g., user navigated away) — reset to idle so it can retry
+            guard generation == self.loadGeneration else { return }
             self.logger.debug("Explore load cancelled")
             self.loadingState = .idle
         } catch {
+            guard generation == self.loadGeneration else { return }
             self.logger.error("Failed to load explore: \(error.localizedDescription)")
             self.loadingState = .error(LoadingError(from: error))
         }
     }
 
     /// Loads more sections in the background progressively.
-    private func startBackgroundLoading() {
+    private func startBackgroundLoading(generation: UInt64) {
         self.backgroundLoadTask?.cancel()
         self.backgroundLoadTask = Task { [weak self] in
             guard let self else { return }
@@ -75,22 +109,24 @@ final class ExploreViewModel {
 
             guard !Task.isCancelled else { return }
 
-            await self.loadMoreSections()
+            await self.loadMoreSections(generation: generation)
         }
     }
 
     /// Loads additional sections from continuations progressively.
-    private func loadMoreSections() async {
+    private func loadMoreSections(generation: UInt64) async {
         while self.hasMoreSections, self.continuationsLoaded < Self.maxContinuations {
-            guard self.loadingState == .loaded else { break }
+            guard self.loadingState == .loaded, generation == self.loadGeneration else { break }
 
             do {
                 if let additionalSections = try await client.getExploreContinuation() {
+                    // A continuation requested under one account continues that account's feed.
+                    guard generation == self.loadGeneration else { break }
                     self.sections.append(contentsOf: additionalSections)
                     self.continuationsLoaded += 1
                     self.hasMoreSections = self.client.hasMoreExploreSections
                     let continuationNum = self.continuationsLoaded
-                    self.logger.info("Background loaded \(additionalSections.count) more sections (continuation \(continuationNum))")
+                    self.logger.info("Background loaded \(additionalSections.count) more explore sections (continuation \(continuationNum))")
                 } else {
                     self.hasMoreSections = false
                     break
@@ -110,6 +146,7 @@ final class ExploreViewModel {
 
     /// Refreshes explore content.
     func refresh() async {
+        self.loadGeneration &+= 1
         self.backgroundLoadTask?.cancel()
         self.sections = []
         self.hasMoreSections = true
