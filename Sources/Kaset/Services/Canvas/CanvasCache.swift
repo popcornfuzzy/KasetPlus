@@ -112,7 +112,7 @@ actor CanvasCache {
     }
 
     private static func key(for videoId: String) -> String {
-        Self.keyPrefix + safeFileName(for: videoId)
+        Self.keyPrefix + videoId.sanitizedFileName
     }
 
     private static var keyPrefix: String {
@@ -127,30 +127,13 @@ actor CanvasCache {
         }
     }
 
-    /// Sanitizes a video ID for use as a file name.
-    static func safeFileName(for videoId: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        let sanitized = videoId.unicodeScalars.map { scalar -> String in
-            allowed.contains(scalar) ? String(scalar) : "_"
-        }.joined()
-        return sanitized.isEmpty ? "unknown" : sanitized
-    }
-
     static func defaultDirectory() -> URL {
         Self.kasetApplicationSupportDirectory.appendingPathComponent("CanvasCache", isDirectory: true)
     }
 
     /// Real `~/Library/Application Support/Kaset` directory (sandbox-safe).
     private static var kasetApplicationSupportDirectory: URL {
-        let home = Self.realHomeDirectory() ?? FileManager.default.homeDirectoryForCurrentUser
-        return home.appendingPathComponent("Library/Application Support/Kaset", isDirectory: true)
-    }
-
-    private static func realHomeDirectory() -> URL? {
-        guard let passwd = getpwuid(getuid()),
-              let home = passwd.pointee.pw_dir
-        else { return nil }
-        return URL(fileURLWithPath: String(cString: home), isDirectory: true)
+        AppDirectories.applicationSupport
     }
 }
 
@@ -268,7 +251,7 @@ actor CanvasVideoFileCache {
     static func cacheKey(for url: URL) -> String {
         let data = Data(url.absoluteString.utf8)
         let hash = SHA256.hash(data: data)
-        let digest = hash.compactMap { String(format: "%02x", $0) }.joined()
+        let digest = hash.hexEncodedString
         let sanitizedExtension = url.pathExtension.lowercased().filter { $0.isLetter || $0.isNumber }
         return sanitizedExtension.isEmpty ? "\(digest).mp4" : "\(digest).\(sanitizedExtension)"
     }

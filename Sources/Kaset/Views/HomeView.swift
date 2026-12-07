@@ -76,31 +76,11 @@ struct HomeView: View {
     // MARK: - Actions
 
     private func playItem(_ item: HomeSectionItem) {
-        switch item {
-        case let .song(song):
-            // Play the song and fetch similar songs (radio queue) in the background
-            Task {
-                await self.playerService.playWithRadio(song: song)
-            }
-        case let .playlist(playlist):
-            // Navigate to playlist detail
-            self.navigationPath.append(playlist)
-        case let .album(album):
-            // For now, we'll create a playlist-like navigation for albums
-            // In a full implementation, we'd have an AlbumDetailView
-            let playlist = Playlist(
-                id: album.id,
-                title: album.title,
-                description: nil,
-                thumbnailURL: album.thumbnailURL,
-                trackCount: album.trackCount,
-                author: album.artistsDisplay
-            )
-            self.navigationPath.append(playlist)
-        case let .artist(artist):
-            // Navigate to artist detail
-            self.navigationPath.append(artist)
-        }
+        item.performDefaultAction(
+            playerService: self.playerService,
+            openPlaylist: { self.navigationPath.append($0) },
+            openArtist: { self.navigationPath.append($0) }
+        )
     }
 }
 
@@ -230,14 +210,7 @@ struct HomeCardMenuContent: View {
     }
 
     private static func playlist(for album: Album, thumbnailURL: URL?) -> Playlist {
-        Playlist(
-            id: album.id,
-            title: album.title,
-            description: nil,
-            thumbnailURL: thumbnailURL,
-            trackCount: album.trackCount,
-            author: album.artistsDisplay
-        )
+        Playlist(album: album, thumbnailFallback: thumbnailURL)
     }
 }
 

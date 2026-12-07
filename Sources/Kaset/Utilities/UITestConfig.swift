@@ -72,7 +72,7 @@ enum UITestConfig {
             candidates.append(support.appending(path: "Kaset/UITestMode"))
         }
 
-        if let home = self.realHomeDirectory {
+        if let home = AppDirectories.realHomeDirectory() {
             candidates.append(home.appending(path: "Library/Application Support/Kaset/UITestMode"))
         }
 
@@ -86,7 +86,7 @@ enum UITestConfig {
     /// cannot be used for that: the info-level entries of a freshly built app are not flushed to the
     /// log store for minutes, so the check would fail on runs that are in fact in UI test mode.
     static var uiTestModeSeenURL: URL? {
-        self.realHomeDirectory?.appending(path: "Library/Application Support/Kaset/UITestModeSeen")
+        AppDirectories.realHomeDirectory()?.appending(path: "Library/Application Support/Kaset/UITestModeSeen")
     }
 
     /// Records that the app came up in UI test mode, for the UI test script to check.
@@ -97,13 +97,6 @@ enum UITestConfig {
 
     private static var dateLabel: String {
         ISO8601DateFormatter().string(from: Date())
-    }
-
-    /// The account's home directory. `NSHomeDirectory()` points at the app's container while the app
-    /// is sandboxed, so the passwd database is the way back to the real home directory.
-    private static var realHomeDirectory: URL? {
-        guard let entry = getpwuid(getuid()), let directory = entry.pointee.pw_dir else { return nil }
-        return URL(fileURLWithPath: String(cString: directory))
     }
 
     /// Returns true if running inside XCTest (unit tests).

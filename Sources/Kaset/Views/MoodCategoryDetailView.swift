@@ -115,14 +115,7 @@ struct MoodCategoryDetailView: View {
                 .buttonStyle(.plain)
             }
         case let .album(album):
-            let playlist = Playlist(
-                id: album.id,
-                title: album.title,
-                description: nil,
-                thumbnailURL: album.thumbnailURL,
-                trackCount: album.trackCount,
-                author: album.artistsDisplay
-            )
+            let playlist = Playlist(album: album)
             NavigationLink(value: playlist) {
                 ItemCardContent(item: item)
             }

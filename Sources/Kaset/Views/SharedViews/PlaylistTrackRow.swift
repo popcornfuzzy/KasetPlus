@@ -336,14 +336,7 @@ struct PlaylistTrackMenuContent: View {
         }
 
         if let album = self.song.album, album.hasNavigableId {
-            let playlist = Playlist(
-                id: album.id,
-                title: album.title,
-                description: nil,
-                thumbnailURL: album.thumbnailURL ?? self.song.thumbnailURL,
-                trackCount: album.trackCount,
-                author: album.artistsDisplay
-            )
+            let playlist = Playlist(album: album, thumbnailFallback: self.song.thumbnailURL)
             NavigationLink(value: playlist) {
                 Label("Go to Album", systemImage: "square.stack")
             }

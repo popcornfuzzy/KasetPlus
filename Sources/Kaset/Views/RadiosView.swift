@@ -75,28 +75,11 @@ struct RadiosView: View {
     // MARK: - Actions
 
     private func playItem(_ item: HomeSectionItem) {
-        switch item {
-        case let .song(song):
-            // Play the song and fetch similar songs (radio queue) in the background
-            Task {
-                await self.playerService.playWithRadio(song: song)
-            }
-        case let .playlist(playlist):
-            // Mixes and artist radios are playlists: their page is the station.
-            self.navigationPath.append(playlist)
-        case let .album(album):
-            let playlist = Playlist(
-                id: album.id,
-                title: album.title,
-                description: nil,
-                thumbnailURL: album.thumbnailURL,
-                trackCount: album.trackCount,
-                author: album.artistsDisplay
-            )
-            self.navigationPath.append(playlist)
-        case let .artist(artist):
-            self.navigationPath.append(artist)
-        }
+        item.performDefaultAction(
+            playerService: self.playerService,
+            openPlaylist: { self.navigationPath.append($0) },
+            openArtist: { self.navigationPath.append($0) }
+        )
     }
 }
 

@@ -258,3 +258,45 @@ extension Color {
         }
     }
 }
+
+// MARK: - App Directories
+
+/// The app's on-disk locations, resolved the same way everywhere.
+enum AppDirectories {
+    /// The account's real home directory.
+    ///
+    /// `homeDirectoryForCurrentUser` (and `NSHomeDirectory()`) point at the app's container while the
+    /// app is sandboxed, so the passwd database is the way back to the real home directory.
+    static func realHomeDirectory() -> URL? {
+        guard let passwd = getpwuid(getuid()),
+              let home = passwd.pointee.pw_dir
+        else { return nil }
+        return URL(fileURLWithPath: String(cString: home), isDirectory: true)
+    }
+
+    /// Real `~/Library/Application Support/Kaset`.
+    ///
+    /// Resolved from the actual home directory rather than `.applicationSupportDirectory`, because a
+    /// sandboxed app is redirected to its container. The sandbox grants access to this real path
+    /// through a home-relative temporary exception in `Kaset.entitlements`.
+    static var applicationSupport: URL {
+        let home = Self.realHomeDirectory() ?? FileManager.default.homeDirectoryForCurrentUser
+        return home.appendingPathComponent("Library/Application Support/Kaset", isDirectory: true)
+    }
+}
+
+// MARK: - File Names
+
+extension String {
+    /// Sanitises an identifier for use as a file name.
+    ///
+    /// Only alphanumerics, `-` and `_` survive; anything else becomes `_`, so an id such as `../evil`
+    /// cannot escape the directory it names a file in.
+    var sanitizedFileName: String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        let sanitized = self.unicodeScalars.map { scalar -> String in
+            allowed.contains(scalar) ? String(scalar) : "_"
+        }.joined()
+        return sanitized.isEmpty ? "unknown" : sanitized
+    }
+}

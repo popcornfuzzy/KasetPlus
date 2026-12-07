@@ -48,14 +48,7 @@ struct NowPlayingSidebarCredits {
         // read as they always did.
         if !isPodcast, let album = song.album, album.hasNavigableId {
             // An album page is a playlist page in this app: the value the song menus' Go to Album pushes.
-            self.album = Playlist(
-                id: album.id,
-                title: album.title,
-                description: nil,
-                thumbnailURL: album.thumbnailURL ?? song.thumbnailURL,
-                trackCount: album.trackCount,
-                author: song.artistsDisplay
-            )
+            self.album = Playlist(album: album, thumbnailFallback: song.thumbnailURL, author: song.artistsDisplay)
         } else {
             self.album = nil
         }

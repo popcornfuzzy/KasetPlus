@@ -999,14 +999,7 @@ struct QueueListControllerRepresentable: NSViewControllerRepresentable {
                 ))
             }
             if let album = song.album, album.hasNavigableId {
-                let playlist = Playlist(
-                    id: album.id,
-                    title: album.title,
-                    description: nil,
-                    thumbnailURL: album.thumbnailURL ?? song.thumbnailURL,
-                    trackCount: album.trackCount,
-                    author: album.artistsDisplay
-                )
+                let playlist = Playlist(album: album, thumbnailFallback: song.thumbnailURL)
                 pages.append(self.makeMenuItem(
                     String(localized: "Go to Album"),
                     systemImage: "square.stack",

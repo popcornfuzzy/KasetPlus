@@ -141,7 +141,7 @@ struct PlaylistDetailCache: Sendable {
 
     private func fileURL(for cacheKey: String) -> URL {
         let digest = SHA256.hash(data: Data(cacheKey.utf8))
-        let name = digest.compactMap { String(format: "%02x", $0) }.joined()
+        let name = digest.hexEncodedString
         return self.directoryURL.appendingPathComponent(name).appendingPathExtension("json")
     }
 
@@ -176,23 +176,8 @@ struct PlaylistDetailCache: Sendable {
     // MARK: - Locations
 
     /// Real `~/Library/Application Support/Kaset/PlaylistCache` directory.
-    ///
-    /// Resolved from the actual home directory (`getpwuid`) rather than `.applicationSupportDirectory`
-    /// because a sandboxed app gets redirected to its container. The app sandbox grants access to this
-    /// real path via a home-relative temporary exception in `Kaset.entitlements` — the same resolution
-    /// `LyricsCacheStore` uses.
     private static func defaultDirectory() -> URL {
-        let home = self.realHomeDirectory() ?? FileManager.default.homeDirectoryForCurrentUser
-        return home
-            .appendingPathComponent("Library/Application Support/Kaset", isDirectory: true)
-            .appendingPathComponent("PlaylistCache", isDirectory: true)
-    }
-
-    private static func realHomeDirectory() -> URL? {
-        guard let passwd = getpwuid(getuid()),
-              let home = passwd.pointee.pw_dir
-        else { return nil }
-        return URL(fileURLWithPath: String(cString: home), isDirectory: true)
+        AppDirectories.applicationSupport.appendingPathComponent("PlaylistCache", isDirectory: true)
     }
 }
 

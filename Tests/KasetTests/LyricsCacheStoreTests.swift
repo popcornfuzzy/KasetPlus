@@ -198,9 +198,9 @@ struct LyricsCacheStoreTests {
 
     @Test("safeFileName sanitizes path-hostile characters")
     func safeFileNameSanitizes() {
-        #expect(LyricsCacheStore.safeFileName(for: "abc-123_XYZ") == "abc-123_XYZ")
-        #expect(LyricsCacheStore.safeFileName(for: "../evil") == "___evil")
-        #expect(LyricsCacheStore.safeFileName(for: "") == "unknown")
+        #expect("abc-123_XYZ".sanitizedFileName == "abc-123_XYZ")
+        #expect("../evil".sanitizedFileName == "___evil")
+        #expect("".sanitizedFileName == "unknown")
     }
 
     // MARK: - Helpers
