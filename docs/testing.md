@@ -104,10 +104,16 @@ expected.
 
 **What the job found on its first run:** `LyricsEmphasisAnimationTests` fails one assertion — *"The line
 the sheet has travelled past starts to shrink while it is still being sung"*, `endOfLead.peak <=
-trace.fullPeak * 3 / 4`, the departing row still at 205 of 233 alpha. It fails identically at `main`
-(`6a0ba203`, before this branch), so it is a standing failure the suite has carried unrun, not a
-regression; the window job reports it until the emphasis animation is looked at. `KASET_WINDOW_TESTS=1`
-therefore makes the run red, which is the point of having the job.
+trace.fullPeak * 3 / 4`, the departing row still mid-fade at 205 of 233 alpha where the neighbour's
+0.60 is 140. It fails identically at `main` (`6a0ba203`, before this branch), so it is not a regression.
+
+It is also **intermittent**: a probe showed the model is right (while the sheet travels, the departing
+row is drawn at 0.60 with the anchor on the next line) and the fade converges — 232 → 218 → 174 → 150 →
+140 across the 600 ms window — in most runs, while roughly one run in three freezes it part-way at 205.
+Adding the probe changed the cadence enough that it passed every time, which is why the number repeats
+while the failure does not. The emphasis animation is therefore not landing reliably inside the scroll
+lead, and that is unresolved: it is the first thing to look at with a second instrument, not a test to
+loosen. `KASET_WINDOW_TESTS=1` will be red on those runs, which is what the job is for.
 
 ### Build Only
 
