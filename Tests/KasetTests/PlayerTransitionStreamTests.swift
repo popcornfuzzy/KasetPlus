@@ -39,6 +39,15 @@ struct PlayerTransitionStreamTests {
         return (recorder, task)
     }
 
+    /// Waits until `count` transitions have been delivered. The assertions are about which transitions
+    /// arrive, not how quickly, and a fixed sleep is not a promise under load: each change below is made
+    /// only once the previous one has arrived, so "one per change" stays a real count.
+    private func wait(for count: Int, in recorder: Recorder) async {
+        for _ in 0 ..< 200 where recorder.transitions.count < count {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     @Test("The stream starts with the player as it is")
     func startsWithTheCurrentSnapshot() async {
         let player = PlayerService()
@@ -60,11 +69,11 @@ struct PlayerTransitionStreamTests {
         defer { task.cancel() }
 
         player.currentTrack = self.song("track-a")
-        try? await Task.sleep(for: .milliseconds(100))
+        await self.wait(for: 2, in: recorder)
         player.state = .playing
-        try? await Task.sleep(for: .milliseconds(100))
+        await self.wait(for: 3, in: recorder)
         player.currentTrack = self.song("track-b")
-        try? await Task.sleep(for: .milliseconds(100))
+        await self.wait(for: 4, in: recorder)
 
         let videoIds = recorder.transitions.map(\.videoId)
         let playing = recorder.transitions.map(\.isPlaying)
@@ -102,7 +111,7 @@ struct PlayerTransitionStreamTests {
         let before = recorder.transitions.count
 
         player.state = .paused
-        try? await Task.sleep(for: .milliseconds(150))
+        await self.wait(for: before + 1, in: recorder)
 
         #expect(recorder.transitions.count == before + 1)
         #expect(recorder.transitions.last?.isPlaying == false)
@@ -115,30 +124,36 @@ struct PlayerTransitionStreamTests {
 struct ScrobblingTickTests {
     private func makeCoordinator(
         player: PlayerService,
-        service: MockScrobbleService
+        service: MockScrobbleService,
+        settings: SettingsManager
     ) throws -> ScrobblingCoordinator {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ScrobblingTickTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return ScrobblingCoordinator(
             playerService: player,
-            settingsManager: .shared,
+            settingsManager: settings,
             services: [service],
             queue: ScrobbleQueue(directory: dir)
         )
     }
 
+    /// Settings of this suite's own. Enabling a service here used to reach the process's settings and
+    /// stay enabled: the restore wrote the wrong service name, so a later suite saw a live tick.
+    private func makeSettings() -> SettingsManager {
+        let defaults = UserDefaults(suiteName: "ScrobblingTickTests-\(UUID().uuidString)") ?? .standard
+        return SettingsManager(defaults: defaults)
+    }
+
     @Test("No service switched on means no play-time tick at all")
     func disabledServiceHoldsNoTick() async throws {
-        let settings = SettingsManager.shared
-        let previous = settings.isServiceEnabled("TickMock")
+        let settings = self.makeSettings()
         settings.setServiceEnabled("TickMock", false)
-        defer { settings.setServiceEnabled("Mock", previous) }
 
         let player = PlayerService()
         let service = MockScrobbleService(serviceName: "TickMock")
         service.authState = .connected(username: "testuser")
-        let coordinator = try self.makeCoordinator(player: player, service: service)
+        let coordinator = try self.makeCoordinator(player: player, service: service, settings: settings)
 
         coordinator.startMonitoring()
         defer { coordinator.stopMonitoring() }
@@ -152,15 +167,13 @@ struct ScrobblingTickTests {
 
     @Test("The tick runs while a connected service is tracking, and stops on pause")
     func tickFollowsTracking() async throws {
-        let settings = SettingsManager.shared
-        let previous = settings.isServiceEnabled("TickMock")
+        let settings = self.makeSettings()
         settings.setServiceEnabled("TickMock", true)
-        defer { settings.setServiceEnabled("Mock", previous) }
 
         let player = PlayerService()
         let service = MockScrobbleService(serviceName: "TickMock")
         service.authState = .connected(username: "testuser")
-        let coordinator = try self.makeCoordinator(player: player, service: service)
+        let coordinator = try self.makeCoordinator(player: player, service: service, settings: settings)
 
         coordinator.startMonitoring()
         defer { coordinator.stopMonitoring() }

@@ -81,7 +81,9 @@ final class SongLikeStatusManager {
     /// Reference to the YTMusic client for API calls.
     private var client: (any YTMusicClientProtocol)?
 
-    private init() {}
+    /// - Note: `shared` is the app's instance. A test makes its own, so the burst-debounce task and the
+    ///   cache it carries cannot be replaced by a suite running beside it.
+    init() {}
 
     // MARK: - Configuration
 

@@ -8,15 +8,30 @@ import Testing
 struct NotificationServiceTests {
     var playerService: PlayerService
     var notificationService: NotificationService
+    /// This suite's own settings, so switching notifications off cannot reach a suite running beside it.
+    var settings: SettingsManager
 
     init() {
+        let defaults = UserDefaults(suiteName: "NotificationServiceTests-\(UUID().uuidString)") ?? .standard
+        self.settings = SettingsManager(defaults: defaults)
         self.playerService = PlayerService()
-        self.notificationService = NotificationService(playerService: self.playerService)
+        self.notificationService = NotificationService(
+            playerService: self.playerService,
+            settingsManager: self.settings
+        )
     }
 
     private func waitForPollingCycle() async {
         // Wait for the 500ms polling interval plus a small margin.
         try? await Task.sleep(for: .milliseconds(700))
+    }
+
+    /// Waits until the service has notified for `videoId`. A cycle is a timer, so one fixed sleep is not
+    /// a promise that it fired: on a loaded machine the suite's own test can outlast the poll.
+    private func waitForNotification(of videoId: String) async {
+        for _ in 0 ..< 100 where self.notificationService.lastNotifiedTrackId != videoId {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     // MARK: - Observation Lifecycle
@@ -39,7 +54,7 @@ struct NotificationServiceTests {
         self.playerService.currentTrack = TestFixtures.makeSong(id: "song-1", title: "First Song")
         self.playerService.state = .playing
 
-        await self.waitForPollingCycle()
+        await self.waitForNotification(of: "song-1")
 
         #expect(self.notificationService.lastNotifiedTrackId == "song-1")
     }
@@ -48,11 +63,11 @@ struct NotificationServiceTests {
     func detectsMultipleTrackChanges() async {
         self.playerService.currentTrack = TestFixtures.makeSong(id: "song-1", title: "First Song")
         self.playerService.state = .playing
-        await self.waitForPollingCycle()
+        await self.waitForNotification(of: "song-1")
         #expect(self.notificationService.lastNotifiedTrackId == "song-1")
 
         self.playerService.currentTrack = TestFixtures.makeSong(id: "song-2", title: "Second Song")
-        await self.waitForPollingCycle()
+        await self.waitForNotification(of: "song-2")
         #expect(self.notificationService.lastNotifiedTrackId == "song-2")
     }
 
@@ -147,13 +162,10 @@ struct NotificationServiceTests {
 
     @Test("A switched-off feature observes nothing and wakes for nothing")
     func disabledFeatureHoldsNoObservation() async {
-        let settings = SettingsManager.shared
-        let previous = settings.showNowPlayingNotifications
-        settings.showNowPlayingNotifications = false
-        defer { settings.showNowPlayingNotifications = previous }
+        self.settings.showNowPlayingNotifications = false
 
         let player = PlayerService()
-        let service = NotificationService(playerService: player)
+        let service = NotificationService(playerService: player, settingsManager: self.settings)
 
         #expect(!service.isObserving)
 
@@ -167,16 +179,13 @@ struct NotificationServiceTests {
 
     @Test("Switching the feature on subscribes without waiting for a relaunch")
     func enablingSubscribes() async {
-        let settings = SettingsManager.shared
-        let previous = settings.showNowPlayingNotifications
-        settings.showNowPlayingNotifications = false
-        defer { settings.showNowPlayingNotifications = previous }
+        self.settings.showNowPlayingNotifications = false
 
         let player = PlayerService()
-        let service = NotificationService(playerService: player)
+        let service = NotificationService(playerService: player, settingsManager: self.settings)
         #expect(!service.isObserving)
 
-        settings.showNowPlayingNotifications = true
+        self.settings.showNowPlayingNotifications = true
         for _ in 0 ..< 50 where !service.isObserving {
             try? await Task.sleep(for: .milliseconds(10))
         }
