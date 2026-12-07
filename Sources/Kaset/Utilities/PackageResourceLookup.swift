@@ -80,7 +80,19 @@ enum PackageResourceLookup {
         .compactMap(\.self)
     }
 
+    /// Development-only fallback: the SwiftPM resource bundle next to the built
+    /// executable, for `swift run`/`swift test` where `Bundle.main` is the binary
+    /// rather than an app. The packaged app finds it from its own directory, so the
+    /// walk — which enumerates every file under `.build` — is not in a release build.
     private static func bundleCandidatesInBuildDirectory() -> [URL] {
+        #if DEBUG
+        return self.debugBuildDirectoryCandidates()
+        #else
+        return []
+        #endif
+    }
+
+    private static func debugBuildDirectoryCandidates() -> [URL] {
         let fileManager = FileManager.default
         let buildDirectory = URL(fileURLWithPath: fileManager.currentDirectoryPath, isDirectory: true)
             .appendingPathComponent(".build", isDirectory: true)
@@ -100,4 +112,5 @@ enum PackageResourceLookup {
 
         return bundleURLs
     }
+
 }

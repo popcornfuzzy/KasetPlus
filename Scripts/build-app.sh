@@ -212,8 +212,10 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
     <string>en</string>
     <key>CFBundleLocalizations</key>
     <array>
-        <string>en</string>
-        <string>ar</string>
+$(for lproj in "$ROOT"/Sources/Kaset/Resources/*.lproj; do
+    [ -d "$lproj" ] || continue
+    printf '        <string>%s</string>\n' "$(basename "$lproj" .lproj)"
+done)
     </array>
     <key>CFBundleExecutable</key>
     <string>${APP_NAME}</string>

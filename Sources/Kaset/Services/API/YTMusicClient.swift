@@ -660,11 +660,14 @@ final class YTMusicClient: YTMusicClientProtocol {
             ttl: APICache.TTL.library
         )
 
+        // Past the landing there are two independent requests. Albums depends on nothing, so it
+        // starts alongside the artists lookup instead of waiting a round trip behind it.
+        async let albums = self.fetchLibraryAlbums()
         let landingContent = PlaylistParser.parseLibraryContent(landingData)
         let (artists, artistsSource) = try await self.fetchLibraryArtists(fallback: landingContent.artists)
-        let albums = await self.fetchLibraryAlbums()
+        let resolvedAlbums = await albums
         let content = PlaylistParser.LibraryContent(
-            playlists: Self.mergingLibraryItems(landingContent.playlists + albums),
+            playlists: Self.mergingLibraryItems(landingContent.playlists + resolvedAlbums),
             artists: artists,
             podcastShows: landingContent.podcastShows,
             artistsSource: artistsSource
