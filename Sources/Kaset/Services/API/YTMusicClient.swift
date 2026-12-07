@@ -446,120 +446,73 @@ final class YTMusicClient: YTMusicClientProtocol {
         self.searchContinuationToken != nil
     }
 
-    /// Searches for albums only (filtered search with pagination).
-    func searchAlbums(query: String) async throws -> SearchResponse {
-        self.logger.info("Searching albums only for: \(query)")
+    /// Searches one filter's results.
+    ///
+    /// The six filtered searches were one request with a different `params` value and a different
+    /// parse each; the filter names both. `All` and `Songs` are the two searches that are not filtered
+    /// and keep their own implementations.
+    func search(query: String, filter: SearchFilter) async throws -> SearchResponse {
+        switch filter {
+        case .all:
+            return try await self.search(query: query)
+        case .songs:
+            return try await self.searchSongsWithPagination(query: query)
+        case .albums:
+            return try await self.filteredSearch(query: query, params: SearchFilterParams.albums) { data in
+                let (albums, token) = SearchResponseParser.parseAlbumsOnly(data)
+                return SearchResponse(songs: [], albums: albums, artists: [], playlists: [], continuationToken: token)
+            }
+        case .artists:
+            return try await self.filteredSearch(query: query, params: SearchFilterParams.artists) { data in
+                let (artists, token) = SearchResponseParser.parseArtistsOnly(data)
+                return SearchResponse(songs: [], albums: [], artists: artists, playlists: [], continuationToken: token)
+            }
+        case .featuredPlaylists:
+            return try await self.filteredSearch(query: query, params: SearchFilterParams.featuredPlaylists) { data in
+                let (playlists, token) = SearchResponseParser.parsePlaylistsOnly(data)
+                return SearchResponse(songs: [], albums: [], artists: [], playlists: playlists, continuationToken: token)
+            }
+        case .communityPlaylists:
+            return try await self.filteredSearch(query: query, params: SearchFilterParams.communityPlaylists) { data in
+                let (playlists, token) = SearchResponseParser.parsePlaylistsOnly(data)
+                return SearchResponse(songs: [], albums: [], artists: [], playlists: playlists, continuationToken: token)
+            }
+        case .podcasts:
+            return try await self.filteredSearch(query: query, params: SearchFilterParams.podcasts) { data in
+                let (podcastShows, token) = SearchResponseParser.parsePodcastsOnly(data)
+                return SearchResponse(
+                    songs: [],
+                    albums: [],
+                    artists: [],
+                    playlists: [],
+                    podcastShows: podcastShows,
+                    continuationToken: token
+                )
+            }
+        }
+    }
+
+    /// One filtered search: the `params` value picks the result kind, and `parse` reads it back.
+    private func filteredSearch(
+        query: String,
+        params: String,
+        parse: ([String: Any]) -> SearchResponse
+    ) async throws -> SearchResponse {
+        self.logger.info("Searching with a filter for: \(query)")
 
         let body: [String: Any] = [
             "query": query,
-            "params": SearchFilterParams.albums,
+            "params": params,
         ]
 
-        let data = try await request("search", body: body, ttl: nil)
+        let data = try await self.request("search", body: body, ttl: nil)
         try self.validateSearchResponse(data, query: query)
-        let (albums, token) = SearchResponseParser.parseAlbumsOnly(data)
-        self.searchContinuationToken = token
 
-        self.logger.info("Albums search found \(albums.count) albums, hasMore: \(token != nil)")
-        return SearchResponse(songs: [], albums: albums, artists: [], playlists: [], continuationToken: token)
+        let response = parse(data)
+        self.searchContinuationToken = response.continuationToken
+        return response
     }
 
-    /// Searches for artists only (filtered search with pagination).
-    func searchArtists(query: String) async throws -> SearchResponse {
-        self.logger.info("Searching artists only for: \(query)")
-
-        let body: [String: Any] = [
-            "query": query,
-            "params": SearchFilterParams.artists,
-        ]
-
-        let data = try await request("search", body: body, ttl: nil)
-        try self.validateSearchResponse(data, query: query)
-        let (artists, token) = SearchResponseParser.parseArtistsOnly(data)
-        self.searchContinuationToken = token
-
-        self.logger.info("Artists search found \(artists.count) artists, hasMore: \(token != nil)")
-        return SearchResponse(songs: [], albums: [], artists: artists, playlists: [], continuationToken: token)
-    }
-
-    /// Searches for playlists only (filtered search with pagination).
-    func searchPlaylists(query: String) async throws -> SearchResponse {
-        self.logger.info("Searching playlists only for: \(query)")
-
-        let body: [String: Any] = [
-            "query": query,
-            "params": SearchFilterParams.playlists,
-        ]
-
-        let data = try await request("search", body: body, ttl: nil)
-        try self.validateSearchResponse(data, query: query)
-        let (playlists, token) = SearchResponseParser.parsePlaylistsOnly(data)
-        self.searchContinuationToken = token
-
-        self.logger.info("Playlists search found \(playlists.count) playlists, hasMore: \(token != nil)")
-        return SearchResponse(songs: [], albums: [], artists: [], playlists: playlists, continuationToken: token)
-    }
-
-    /// Searches for featured playlists only (YouTube Music curated playlists).
-    func searchFeaturedPlaylists(query: String) async throws -> SearchResponse {
-        self.logger.info("Searching featured playlists only for: \(query)")
-
-        let body: [String: Any] = [
-            "query": query,
-            "params": SearchFilterParams.featuredPlaylists,
-        ]
-
-        let data = try await request("search", body: body, ttl: nil)
-        try self.validateSearchResponse(data, query: query)
-        let (playlists, token) = SearchResponseParser.parsePlaylistsOnly(data)
-        self.searchContinuationToken = token
-
-        self.logger.info("Featured playlists search found \(playlists.count) playlists, hasMore: \(token != nil)")
-        return SearchResponse(songs: [], albums: [], artists: [], playlists: playlists, continuationToken: token)
-    }
-
-    /// Searches for community playlists only (user-created playlists).
-    func searchCommunityPlaylists(query: String) async throws -> SearchResponse {
-        self.logger.info("Searching community playlists only for: \(query)")
-
-        let body: [String: Any] = [
-            "query": query,
-            "params": SearchFilterParams.communityPlaylists,
-        ]
-
-        let data = try await request("search", body: body, ttl: nil)
-        try self.validateSearchResponse(data, query: query)
-        let (playlists, token) = SearchResponseParser.parsePlaylistsOnly(data)
-        self.searchContinuationToken = token
-
-        self.logger.info("Community playlists search found \(playlists.count) playlists, hasMore: \(token != nil)")
-        return SearchResponse(songs: [], albums: [], artists: [], playlists: playlists, continuationToken: token)
-    }
-
-    /// Searches for podcasts only (podcast shows).
-    func searchPodcasts(query: String) async throws -> SearchResponse {
-        self.logger.info("Searching podcasts only for: \(query)")
-
-        let body: [String: Any] = [
-            "query": query,
-            "params": SearchFilterParams.podcasts,
-        ]
-
-        let data = try await request("search", body: body, ttl: nil)
-        try self.validateSearchResponse(data, query: query)
-        let (podcastShows, token) = SearchResponseParser.parsePodcastsOnly(data)
-        self.searchContinuationToken = token
-
-        self.logger.info("Podcasts search found \(podcastShows.count) shows, hasMore: \(token != nil)")
-        return SearchResponse(
-            songs: [],
-            albums: [],
-            artists: [],
-            playlists: [],
-            podcastShows: podcastShows,
-            continuationToken: token
-        )
-    }
 
     /// Searches for songs only with pagination support.
     func searchSongsWithPagination(query: String) async throws -> SearchResponse {

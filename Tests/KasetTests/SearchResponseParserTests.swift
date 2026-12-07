@@ -483,6 +483,84 @@ struct SearchResponseParserTests {
         ]
     }
 
+    // MARK: - The filtered searches, one chip each
+
+    /// One response carrying every kind a filtered search can return.
+    ///
+    /// `YTMusicClient.search(query:filter:)` sends one request per chip and parses it with the matching
+    /// `parse…Only`; the rows a chip must not show arrive in the same shelf, so each parse has to pick
+    /// its own kind out rather than take whatever it is given.
+    private func makeFilteredSearchData() -> [String: Any] {
+        [
+            "contents": [
+                "tabbedSearchResultsRenderer": [
+                    "tabs": [[
+                        "tabRenderer": [
+                            "content": [
+                                "sectionListRenderer": [
+                                    "contents": [[
+                                        "musicShelfRenderer": [
+                                            "contents": self.makeSongItems(count: 1)
+                                                + self.makeAlbumItems(count: 1)
+                                                + self.makeArtistItems(count: 1)
+                                                + self.makePlaylistItems(count: 1)
+                                                + [self.makePodcastItem()],
+                                        ],
+                                    ]],
+                                ],
+                            ],
+                        ],
+                    ]],
+                ],
+            ],
+        ]
+    }
+
+    private func makePodcastItem() -> [String: Any] {
+        [
+            "musicResponsiveListItemRenderer": [
+                "navigationEndpoint": [
+                    "browseEndpoint": ["browseId": "MPSPP1234567890"],
+                ],
+                "flexColumns": [
+                    ["musicResponsiveListItemFlexColumnRenderer": ["text": ["runs": [["text": "A Show"]]]]],
+                    ["musicResponsiveListItemFlexColumnRenderer": ["text": ["runs": [["text": "An Author"]]]]],
+                ],
+            ],
+        ]
+    }
+
+    @Test("The albums chip parses album rows and only album rows")
+    func filteredAlbumsOnly() {
+        let (albums, _) = SearchResponseParser.parseAlbumsOnly(self.makeFilteredSearchData())
+
+        #expect(albums.count == 1)
+    }
+
+    @Test("The artists chip parses artist rows and only artist rows")
+    func filteredArtistsOnly() {
+        let (artists, _) = SearchResponseParser.parseArtistsOnly(self.makeFilteredSearchData())
+
+        #expect(artists.count == 1)
+    }
+
+    @Test("The playlist chips parse playlist rows and only playlist rows")
+    func filteredPlaylistsOnly() {
+        // Featured and community playlists are one parse: both chips ask for playlists and the
+        // response's own rows say which kind each one is.
+        let (playlists, _) = SearchResponseParser.parsePlaylistsOnly(self.makeFilteredSearchData())
+
+        #expect(playlists.count == 1)
+    }
+
+    @Test("The podcasts chip parses show rows and only show rows")
+    func filteredPodcastsOnly() {
+        let (podcasts, _) = SearchResponseParser.parsePodcastsOnly(self.makeFilteredSearchData())
+
+        #expect(podcasts.count == 1)
+        #expect(podcasts.first?.title == "A Show")
+    }
+
     private func makeSongItems(count: Int) -> [[String: Any]] {
         (0 ..< count).map { i in
             [

@@ -446,96 +446,60 @@ final class MockYTMusicClient: YTMusicClientProtocol {
         )
     }
 
-    func searchAlbums(query: String) async throws -> SearchResponse {
+        func search(query: String, filter: SearchFilter) async throws -> SearchResponse {
         self.searchCalled = true
         self.searchQueries.append(query)
         self._searchContinuationIndex = 0
         if let error = shouldThrowError { throw error }
-        let hasMore = !self.searchContinuationResponses.isEmpty
-        return SearchResponse(
-            songs: [],
-            albums: self.searchResponse.albums,
-            artists: [],
-            playlists: [],
-            continuationToken: hasMore ? "mock-token" : nil
-        )
+
+        let token = self.searchContinuationResponses.isEmpty ? nil : "mock-token"
+        switch filter {
+        case .all:
+            return self.searchResponse
+        case .songs:
+            return SearchResponse(
+                songs: self.searchResponse.songs,
+                albums: [],
+                artists: [],
+                playlists: [],
+                continuationToken: token
+            )
+        case .albums:
+            return SearchResponse(
+                songs: [],
+                albums: self.searchResponse.albums,
+                artists: [],
+                playlists: [],
+                continuationToken: token
+            )
+        case .artists:
+            return SearchResponse(
+                songs: [],
+                albums: [],
+                artists: self.searchResponse.artists,
+                playlists: [],
+                continuationToken: token
+            )
+        case .featuredPlaylists, .communityPlaylists:
+            return SearchResponse(
+                songs: [],
+                albums: [],
+                artists: [],
+                playlists: self.searchResponse.playlists,
+                continuationToken: token
+            )
+        case .podcasts:
+            return SearchResponse(
+                songs: [],
+                albums: [],
+                artists: [],
+                playlists: [],
+                podcastShows: self.searchResponse.podcastShows,
+                continuationToken: token
+            )
+        }
     }
 
-    func searchArtists(query: String) async throws -> SearchResponse {
-        self.searchCalled = true
-        self.searchQueries.append(query)
-        self._searchContinuationIndex = 0
-        if let error = shouldThrowError { throw error }
-        let hasMore = !self.searchContinuationResponses.isEmpty
-        return SearchResponse(
-            songs: [],
-            albums: [],
-            artists: self.searchResponse.artists,
-            playlists: [],
-            continuationToken: hasMore ? "mock-token" : nil
-        )
-    }
-
-    func searchPlaylists(query: String) async throws -> SearchResponse {
-        self.searchCalled = true
-        self.searchQueries.append(query)
-        self._searchContinuationIndex = 0
-        if let error = shouldThrowError { throw error }
-        let hasMore = !self.searchContinuationResponses.isEmpty
-        return SearchResponse(
-            songs: [],
-            albums: [],
-            artists: [],
-            playlists: self.searchResponse.playlists,
-            continuationToken: hasMore ? "mock-token" : nil
-        )
-    }
-
-    func searchFeaturedPlaylists(query: String) async throws -> SearchResponse {
-        self.searchCalled = true
-        self.searchQueries.append(query)
-        self._searchContinuationIndex = 0
-        if let error = shouldThrowError { throw error }
-        let hasMore = !self.searchContinuationResponses.isEmpty
-        return SearchResponse(
-            songs: [],
-            albums: [],
-            artists: [],
-            playlists: self.searchResponse.playlists,
-            continuationToken: hasMore ? "mock-token" : nil
-        )
-    }
-
-    func searchCommunityPlaylists(query: String) async throws -> SearchResponse {
-        self.searchCalled = true
-        self.searchQueries.append(query)
-        self._searchContinuationIndex = 0
-        if let error = shouldThrowError { throw error }
-        let hasMore = !self.searchContinuationResponses.isEmpty
-        return SearchResponse(
-            songs: [],
-            albums: [],
-            artists: [],
-            playlists: self.searchResponse.playlists,
-            continuationToken: hasMore ? "mock-token" : nil
-        )
-    }
-
-    func searchPodcasts(query: String) async throws -> SearchResponse {
-        self.searchCalled = true
-        self.searchQueries.append(query)
-        self._searchContinuationIndex = 0
-        if let error = shouldThrowError { throw error }
-        let hasMore = !self.searchContinuationResponses.isEmpty
-        return SearchResponse(
-            songs: [],
-            albums: [],
-            artists: [],
-            playlists: [],
-            podcastShows: [],
-            continuationToken: hasMore ? "mock-token" : nil
-        )
-    }
 
     func getSearchContinuation() async throws -> SearchResponse? {
         if let error = shouldThrowError { throw error }

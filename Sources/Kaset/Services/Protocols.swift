@@ -112,23 +112,9 @@ protocol YTMusicClientProtocol: Sendable {
     /// Searches for songs only with pagination support.
     func searchSongsWithPagination(query: String) async throws -> SearchResponse
 
-    /// Searches for albums only (filtered search with pagination).
-    func searchAlbums(query: String) async throws -> SearchResponse
-
-    /// Searches for artists only (filtered search with pagination).
-    func searchArtists(query: String) async throws -> SearchResponse
-
-    /// Searches for playlists only (filtered search with pagination).
-    func searchPlaylists(query: String) async throws -> SearchResponse
-
-    /// Searches for featured playlists only (YouTube Music curated playlists).
-    func searchFeaturedPlaylists(query: String) async throws -> SearchResponse
-
-    /// Searches for community playlists only (user-created playlists).
-    func searchCommunityPlaylists(query: String) async throws -> SearchResponse
-
-    /// Searches for podcasts only (podcast shows).
-    func searchPodcasts(query: String) async throws -> SearchResponse
+    /// Searches one filter's results: `All` is the mixed search, `Songs` the songs-only one, and every
+    /// other filter is the filtered search that filter names.
+    func search(query: String, filter: SearchFilter) async throws -> SearchResponse
 
     /// Fetches the next batch of search results via continuation.
     /// Returns nil if no more results are available.

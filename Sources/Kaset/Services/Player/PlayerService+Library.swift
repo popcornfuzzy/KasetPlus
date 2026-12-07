@@ -293,7 +293,7 @@ extension PlayerService {
             let resolved = await TrackAlbumResolver.resolve(
                 trackTitle: title,
                 artist: artist,
-                searchAlbums: { try await client.searchAlbums(query: $0).albums },
+                searchAlbums: { try await client.search(query: $0, filter: .albums).albums },
                 albumPage: { try await client.getAlbumPage(albumId: $0) }
             )
             guard let resolved,
