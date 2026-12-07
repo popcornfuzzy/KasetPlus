@@ -18,6 +18,7 @@ final class NotificationService {
         self.playerService = playerService
         self.settingsManager = settingsManager
         self.requestAuthorization()
+        self.observeSetting()
         self.startObserving()
     }
 
@@ -43,62 +44,82 @@ final class NotificationService {
 
     // MARK: - Observation
 
+    /// Consumes the player's transitions, unless the feature is switched off.
+    ///
+    /// A switched-off feature holds no observation at all: the stream is never subscribed, so a track
+    /// change schedules nothing (the old loop woke twice a second whether or not anyone wanted it).
+    /// Turning the setting on subscribes again — see ``observeSetting()``.
     private func startObserving() {
+        self.stopObserving()
+        guard self.settingsManager.showNowPlayingNotifications else {
+            self.logger.debug("Now Playing notifications are off; not observing the player")
+            return
+        }
         self.observationTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            var previousTrack: Song?
-            var previousIsPlaying = self.playerService.isPlaying
-
-            while !Task.isCancelled {
-                let currentTrack = self.playerService.currentTrack
-                let isPlaying = self.playerService.isPlaying
-
-                // Notify once active playback starts for a new, fully resolved track.
-                if let track = currentTrack,
-                   track.id != self.lastNotifiedTrackId,
-                   track.title != "Loading..."
-                {
-                    let trackChanged = track.id != previousTrack?.id
-                    let playbackJustStarted = isPlaying && !previousIsPlaying
-
-                    if isPlaying, trackChanged || playbackJustStarted {
-                        await self.postTrackNotification(track)
-                        self.lastNotifiedTrackId = track.id
-                    }
-                }
-
-                previousTrack = currentTrack
-                previousIsPlaying = isPlaying
-                try? await Task.sleep(for: .milliseconds(500))
+            for await transition in self.playerService.trackTransitions() {
+                guard !Task.isCancelled else { return }
+                await self.notifyIfNeeded(for: transition)
             }
         }
     }
 
+    /// Notifies once active playback starts for a new, fully resolved track.
+    private func notifyIfNeeded(for transition: PlayerTransition) async {
+        guard self.settingsManager.showNowPlayingNotifications else { return }
+        guard transition.isPlaying,
+              let videoID = transition.videoId,
+              videoID != self.lastNotifiedTrackId,
+              transition.title != "Loading..."
+        else { return }
+
+        self.lastNotifiedTrackId = videoID
+        await self.postTrackNotification(
+            title: transition.title,
+            artistLine: transition.artistLine,
+            videoID: videoID
+        )
+    }
+
+    /// Subscribes or unsubscribes the moment the feature is switched, the way
+    /// `DiscordPresenceCoordinator` watches its own setting.
+    private func observeSetting() {
+        withObservationTracking {
+            _ = self.settingsManager.showNowPlayingNotifications
+        } onChange: {
+            // Detached: a `Task {}` here would inherit the access list of the scope the setting was
+            // written in (see `docs/common-bug-patterns.md`).
+            Task.detached { [weak self] in
+                await self?.settingChanged()
+            }
+        }
+    }
+
+    private func settingChanged() async {
+        self.observeSetting()
+        self.startObserving()
+    }
+
     // MARK: - Notification
 
-    private func postTrackNotification(_ track: Song) async {
+    private func postTrackNotification(title: String, artistLine: String, videoID: String) async {
         // UNUserNotificationCenter crashes without an app bundle (e.g., swift test)
         guard Bundle.main.bundleIdentifier != nil else { return }
-        // Check if notifications are enabled in settings
-        guard self.settingsManager.showNowPlayingNotifications else {
-            self.logger.debug("Notifications disabled in settings, skipping: \(track.title)")
-            return
-        }
 
         let content = UNMutableNotificationContent()
-        content.title = track.title
-        content.body = track.artistsDisplay.isEmpty ? "Unknown Artist" : track.artistsDisplay
+        content.title = title
+        content.body = artistLine.isEmpty ? "Unknown Artist" : artistLine
         content.sound = nil // Silent notification
 
         let request = UNNotificationRequest(
-            identifier: "track-change-\(track.id)",
+            identifier: "track-change-\(videoID)",
             content: content,
             trigger: nil // Deliver immediately
         )
 
         do {
             try await UNUserNotificationCenter.current().add(request)
-            self.logger.debug("Posted notification for: \(track.title)")
+            self.logger.debug("Posted notification for: \(title)")
         } catch {
             self.logger.error("Failed to post notification: \(error.localizedDescription)")
         }

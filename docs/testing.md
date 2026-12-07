@@ -6,7 +6,7 @@ This document covers testing strategies, commands, and best practices for Kaset.
 
 ### Unit Tests
 
-The full unit suite is held to **two minutes**. Measured on a 10-core Mac: **~57s** for 2430 tests,
+The full unit suite is held to **two minutes**. Measured on a 10-core Mac: **~57s** for 2438 tests,
 serial, with the three opt-in environment suites skipped. Past that, the problem is a test waiting on
 something it should have been told, not the machine. There is one rule behind the budget: **a test whose
 result depends on the machine is opt-in.**

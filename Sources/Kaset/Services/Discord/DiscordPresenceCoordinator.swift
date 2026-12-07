@@ -15,18 +15,14 @@ import Observation
 @MainActor
 @Observable
 final class DiscordPresenceCoordinator {
-    /// How often the player is read while it is playing.
+    /// How often the player is read while the feature is on.
     ///
-    /// Only a seek has to be caught by the clock: the card's progress bar is anchored, so the
-    /// position is read to notice it jumped, not to refresh it. Everything else — a pause, a
-    /// resume, a new track — arrives through ``observePlayer()`` and is published at once.
-    static let pollInterval: Duration = .milliseconds(500)
-
-    /// How often the player is read while nothing is playing.
-    ///
-    /// A paused player does not change on its own, so this tick exists only to retry a Discord
-    /// client that is not there yet — hence ``reconnectInterval`` rather than the fast rate.
-    static let idlePollInterval: Duration = .seconds(5)
+    /// The transitions do the real work: a new track, a pause, a resume arrives at once through
+    /// ``startTransitions()``. This slow tick exists for the two things no state change announces — a
+    /// seek (the card's bar is anchored, so the position is read to notice it jumped, not to refresh
+    /// it) and a Discord client that was not running when the feature was switched on. It runs only
+    /// while the feature is on.
+    static let maintenanceInterval: Duration = .seconds(5)
 
     /// How long to wait before trying a Discord client that isn't there yet.
     static let reconnectInterval: TimeInterval = 5
@@ -45,7 +41,10 @@ final class DiscordPresenceCoordinator {
 
     private(set) var isMonitoring = false
 
-    nonisolated(unsafe) private var pollingTask: Task<Void, Never>?
+    nonisolated(unsafe) private var maintenanceTask: Task<Void, Never>?
+
+    /// The player's transitions, consumed while the feature is on.
+    nonisolated(unsafe) private var transitionsTask: Task<Void, Never>?
 
     /// Guards against an observation waking a poll on top of the one already running.
     private var isPolling = false
@@ -92,39 +91,62 @@ final class DiscordPresenceCoordinator {
         self.logger.info("Discord presence coordinator started monitoring")
 
         self.observeSetting()
-        self.observePlayer()
+        self.startTransitions()
         if self.settings.discordRichPresenceEnabled {
-            self.startPolling()
+            self.startMaintenance()
+            // The first card does not wait for the tick: it is what the reader sees on launch.
+            Task { await self.pollOnce() }
         }
     }
 
     func stopMonitoring() {
-        self.stopPolling()
+        self.stopMaintenance()
+        self.transitionsTask?.cancel()
+        self.transitionsTask = nil
         self.isMonitoring = false
         self.resetTracking()
         self.logger.info("Discord presence coordinator stopped monitoring")
     }
 
-    /// How long the loop should rest before the next poll.
-    func nextPollInterval() -> Duration {
-        self.playerService.isPlaying ? Self.pollInterval : Self.idlePollInterval
-    }
-
-    /// Starts the poll loop, at most once.
-    private func startPolling() {
-        guard self.pollingTask == nil else { return }
-        self.pollingTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                await self?.pollOnce()
-                guard let self else { return }
-                try? await Task.sleep(for: self.nextPollInterval())
+    /// Consumes the player's transitions: a track change, a pause, a resume, a duration that
+    /// arrived late. Nothing here wakes while the player is still.
+    private func startTransitions() {
+        self.transitionsTask?.cancel()
+        self.transitionsTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for await _ in self.playerService.trackTransitions() {
+                guard !Task.isCancelled, self.isMonitoring else { return }
+                guard self.settings.discordRichPresenceEnabled else { continue }
+                await self.pollOnce()
             }
         }
     }
 
-    private func stopPolling() {
-        self.pollingTask?.cancel()
-        self.pollingTask = nil
+    /// Whether the slow tick is running. Internal so a test can assert that a switched-off feature
+    /// has no timer at all.
+    var isMaintenanceRunning: Bool {
+        self.maintenanceTask != nil
+    }
+
+    /// Starts the slow tick, at most once, and only while the feature is on.
+    private func startMaintenance() {
+        guard self.maintenanceTask == nil else { return }
+        self.maintenanceTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.maintenanceInterval)
+                guard !Task.isCancelled, let self else { return }
+                guard self.settings.discordRichPresenceEnabled else {
+                    self.stopMaintenance()
+                    return
+                }
+                await self.pollOnce()
+            }
+        }
+    }
+
+    private func stopMaintenance() {
+        self.maintenanceTask?.cancel()
+        self.maintenanceTask = nil
     }
 
     /// Runs or rests the loop to match the setting: a feature nobody switched on costs no wake-ups.
@@ -132,12 +154,12 @@ final class DiscordPresenceCoordinator {
         guard self.settings.discordRichPresenceEnabled else {
             // One last pass hands Discord the card back, then the loop rests.
             await self.poll()
-            self.stopPolling()
+            self.stopMaintenance()
             return
         }
         // Switching on publishes the track already playing, rather than waiting for the next tick.
         await self.pollOnce()
-        self.startPolling()
+        self.startMaintenance()
     }
 
     /// Polls the moment the feature is switched, so turning it on or off does not wait for a tick.
@@ -160,29 +182,6 @@ final class DiscordPresenceCoordinator {
         guard self.isMonitoring else { return }
         await self.applySetting()
         self.observeSetting()
-    }
-
-    /// Polls the moment the player changes.
-    ///
-    /// A pause, a resume or a new track is a state change, not something to discover on the next
-    /// tick: this is what lets the loop rest for seconds while paused and still feel instant.
-    private func observePlayer() {
-        withObservationTracking {
-            _ = self.playerService.currentTrack
-            _ = self.playerService.isPlaying
-        } onChange: {
-            Task.detached { [weak self] in
-                await self?.playerChanged()
-            }
-        }
-    }
-
-    /// The work behind `observePlayer`'s callback, on the coordinator's own isolation.
-    private func playerChanged() async {
-        guard self.isMonitoring else { return }
-        self.observePlayer()
-        guard self.settings.discordRichPresenceEnabled else { return }
-        await self.pollOnce()
     }
 
     /// One poll at a time: a clock tick and an observation can land together.

@@ -142,4 +142,45 @@ struct NotificationServiceTests {
         await self.waitForPollingCycle()
         #expect(self.notificationService.lastNotifiedTrackId == "late-song")
     }
+
+    // MARK: - Setting
+
+    @Test("A switched-off feature observes nothing and wakes for nothing")
+    func disabledFeatureHoldsNoObservation() async {
+        let settings = SettingsManager.shared
+        let previous = settings.showNowPlayingNotifications
+        settings.showNowPlayingNotifications = false
+        defer { settings.showNowPlayingNotifications = previous }
+
+        let player = PlayerService()
+        let service = NotificationService(playerService: player)
+
+        #expect(!service.isObserving)
+
+        player.currentTrack = TestFixtures.makeSong(id: "track-a", title: "Track A")
+        player.state = .playing
+        try? await Task.sleep(for: .milliseconds(150))
+
+        #expect(!service.isObserving)
+        #expect(service.lastNotifiedTrackId == nil)
+    }
+
+    @Test("Switching the feature on subscribes without waiting for a relaunch")
+    func enablingSubscribes() async {
+        let settings = SettingsManager.shared
+        let previous = settings.showNowPlayingNotifications
+        settings.showNowPlayingNotifications = false
+        defer { settings.showNowPlayingNotifications = previous }
+
+        let player = PlayerService()
+        let service = NotificationService(playerService: player)
+        #expect(!service.isObserving)
+
+        settings.showNowPlayingNotifications = true
+        for _ in 0 ..< 50 where !service.isObserving {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+
+        #expect(service.isObserving)
+    }
 }

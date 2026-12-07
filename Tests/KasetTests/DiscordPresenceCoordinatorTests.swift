@@ -169,16 +169,22 @@ struct DiscordPresenceCoordinatorTests {
         #expect(presence.ensureConnectedCalls == 1)
     }
 
-    @Test("The poll runs at full rate only while the player is moving")
-    func pollIntervalFollowsPlayback() {
+    @Test("The slow tick exists only while the feature is on")
+    func maintenanceTickFollowsTheSetting() {
         let player = PlayerService()
         let coordinator = self.makeCoordinator(player: player, presence: FakePresence())
 
-        player.state = .paused
-        #expect(coordinator.nextPollInterval() == DiscordPresenceCoordinator.idlePollInterval)
+        // Disabled: monitoring consumes transitions, but holds no timer at all.
+        coordinator.startMonitoring()
+        #expect(!coordinator.isMaintenanceRunning)
+        coordinator.stopMonitoring()
 
-        player.state = .playing
-        #expect(coordinator.nextPollInterval() == DiscordPresenceCoordinator.pollInterval)
+        SettingsManager.shared.discordRichPresenceEnabled = true
+        defer { SettingsManager.shared.discordRichPresenceEnabled = false }
+        coordinator.startMonitoring()
+        #expect(coordinator.isMaintenanceRunning)
+        coordinator.stopMonitoring()
+        #expect(!coordinator.isMaintenanceRunning)
     }
 
     @Test("A pause reaches Discord at once, not on the next tick")
