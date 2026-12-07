@@ -102,6 +102,13 @@ To run them locally, ask for them: `KASET_WINDOW_TESTS=1 Scripts/test.sh` for al
 filtered form below for the two suites a change touches. They open windows on your screen; that is
 expected.
 
+**What the job found on its first run:** `LyricsEmphasisAnimationTests` fails one assertion — *"The line
+the sheet has travelled past starts to shrink while it is still being sung"*, `endOfLead.peak <=
+trace.fullPeak * 3 / 4`, the departing row still at 205 of 233 alpha. It fails identically at `main`
+(`6a0ba203`, before this branch), so it is a standing failure the suite has carried unrun, not a
+regression; the window job reports it until the emphasis animation is looked at. `KASET_WINDOW_TESTS=1`
+therefore makes the run red, which is the point of having the job.
+
 ### Build Only
 
 ```bash
