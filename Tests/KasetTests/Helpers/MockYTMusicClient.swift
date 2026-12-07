@@ -65,8 +65,6 @@ final class MockYTMusicClient: YTMusicClientProtocol {
     var shouldAutoUpdatePlaylistLibraryOnMutation = true
     var shouldAutoUpdatePodcastLibraryOnMutation = true
     var shouldAutoUpdateArtistLibraryOnMutation = true
-    var likedSongs: [Song] = []
-    var likedSongsContinuationSongs: [[Song]] = []
     var playlistDetails: [String: PlaylistDetail] = [:]
     var playlistContinuationTracks: [String: [[Song]]] = [:]
     /// Pages served by `getPlaylistRecommendationsContinuation`, in order.
@@ -115,7 +113,6 @@ final class MockYTMusicClient: YTMusicClientProtocol {
     private var _newReleasesContinuationIndex = 0
     private var _historyContinuationIndex = 0
     private var _podcastsContinuationIndex = 0
-    private var _likedSongsContinuationIndex = 0
     private var _playlistContinuationIndex = 0
     private var _currentPlaylistId: String?
 
@@ -141,10 +138,6 @@ final class MockYTMusicClient: YTMusicClientProtocol {
 
     var hasMorePodcastsSections: Bool {
         self._podcastsContinuationIndex < self.podcastsContinuationSections.count
-    }
-
-    var hasMoreLikedSongs: Bool {
-        self._likedSongsContinuationIndex < self.likedSongsContinuationSongs.count
     }
 
     var hasMorePlaylistTracks: Bool {
@@ -180,9 +173,6 @@ final class MockYTMusicClient: YTMusicClientProtocol {
     private(set) var getLibraryContentCalled = false
     private(set) var getLibraryContentCallCount = 0
     private(set) var getLibraryPlaylistsCalled = false
-    private(set) var getLikedSongsCalled = false
-    private(set) var getLikedSongsContinuationCalled = false
-    private(set) var getLikedSongsContinuationCallCount = 0
     private(set) var getPlaylistCalled = false
     private(set) var getPlaylistIds: [String] = []
     private(set) var getPlaylistContinuationCalled = false
@@ -535,7 +525,6 @@ final class MockYTMusicClient: YTMusicClientProtocol {
         self._newReleasesContinuationIndex = 0
         self._historyContinuationIndex = 0
         self._podcastsContinuationIndex = 0
-        self._likedSongsContinuationIndex = 0
         self._playlistContinuationIndex = 0
         self._searchContinuationIndex = 0
         self._currentPlaylistId = nil
@@ -571,27 +560,6 @@ final class MockYTMusicClient: YTMusicClientProtocol {
             artists: self.libraryArtists,
             podcastShows: self.libraryPodcastShows
         )
-    }
-
-    func getLikedSongs() async throws -> LikedSongsResponse {
-        self.getLikedSongsCalled = true
-        self._likedSongsContinuationIndex = 0
-        if let error = shouldThrowError { throw error }
-        let hasMore = !self.likedSongsContinuationSongs.isEmpty
-        return LikedSongsResponse(songs: self.likedSongs, continuationToken: hasMore ? "mock-token" : nil)
-    }
-
-    func getLikedSongsContinuation() async throws -> LikedSongsResponse? {
-        self.getLikedSongsContinuationCalled = true
-        self.getLikedSongsContinuationCallCount += 1
-        if let error = shouldThrowError { throw error }
-        guard self._likedSongsContinuationIndex < self.likedSongsContinuationSongs.count else {
-            return nil
-        }
-        let songs = self.likedSongsContinuationSongs[self._likedSongsContinuationIndex]
-        self._likedSongsContinuationIndex += 1
-        let hasMore = self._likedSongsContinuationIndex < self.likedSongsContinuationSongs.count
-        return LikedSongsResponse(songs: songs, continuationToken: hasMore ? "mock-token-\(self._likedSongsContinuationIndex)" : nil)
     }
 
     func getPlaylist(id: String) async throws -> PlaylistTracksResponse {
@@ -1034,7 +1002,6 @@ final class MockYTMusicClient: YTMusicClientProtocol {
         self._newReleasesContinuationIndex = 0
         self._historyContinuationIndex = 0
         self._podcastsContinuationIndex = 0
-        self._likedSongsContinuationIndex = 0
         self._playlistContinuationIndex = 0
         self._currentPlaylistId = nil
         self.searchCalled = false
@@ -1047,9 +1014,6 @@ final class MockYTMusicClient: YTMusicClientProtocol {
         self.libraryContentResponseDelays = []
         self.onGetLibraryContent = nil
         self.getLibraryPlaylistsCalled = false
-        self.getLikedSongsCalled = false
-        self.getLikedSongsContinuationCalled = false
-        self.getLikedSongsContinuationCallCount = 0
         self.getPlaylistCalled = false
         self.getPlaylistIds = []
         self.getPlaylistContinuationCalled = false

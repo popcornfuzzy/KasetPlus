@@ -342,22 +342,6 @@ struct PlaylistDetail: Identifiable, Codable {
     }
 }
 
-// MARK: - LikedSongsResponse
-
-/// Response from the liked songs API, including pagination support.
-struct LikedSongsResponse {
-    /// The liked songs returned in this response.
-    let songs: [Song]
-
-    /// Continuation token for fetching more songs, if available.
-    let continuationToken: String?
-
-    /// Whether more songs are available to load.
-    var hasMore: Bool {
-        self.continuationToken != nil
-    }
-}
-
 // MARK: - PlaylistTracksResponse
 
 /// Response from the playlist tracks API, including pagination support.

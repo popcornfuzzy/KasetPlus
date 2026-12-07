@@ -275,16 +275,6 @@ final class SettingsManager {
         }
     }
 
-    /// Reorders the provider list, e.g. from a drag operation. Mirrors SwiftUI's
-    /// `move(fromOffsets:toOffset:)` semantics without importing SwiftUI here.
-    func moveLyricsProviders(fromOffsets source: IndexSet, toOffset destination: Int) {
-        self.lyricsProviderOrder = Self.reorderedLyricsProviders(
-            self.lyricsProviderOrder,
-            from: source,
-            to: destination
-        )
-    }
-
     nonisolated static func reorderedLyricsProviders(
         _ order: [LyricsProviderID],
         from source: IndexSet,

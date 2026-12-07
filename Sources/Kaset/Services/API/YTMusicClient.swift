@@ -613,7 +613,6 @@ final class YTMusicClient: YTMusicClientProtocol {
         self.logger.info("Resetting client session state for account switch")
         self.continuationTokens.removeAll()
         self.searchContinuationToken = nil
-        self.likedSongsContinuationToken = nil
         self.playlistContinuationToken = nil
         self.playlistRecommendationsToken = nil
     }
@@ -731,77 +730,6 @@ final class YTMusicClient: YTMusicClientProtocol {
         }
 
         return (fallbackArtists, .landingFallback)
-    }
-
-    // MARK: - Liked Songs with Pagination
-
-    /// Continuation token for liked songs pagination.
-    private var likedSongsContinuationToken: String?
-
-    /// Whether more liked songs are available to load.
-    var hasMoreLikedSongs: Bool {
-        self.likedSongsContinuationToken != nil
-    }
-
-    /// Fetches the user's liked songs with pagination support.
-    /// Uses VLLM (Liked Music playlist) which returns all songs with proper pagination,
-    /// unlike FEmusic_liked_videos which is limited to ~13 songs.
-    func getLikedSongs() async throws -> LikedSongsResponse {
-        self.logger.info("Fetching liked songs via VLLM playlist")
-
-        let body: [String: Any] = [
-            "browseId": "VLLM",
-        ]
-
-        let data = try await request("browse", body: body, ttl: APICache.TTL.library)
-
-        // Use playlist parser since VLLM returns playlist format
-        let playlistResponse = PlaylistParser.parsePlaylistWithContinuation(data, playlistId: "LM")
-
-        // Store continuation token for pagination
-        self.likedSongsContinuationToken = playlistResponse.continuationToken
-        let hasMore = playlistResponse.hasMore
-
-        // Convert to LikedSongsResponse format
-        let response = LikedSongsResponse(
-            songs: playlistResponse.detail.tracks,
-            continuationToken: playlistResponse.continuationToken
-        )
-
-        self.logger.info("Parsed \(response.songs.count) liked songs, hasMore: \(hasMore)")
-        return response
-    }
-
-    /// Fetches the next batch of liked songs via continuation.
-    /// Returns nil if no more songs are available.
-    func getLikedSongsContinuation() async throws -> LikedSongsResponse? {
-        guard let token = likedSongsContinuationToken else {
-            self.logger.debug("No liked songs continuation token available")
-            return nil
-        }
-
-        self.logger.info("Fetching liked songs continuation")
-
-        do {
-            let continuationData = try await requestContinuation(token)
-            // Use playlist continuation parser since VLLM returns playlist format
-            let playlistResponse = PlaylistParser.parsePlaylistContinuation(continuationData)
-            self.likedSongsContinuationToken = playlistResponse.continuationToken
-            let hasMore = playlistResponse.hasMore
-
-            // Convert to LikedSongsResponse format
-            let response = LikedSongsResponse(
-                songs: playlistResponse.tracks,
-                continuationToken: playlistResponse.continuationToken
-            )
-
-            self.logger.info("Liked songs continuation loaded: \(response.songs.count) songs, hasMore: \(hasMore)")
-            return response
-        } catch {
-            self.logger.warning("Failed to fetch liked songs continuation: \(error.localizedDescription)")
-            self.likedSongsContinuationToken = nil
-            throw error
-        }
     }
 
     // MARK: - Playlist with Pagination

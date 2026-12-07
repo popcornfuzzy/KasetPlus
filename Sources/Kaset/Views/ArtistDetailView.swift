@@ -751,13 +751,6 @@ struct ArtistDetailView: View {
         }
     }
 
-    private func playAll(_ songs: [Song]) {
-        guard !songs.isEmpty else { return }
-        Task {
-            await self.playerService.playQueue(songs, startingAt: 0)
-        }
-    }
-
     /// Fetches all artist songs and plays them shuffled.
     private func shuffleAllSongs() async {
         let allSongs = await self.viewModel.getAllSongs()

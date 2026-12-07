@@ -683,55 +683,6 @@ enum PlaylistParser {
         contents.compactMap { self.parseTrackItem($0, fallbackThumbnailURL: nil) }
     }
 
-    /// Parses liked songs response with pagination support.
-    /// Checks both legacy continuations format and 2025 continuationItemRenderer format.
-    static func parseLikedSongs(_ data: [String: Any]) -> LikedSongsResponse {
-        let tracks = self.parsePlaylistPage(data, fallbackThumbnailURL: nil).tracks
-        let continuationToken = Self.extractContinuationToken(from: data)
-        Self.logger.info("Parsed \(tracks.count) liked songs, hasMore: \(continuationToken != nil)")
-        return LikedSongsResponse(songs: tracks, continuationToken: continuationToken)
-    }
-
-    /// Parses liked songs continuation response.
-    /// Handles both legacy musicShelfContinuation and 2025 onResponseReceivedActions formats.
-    static func parseLikedSongsContinuation(_ data: [String: Any]) -> LikedSongsResponse {
-        var tracks: [Song] = []
-
-        // Try legacy musicShelfContinuation format
-        if let continuationContents = data["continuationContents"] as? [String: Any],
-           let shelfContinuation = continuationContents["musicShelfContinuation"] as? [String: Any],
-           let contents = shelfContinuation["contents"] as? [[String: Any]]
-        {
-            Self.logger.debug("Parsing liked songs continuation (legacy format) with \(contents.count) items")
-            for itemData in contents {
-                if let track = parseTrackItem(itemData, fallbackThumbnailURL: nil) {
-                    tracks.append(track)
-                }
-            }
-        }
-
-        // Try 2025 format: onResponseReceivedActions -> appendContinuationItemsAction
-        if tracks.isEmpty,
-           let onResponseReceivedActions = data["onResponseReceivedActions"] as? [[String: Any]],
-           let firstAction = onResponseReceivedActions.first,
-           let appendAction = firstAction["appendContinuationItemsAction"] as? [String: Any],
-           let continuationItems = appendAction["continuationItems"] as? [[String: Any]]
-        {
-            Self.logger.debug("Parsing liked songs continuation (2025 format) with \(continuationItems.count) items")
-            for itemData in continuationItems {
-                if let track = parseTrackItem(itemData, fallbackThumbnailURL: nil) {
-                    tracks.append(track)
-                }
-            }
-        }
-
-        let continuationToken = Self.extractContinuationTokenFromContinuation(data)
-        Self.logger.debug("Liked songs continuation parsed: \(tracks.count) tracks, hasMore: \(continuationToken != nil)")
-        return LikedSongsResponse(songs: tracks, continuationToken: continuationToken)
-    }
-
-    // MARK: - Continuation Token Extraction
-
     /// Extracts continuation token from initial browse response (liked songs).
     /// Checks both legacy continuations format and 2025 continuationItemRenderer format.
     private static func extractContinuationToken(from data: [String: Any]) -> String? {
@@ -827,29 +778,6 @@ enum PlaylistParser {
         }
         Self.logger.debug("Found continuation token in continuationItemRenderer (2025 format)")
         return token
-    }
-
-    /// Extracts continuation token from a playlist continuation response.
-    private static func extractPlaylistContinuationTokenFromContinuation(_ data: [String: Any]) -> String? {
-        guard let continuationContents = data["continuationContents"] as? [String: Any] else {
-            return nil
-        }
-
-        // Try musicShelfContinuation
-        if let shelfContinuation = continuationContents["musicShelfContinuation"] as? [String: Any],
-           let token = Self.extractTokenFromRenderer(shelfContinuation)
-        {
-            return token
-        }
-
-        // Try musicPlaylistShelfContinuation
-        if let playlistShelfContinuation = continuationContents["musicPlaylistShelfContinuation"] as? [String: Any],
-           let token = Self.extractTokenFromRenderer(playlistShelfContinuation)
-        {
-            return token
-        }
-
-        return nil
     }
 
     // MARK: - Header Parsing
@@ -1749,29 +1677,6 @@ enum PlaylistParser {
             thumbnailURL: thumbnailURL,
             trackCount: nil,
             author: ParsingHelpers.extractSubtitle(from: data)
-        )
-    }
-
-    private static func parsePlaylistFromResponsiveRenderer(_ data: [String: Any]) -> Playlist? {
-        guard let navigationEndpoint = data["navigationEndpoint"] as? [String: Any],
-              let browseEndpoint = navigationEndpoint["browseEndpoint"] as? [String: Any],
-              let browseId = browseEndpoint["browseId"] as? String,
-              browseId.hasPrefix("VL") || browseId.hasPrefix("PL")
-        else {
-            return nil
-        }
-
-        let thumbnails = ParsingHelpers.extractThumbnails(from: data)
-        let thumbnailURL = thumbnails.last.flatMap { URL(string: $0) }
-        let title = ParsingHelpers.extractTitleFromFlexColumns(data) ?? "Unknown Playlist"
-
-        return Playlist(
-            id: browseId,
-            title: title,
-            description: nil,
-            thumbnailURL: thumbnailURL,
-            trackCount: nil,
-            author: ParsingHelpers.extractSubtitleFromFlexColumns(data)
         )
     }
 

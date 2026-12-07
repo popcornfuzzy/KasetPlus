@@ -30,10 +30,6 @@ final class MockUITestYTMusicClient: YTMusicClientProtocol {
         false
     }
 
-    var hasMoreLikedSongs: Bool {
-        false
-    }
-
     var hasMorePlaylistTracks: Bool {
         false
     }
@@ -44,7 +40,6 @@ final class MockUITestYTMusicClient: YTMusicClientProtocol {
     private let exploreSections: [HomeSection]
     private let searchResults: SearchResponse
     private let playlists: [Playlist]
-    private let likedSongs: [Song]
 
     init() {
         // Parse mock data from environment variables, or use defaults
@@ -52,7 +47,6 @@ final class MockUITestYTMusicClient: YTMusicClientProtocol {
         self.exploreSections = Self.parseHomeSections() ?? Self.defaultHomeSections()
         self.searchResults = Self.parseSearchResults() ?? Self.defaultSearchResults()
         self.playlists = Self.parsePlaylists() ?? Self.defaultPlaylists()
-        self.likedSongs = Self.defaultLikedSongs()
     }
 
     // MARK: - Protocol Implementation
@@ -259,15 +253,6 @@ final class MockUITestYTMusicClient: YTMusicClientProtocol {
     func getLibraryContent() async throws -> PlaylistParser.LibraryContent {
         try? await Task.sleep(for: .milliseconds(100))
         return PlaylistParser.LibraryContent(playlists: self.playlists, artists: [], podcastShows: [])
-    }
-
-    func getLikedSongs() async throws -> LikedSongsResponse {
-        try? await Task.sleep(for: .milliseconds(100))
-        return LikedSongsResponse(songs: self.likedSongs, continuationToken: nil)
-    }
-
-    func getLikedSongsContinuation() async throws -> LikedSongsResponse? {
-        nil
     }
 
     /// Credited header artist. The `UC` prefix is what makes the credit a navigable channel link
@@ -752,10 +737,6 @@ final class MockUITestYTMusicClient: YTMusicClientProtocol {
                 author: "Test User"
             )
         }
-    }
-
-    private static func defaultLikedSongs() -> [Song] {
-        self.defaultSongs(count: 20)
     }
 
     private static func defaultSongs(count: Int) -> [Song] {

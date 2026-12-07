@@ -24,9 +24,6 @@ enum AppAnimation {
     /// Responsive spring for interactive elements
     static let spring = Animation.spring(response: 0.35, dampingFraction: 0.7)
 
-    /// Bouncy spring for playful feedback
-    static let bouncy = Animation.spring(response: 0.4, dampingFraction: 0.6)
-
     /// Snappy spring for quick snaps
     static let snappy = Animation.spring(response: 0.25, dampingFraction: 0.8)
 

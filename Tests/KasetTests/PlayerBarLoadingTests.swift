@@ -231,7 +231,7 @@ struct PlayerBarLoadingTests {
         .deletingLastPathComponent() // the file
         .deletingLastPathComponent() // KasetTests
         .deletingLastPathComponent() // Tests
-        .appending(path: "Sources/Kaset/Views/MiniPlayerWebView.swift")
+        .appending(path: "Sources/Kaset/Views/SingletonPlayerWebView.swift")
 
     // Source guards: an `@Observable` read from WebKit's own callbacks crashed the app in
     // `_AccessList.addAccess`, which no test that runs without launching it can reproduce.

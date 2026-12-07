@@ -7,7 +7,7 @@ import os
 /// Controls music playback via a hidden WKWebView.
 @MainActor
 @Observable
-final class PlayerService: NSObject, PlayerServiceProtocol {
+final class PlayerService: NSObject {
     enum RemoteSkipDirection {
         case next
         case previous
