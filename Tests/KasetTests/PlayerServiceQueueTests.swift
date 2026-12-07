@@ -615,36 +615,4 @@ struct PlayerServiceQueueTests {
         #expect(self.mockClient.getSongCalled == true)
     }
 
-    // MARK: - Queue Display Mode Tests
-
-    @Test("Toggle queue display mode switches between popup and side panel")
-    func toggleQueueDisplayMode() {
-        // Arrange
-        let initialMode = self.playerService.queueDisplayMode
-
-        // Act
-        self.playerService.toggleQueueDisplayMode()
-
-        // Assert
-        #expect(self.playerService.queueDisplayMode != initialMode)
-
-        // Act again
-        self.playerService.toggleQueueDisplayMode()
-
-        // Assert - Back to original
-        #expect(self.playerService.queueDisplayMode == initialMode)
-    }
-
-    @Test("Queue display mode persists to UserDefaults")
-    func queueDisplayModePersistence() {
-        // Arrange
-        self.playerService.queueDisplayMode = .popup
-
-        // Act
-        self.playerService.toggleQueueDisplayMode()
-
-        // Assert
-        let savedMode = UserDefaults.standard.string(forKey: "kaset.queue.displayMode")
-        #expect(savedMode == QueueDisplayMode.sidepanel.rawValue)
-    }
 }

@@ -344,9 +344,6 @@ final class PlayerService: NSObject {
         }
     }
 
-    /// Display mode for the queue panel (popup vs side panel).
-    var queueDisplayMode: QueueDisplayMode = .popup
-
     /// Whether the queue panel is visible.
     var showQueue: Bool = false {
         didSet {
@@ -499,9 +496,6 @@ final class PlayerService: NSObject {
     /// Whether a tuning request is in flight; the tuning row disables itself meanwhile.
     var isApplyingQueueTuner = false
 
-    /// UserDefaults key for persisting queue display mode.
-    static let queueDisplayModeKey = "kaset.queue.displayMode"
-
     /// Undo/redo history for queue (up to 10 states). In-memory only.
     private struct QueueSnapshot {
         let queue: [Song]
@@ -593,14 +587,6 @@ final class PlayerService: NSObject {
                 }
                 self.logger.info("Restored repeat mode: \(String(describing: self.repeatMode))")
             }
-        }
-
-        // Restore queue display mode
-        if let savedMode = UserDefaults.standard.string(forKey: Self.queueDisplayModeKey),
-            let mode = QueueDisplayMode(rawValue: savedMode)
-        {
-            self.queueDisplayMode = mode
-            self.logger.info("Restored queue display mode: \(mode.displayName)")
         }
 
         // Load mock state for UI tests
@@ -785,17 +771,6 @@ final class PlayerService: NSObject {
     /// Hides the Now Playing sidebar.
     func closeNowPlayingSidebar() {
         self.nowPlayingSidebarPage = nil
-    }
-
-    /// Toggles between popup and side panel queue display modes.
-    func toggleQueueDisplayMode() {
-        if self.queueDisplayMode == .popup {
-            self.queueDisplayMode = .sidepanel
-        } else {
-            self.queueDisplayMode = .popup
-        }
-        UserDefaults.standard.set(self.queueDisplayMode.rawValue, forKey: Self.queueDisplayModeKey)
-        self.logger.info("Queue display mode: \(self.queueDisplayMode.displayName)")
     }
 
     // MARK: - Queue Undo / Redo

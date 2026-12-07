@@ -1796,7 +1796,7 @@ private struct QueueSidePanelHeader: View {
                 .foregroundStyle(.secondary)
 
             Button {
-                self.playerService.toggleQueueDisplayMode()
+                self.playerService.showQueue = false
             } label: {
                 Label("Done", systemImage: "checkmark")
                     .font(.system(size: 12))

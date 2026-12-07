@@ -751,8 +751,8 @@ struct MainWindow: View {
 
     /// The classic lyrics/queue panels as glass overlays (mutually exclusive).
     ///
-    /// Which design the right sidebar uses is a Setting; both keep their own presentation state, so
-    /// these panels are untouched for anyone who prefers them.
+    /// The queue is the same panel the Now Playing column shows its queue page in — one table, one
+    /// menu, one scroll — drawn here as a card floating over the window.
     @ViewBuilder
     private func classicSidebarOverlay(client: any YTMusicClientProtocol) -> some View {
         let showsClassicSidebar = !self.playerService.isNowPlayingSidebarEnabled
@@ -767,11 +767,7 @@ struct MainWindow: View {
                     if self.playerService.showLyrics {
                         LyricsView(client: client)
                     } else if self.playerService.showQueue {
-                        if self.playerService.queueDisplayMode == .sidepanel {
-                            QueueSidePanelView(onOpen: { route in self.openFromNowPlayingSidebar(route) })
-                        } else {
-                            QueueView(onOpen: { route in self.openFromNowPlayingSidebar(route) })
-                        }
+                        QueueSidePanelView(onOpen: { route in self.openFromNowPlayingSidebar(route) })
                     }
                 }
                 .frame(maxHeight: .infinity)
