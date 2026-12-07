@@ -7,7 +7,7 @@ import Testing
 /// *hand the poll over* instead of stopping it — otherwise the surviving view's karaoke highlight
 /// freezes until the next track change. These tests pin that hand-off, including the videoId match that
 /// decides whether the loaded lyrics can be highlighted at all.
-@Suite(.serialized, .tags(.model))
+@Suite(.serialized)
 @MainActor
 struct LyricsPollHandoffTests {
     @Test("The sidebar leaves the poll running when fullscreen lyrics take over")

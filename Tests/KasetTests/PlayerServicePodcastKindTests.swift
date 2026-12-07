@@ -10,7 +10,7 @@ import Testing
 ///   marker, and `currentEpisode` stays nil.
 /// - `currentEpisode` is only set for standalone artist-page episodes (live streams), which are not
 ///   podcasts and have no duration to seek within.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct PlayerServicePodcastKindTests {
     var playerService: PlayerService

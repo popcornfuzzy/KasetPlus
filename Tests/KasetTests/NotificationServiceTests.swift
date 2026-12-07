@@ -3,20 +3,35 @@ import Testing
 @testable import Kaset
 
 /// Tests for NotificationService track-change observation.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct NotificationServiceTests {
     var playerService: PlayerService
     var notificationService: NotificationService
+    /// This suite's own settings, so switching notifications off cannot reach a suite running beside it.
+    var settings: SettingsManager
 
     init() {
+        let defaults = UserDefaults(suiteName: "NotificationServiceTests-\(UUID().uuidString)") ?? .standard
+        self.settings = SettingsManager(defaults: defaults)
         self.playerService = PlayerService()
-        self.notificationService = NotificationService(playerService: self.playerService)
+        self.notificationService = NotificationService(
+            playerService: self.playerService,
+            settingsManager: self.settings
+        )
     }
 
     private func waitForPollingCycle() async {
         // Wait for the 500ms polling interval plus a small margin.
         try? await Task.sleep(for: .milliseconds(700))
+    }
+
+    /// Waits until the service has notified for `videoId`. A cycle is a timer, so one fixed sleep is not
+    /// a promise that it fired: on a loaded machine the suite's own test can outlast the poll.
+    private func waitForNotification(of videoId: String) async {
+        for _ in 0 ..< 100 where self.notificationService.lastNotifiedTrackId != videoId {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     // MARK: - Observation Lifecycle
@@ -39,7 +54,7 @@ struct NotificationServiceTests {
         self.playerService.currentTrack = TestFixtures.makeSong(id: "song-1", title: "First Song")
         self.playerService.state = .playing
 
-        await self.waitForPollingCycle()
+        await self.waitForNotification(of: "song-1")
 
         #expect(self.notificationService.lastNotifiedTrackId == "song-1")
     }
@@ -48,11 +63,11 @@ struct NotificationServiceTests {
     func detectsMultipleTrackChanges() async {
         self.playerService.currentTrack = TestFixtures.makeSong(id: "song-1", title: "First Song")
         self.playerService.state = .playing
-        await self.waitForPollingCycle()
+        await self.waitForNotification(of: "song-1")
         #expect(self.notificationService.lastNotifiedTrackId == "song-1")
 
         self.playerService.currentTrack = TestFixtures.makeSong(id: "song-2", title: "Second Song")
-        await self.waitForPollingCycle()
+        await self.waitForNotification(of: "song-2")
         #expect(self.notificationService.lastNotifiedTrackId == "song-2")
     }
 
@@ -141,5 +156,40 @@ struct NotificationServiceTests {
         self.playerService.state = .playing
         await self.waitForPollingCycle()
         #expect(self.notificationService.lastNotifiedTrackId == "late-song")
+    }
+
+    // MARK: - Setting
+
+    @Test("A switched-off feature observes nothing and wakes for nothing")
+    func disabledFeatureHoldsNoObservation() async {
+        self.settings.showNowPlayingNotifications = false
+
+        let player = PlayerService()
+        let service = NotificationService(playerService: player, settingsManager: self.settings)
+
+        #expect(!service.isObserving)
+
+        player.currentTrack = TestFixtures.makeSong(id: "track-a", title: "Track A")
+        player.state = .playing
+        try? await Task.sleep(for: .milliseconds(150))
+
+        #expect(!service.isObserving)
+        #expect(service.lastNotifiedTrackId == nil)
+    }
+
+    @Test("Switching the feature on subscribes without waiting for a relaunch")
+    func enablingSubscribes() async {
+        self.settings.showNowPlayingNotifications = false
+
+        let player = PlayerService()
+        let service = NotificationService(playerService: player, settingsManager: self.settings)
+        #expect(!service.isObserving)
+
+        self.settings.showNowPlayingNotifications = true
+        for _ in 0 ..< 50 where !service.isObserving {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+
+        #expect(service.isObserving)
     }
 }

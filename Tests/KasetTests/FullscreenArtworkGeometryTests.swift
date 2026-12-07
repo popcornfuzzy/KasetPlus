@@ -6,7 +6,7 @@ import Testing
 /// The transport row only draws on hover but keeps its slot, so revealing it cannot overlap the title —
 /// and the slot is part of what the artwork has to leave room for. These pin the arithmetic so it
 /// cannot silently regress.
-@Suite(.tags(.model))
+@Suite
 struct FullscreenArtworkGeometryTests {
     /// The window from the report: 1490pt wide and short, so the stage is its height minus the player's
     /// own chrome (see the stage arithmetic in `FullscreenNowPlayingView.body`) and the artwork column is

@@ -10,7 +10,7 @@ import WebKit
 /// The mock page has a Song/Video tab pair and a `<video>` element whose frame
 /// data is faked (no media loads in tests), so the script's extraction gates
 /// behave as they do with a playing video.
-@Suite(.serialized, .tags(.service, .slow))
+@Suite(.serialized)
 @MainActor
 struct VideoPresentationScriptTests {
     // MARK: - Harness

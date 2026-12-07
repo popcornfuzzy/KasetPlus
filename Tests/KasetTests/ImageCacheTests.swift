@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// valid JPEG** (a 120x90 placeholder, byte-identical for every video). `URLSession`'s `data(from:)`
 /// does not throw for HTTP error statuses, so decoding the body presented that placeholder as the
 /// album art — the artwork looked like it had vanished — and the disk cache then kept serving it.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct ImageCacheTests {
     private static let testCacheDirectoryName = "com.kaset.imagecache.tests"

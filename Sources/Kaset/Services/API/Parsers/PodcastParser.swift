@@ -801,29 +801,4 @@ enum PodcastParser {
         browseId.hasPrefix("MPSPP")
     }
 
-    /// Checks if content data contains podcast indicators.
-    static func isPodcastContent(_ data: [String: Any]) -> Bool {
-        // Check for multiRowListItemRenderer (podcast-specific)
-        if data["musicMultiRowListItemRenderer"] != nil {
-            return true
-        }
-
-        // Check for playbackProgress field
-        if let multiRow = data["musicMultiRowListItemRenderer"] as? [String: Any],
-           multiRow["playbackProgress"] != nil
-        {
-            return true
-        }
-
-        // Check for MPSPP browse ID
-        if let navigationEndpoint = data["navigationEndpoint"] as? [String: Any],
-           let browseEndpoint = navigationEndpoint["browseEndpoint"] as? [String: Any],
-           let browseId = browseEndpoint["browseId"] as? String,
-           browseId.hasPrefix("MPSPP")
-        {
-            return true
-        }
-
-        return false
-    }
 }

@@ -7,6 +7,7 @@ import SwiftUI
 struct PodcastsView: View {
     @State var viewModel: PodcastsViewModel
     @Environment(PlayerService.self) private var playerService
+    @Environment(AccountService.self) private var accountService: AccountService?
     @State private var navigationPath = NavigationPath()
     @State private var networkMonitor = NetworkMonitor.shared
 
@@ -43,11 +44,17 @@ struct PodcastsView: View {
                 PlayerBar.reservedBand
             }
         }
+        // The feed is the account's, so the page tells its model which account it is showing: a
+        // change of account discards the old feed instead of leaving it up under the new request.
         .onAppear {
-            if self.viewModel.loadingState == .idle {
-                Task {
-                    await self.viewModel.load()
-                }
+            let accountID = self.accountService?.currentAccount?.id
+            Task {
+                await self.viewModel.activate(accountID: accountID)
+            }
+        }
+        .onChange(of: self.accountService?.currentAccount?.id) { _, accountID in
+            Task {
+                await self.viewModel.activate(accountID: accountID)
             }
         }
         .refreshable {

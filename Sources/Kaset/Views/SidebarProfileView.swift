@@ -208,18 +208,6 @@ struct SidebarProfileView: View {
     }
 }
 
-// MARK: - AccessibilityID.SidebarProfile
-
-extension AccessibilityID {
-    enum SidebarProfile {
-        static let container = "sidebarProfile"
-        static let profileButton = "sidebarProfile.profileButton"
-        static let loadingState = "sidebarProfile.loading"
-        static let errorState = "sidebarProfile.error"
-        static let loggedOutState = "sidebarProfile.loggedOut"
-    }
-}
-
 // MARK: - Preview
 
 @available(macOS 26.0, *)

@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for singleton media-control script generation and scheduling.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct MediaControlScriptTests {
     @Test("Bootstrap script reflects pending media-control style changes")

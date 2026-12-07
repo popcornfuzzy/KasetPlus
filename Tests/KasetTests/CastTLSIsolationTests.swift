@@ -8,7 +8,7 @@ import Testing
 /// `@MainActor` type inherits that isolation. The TLS stack does not call the block on the main
 /// actor, so an isolated block is a `SIGTRAP` crash the moment the handshake reaches the
 /// certificate, which is what happened when the Cast connection was first pointed at a device.
-@Suite(.tags(.service))
+@Suite
 struct CastTLSIsolationTests {
     @Test("The Cast certificate acceptor is safe to call from any thread")
     func certificateAcceptorIsNotIsolated() {

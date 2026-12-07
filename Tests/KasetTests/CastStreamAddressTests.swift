@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Choosing the local address a Cast device should stream from.
-@Suite(.tags(.service))
+@Suite
 struct CastStreamAddressTests {
     // MARK: - IPv4 Parsing
 

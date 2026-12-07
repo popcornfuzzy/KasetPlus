@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Kaset
 
-@Suite(.tags(.service), .serialized)
+@Suite(.serialized)
 struct LyricsProviderSettingsTests {
     private let ordered: [SettingsManager.LyricsProviderID] = [.betterLyrics, .paxsenix, .kugou, .lrclib]
 

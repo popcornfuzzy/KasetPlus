@@ -7,7 +7,7 @@ import Testing
 /// The menu must show a device as soon as mDNS reports it. These tests cover the discovery side of
 /// that promise: publishing is synchronous, uses the Bonjour identity rather than a resolved
 /// address, and never blocks.
-@Suite(.tags(.service))
+@Suite
 @MainActor
 struct CastDeviceDiscoveryTests {
     // MARK: - Publishing

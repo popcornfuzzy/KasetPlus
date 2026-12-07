@@ -16,10 +16,16 @@ struct QueueTableRefreshTests {
     @available(macOS 26.0, *)
     final class CountingTableView: DraggableTableView {
         private(set) var reloadCount = 0
+        private(set) var reloadedRowIndexes: [IndexSet] = []
 
         override func reloadData() {
             self.reloadCount += 1
             super.reloadData()
+        }
+
+        override func reloadData(forRowIndexes rowIndexes: IndexSet, columnIndexes: IndexSet) {
+            self.reloadedRowIndexes.append(rowIndexes)
+            super.reloadData(forRowIndexes: rowIndexes, columnIndexes: columnIndexes)
         }
     }
 
@@ -112,6 +118,41 @@ struct QueueTableRefreshTests {
         coordinator.reloadIfNeeded(in: table)
         #expect(table.reloadCount == reloads + 1)
         #expect(coordinator.needsReload == false)
+    }
+
+    @Test("A song that changed is the only row redrawn")
+    func aChangedSongRedrawsOneRow() {
+        let queue = TestFixtures.makeSongs(count: 4)
+        let coordinator = self.makeCoordinator(queue: queue)
+        let table = self.makeTable(dataSource: coordinator)
+        let reloads = table.reloadCount
+
+        // The same track with a title that arrived later — what enrichment does to a row.
+        var enriched = queue
+        enriched[2] = TestFixtures.makeSong(
+            id: "video-2", title: "Song 2 (Remastered)", artistName: "Artist 2", artistId: "UC2"
+        )
+        coordinator.apply(queue: enriched, currentIndex: 0, manualQueueCount: 0)
+        coordinator.reloadIfNeeded(in: table)
+
+        // The list is the same list, so rebuilding it would throw away every row view to change one.
+        #expect(table.reloadCount == reloads)
+        #expect(coordinator.needsReload == false)
+        #expect(table.reloadedRowIndexes.last == IndexSet(integer: 2))
+    }
+
+    @Test("The playhead moving redraws the row it left and the row it reached")
+    func thePlayheadRedrawsTwoRows() {
+        let queue = TestFixtures.makeSongs(count: 4)
+        let coordinator = self.makeCoordinator(queue: queue)
+        let table = self.makeTable(dataSource: coordinator)
+        let reloads = table.reloadCount
+
+        coordinator.apply(queue: queue, currentIndex: 2, manualQueueCount: 0)
+        coordinator.reloadIfNeeded(in: table)
+
+        #expect(table.reloadCount == reloads)
+        #expect(table.reloadedRowIndexes.last == IndexSet([0, 2]))
     }
 
     @Test("A queue the table is not already showing is rebuilt once")

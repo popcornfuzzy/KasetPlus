@@ -6,7 +6,7 @@ This document covers testing strategies, commands, and best practices for Kaset.
 
 ### Unit Tests
 
-The full unit suite is held to **two minutes**. Measured on a 10-core Mac: **~105s** for 2097 tests,
+The full unit suite is held to **two minutes**. Measured on a 10-core Mac: **~57s** for 2461 tests,
 serial, with the three opt-in environment suites skipped. Past that, the problem is a test waiting on
 something it should have been told, not the machine. There is one rule behind the budget: **a test whose
 result depends on the machine is opt-in.**
@@ -51,7 +51,7 @@ cold one is minutes.
 `swift test` mounts the app's **real window** through `KasetHarness`: the root view `KasetApp` hands
 to its window, the real services, the real pages. The window is transparent, ordered in beyond the
 display, never key, in a `.prohibited` process — nothing appears and nothing takes focus. See
-[ADR-0056](adr/0056-offscreen-app-harness.md).
+[ADR-0066](adr/0066-offscreen-app-harness.md).
 
 ```bash
 # structural + rendering facts about the app, in-process
@@ -92,6 +92,29 @@ Anything that has to run on every change belongs in `KasetHarnessTests` (invisib
 than in one of these. `--probe` reaches the same window from a shell when a reader is reporting what
 they see.
 
+**In CI they run in `macos_window_tests`**, which sets `KASET_WINDOW_TESTS=1` and runs `Scripts/test.sh`
+on a macOS runner. It is `workflow_dispatch` and the nightly `schedule` only — never `push`, never
+`pull_request` — and it is not part of branch protection: a red window run is a signal, not a blocked
+merge. It has its own job name so it cannot block `macos_tests`, and a 30-minute timeout because a
+suite waiting on a window that never appears would otherwise occupy the runner for the full job limit.
+
+To run them locally, ask for them: `KASET_WINDOW_TESTS=1 Scripts/test.sh` for all of them, or the
+filtered form below for the two suites a change touches. They open windows on your screen; that is
+expected.
+
+**What the job found on its first run:** `LyricsEmphasisAnimationTests` fails one assertion — *"The line
+the sheet has travelled past starts to shrink while it is still being sung"*, `endOfLead.peak <=
+trace.fullPeak * 3 / 4`, the departing row still mid-fade at 205 of 233 alpha where the neighbour's
+0.60 is 140. It fails identically at `main` (`6a0ba203`, before this branch), so it is not a regression.
+
+It is also **intermittent**: a probe showed the model is right (while the sheet travels, the departing
+row is drawn at 0.60 with the anchor on the next line) and the fade converges — 232 → 218 → 174 → 150 →
+140 across the 600 ms window — in most runs, while roughly one run in three freezes it part-way at 205.
+Adding the probe changed the cadence enough that it passed every time, which is why the number repeats
+while the failure does not. The emphasis animation is therefore not landing reliably inside the scroll
+lead, and that is unresolved: it is the first thing to look at with a second instrument, not a test to
+loosen. `KASET_WINDOW_TESTS=1` will be red on those runs, which is what the job is for.
+
 ### Build Only
 
 ```bash
@@ -118,10 +141,11 @@ Tests/KasetTests/
 │   ├── MockURLProtocol.swift    # Network mocking
 │   ├── MockYTMusicClient.swift  # API client mock
 │   └── TestFixtures.swift       # Fixture loading utilities
-├── SwiftTestingHelpers/
-│   └── Tags.swift               # Custom test tags (.api, .parser, etc.)
 ├── Fixtures/
-│   ├── home_response.json       # Sample API responses
+│   ├── artist_lofi_girl.json             # Artist-page snapshots the parser is held to
+│   ├── artist_lofi_girl_episodes_more.json
+│   ├── artist_nirvana_discography.json
+│   ├── home_response.json                # Smaller sample responses
 │   ├── search_response.json
 │   └── playlist_detail.json
 ├── *Tests.swift                 # Unit test files (Swift Testing)
@@ -147,7 +171,7 @@ New code in `Sources/Kaset/` (Services, Models, ViewModels, Utilities) must incl
 import Testing
 @testable import Kaset
 
-@Suite("MyService", .serialized, .tags(.service))
+@Suite("MyService", .serialized)
 @MainActor
 struct MyServiceTests {
     let sut: MyService
@@ -190,7 +214,7 @@ struct MyServiceTests {
 For tests of `@MainActor` classes (most services), use `.serialized`:
 
 ```swift
-@Suite("PlayerService", .serialized, .tags(.service))
+@Suite("PlayerService", .serialized)
 @MainActor
 struct PlayerServiceTests {
     let sut: PlayerService
@@ -239,7 +263,7 @@ A sleep is still the right tool for asserting that something *did not* happen �
 Apply tags to categorize tests for filtering:
 
 ```swift
-@Suite("HomeViewModel", .tags(.viewModel), .timeLimit(.minutes(1)))
+@Suite("HomeViewModel", .timeLimit(.minutes(1)))
 ```
 
 Available tags: `.api`, `.parser`, `.viewModel`, `.service`, `.model`, `.slow`, `.integration`
@@ -262,7 +286,7 @@ xcodebuild test -scheme Kaset -only-testing:KasetTests --test-iterations 1 -skip
 Add `.timeLimit()` to async tests to prevent hangs:
 
 ```swift
-@Suite("SearchViewModel", .serialized, .tags(.viewModel), .timeLimit(.minutes(1)))
+@Suite("SearchViewModel", .serialized, .timeLimit(.minutes(1)))
 ```
 
 ## Environment Isolation
@@ -500,6 +524,12 @@ Non-deterministic or environment-dependent tests never gate a pull request or a 
 swift test -q --no-parallel --skip "KasetUITests|MusicIntentIntegrationTests|CanvasVideoViewTests|KaraokeLyricsPerformanceTests"
 ```
 
+The window-hosting suites run in `macos_window_tests`, also nightly and on `workflow_dispatch` only. They are gated the same way, so the job sets the variable and the ordinary run picks every gated suite up — a suite added later cannot be forgotten by the job:
+
+```bash
+KASET_WINDOW_TESTS=1 Scripts/test.sh
+```
+
 The Apple Intelligence suite runs in the scheduled `macos_integration_tests` job (nightly and on `workflow_dispatch`), where a failure is a signal to investigate rather than a blocked merge. The job sets the gate, since the suite is opt-in:
 
 ```bash
@@ -717,6 +747,12 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - run: swift test -q --no-parallel --filter "MusicIntentIntegrationTests"
+
+  macos_window_tests:               # nightly and on demand only; never a merge gate
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 30
+    steps:
+      - run: Scripts/test.sh         # KASET_WINDOW_TESTS=1
 ```
 
 ### Update Installation (Sparkle)

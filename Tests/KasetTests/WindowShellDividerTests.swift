@@ -13,7 +13,7 @@ import Testing
 /// 300pt minimum. So an outward drag did nothing and an inward one collapsed the column, which the app
 /// read as the reader closing it.
 @MainActor
-@Suite(.tags(.model), .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
+@Suite(.enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct WindowShellDividerTests {
     /// What the shell reports back to the app, recorded instead of performed.
     private final class Recorder: @unchecked Sendable {

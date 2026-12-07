@@ -50,8 +50,12 @@ final class ScrobblingCoordinator {
     /// Whether "now playing" has been sent for this track.
     private var hasSentNowPlaying = false
 
-    /// Polling task, cancelled in deinit.
-    nonisolated(unsafe) private var pollingTask: Task<Void, Never>?
+    /// The player's transitions, consumed while monitoring.
+    nonisolated(unsafe) private var transitionsTask: Task<Void, Never>?
+
+    /// The play-time tick. It exists only while a track is being tracked *and* a service is enabled
+    /// and connected, because counting play time is the only thing that needs a clock.
+    nonisolated(unsafe) private var progressTask: Task<Void, Never>?
 
     /// Queue flush task, cancelled in deinit.
     nonisolated(unsafe) private var flushTask: Task<Void, Never>?
@@ -83,7 +87,8 @@ final class ScrobblingCoordinator {
     }
 
     deinit {
-        pollingTask?.cancel()
+        transitionsTask?.cancel()
+        progressTask?.cancel()
         flushTask?.cancel()
         nowPlayingTasks.forEach { $0.cancel() }
     }
@@ -112,14 +117,15 @@ final class ScrobblingCoordinator {
         self.isMonitoring = true
         self.logger.info("Scrobbling coordinator started monitoring")
 
-        self.startPolling()
+        self.startTransitions()
         self.startQueueFlush()
     }
 
     /// Stops monitoring and cancels all tasks.
     func stopMonitoring() {
-        self.pollingTask?.cancel()
-        self.pollingTask = nil
+        self.transitionsTask?.cancel()
+        self.transitionsTask = nil
+        self.stopProgressTick()
         self.flushTask?.cancel()
         self.flushTask = nil
         self.nowPlayingTasks.forEach { $0.cancel() }
@@ -146,70 +152,108 @@ final class ScrobblingCoordinator {
 
     // MARK: - Polling
 
-    private func startPolling() {
-        self.pollingTask?.cancel()
-        self.pollingTask = Task { @MainActor [weak self] in
+    /// Consumes the player's transitions: a new track, a play, a pause, a metadata change.
+    ///
+    /// The 500 ms loop this replaces did the same work from a clock, whether or not the player had
+    /// moved. A transition is only delivered when something actually changed.
+    private func startTransitions() {
+        self.transitionsTask?.cancel()
+        self.transitionsTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            // The player may already be playing when monitoring starts: no transition follows, so the
+            // current snapshot is handled once.
+            self.handle(self.playerService.transitionSnapshot)
+            for await transition in self.playerService.trackTransitions() {
+                guard !Task.isCancelled else { return }
+                self.handle(transition)
+            }
+        }
+    }
 
+    /// Track start, finalize and "now playing", from one player transition.
+    private func handle(_ transition: PlayerTransition) {
+        guard self.hasAnyEnabledConnectedService else {
+            // Nothing is switched on: no tracking, and above all no tick.
+            self.stopProgressTick()
+            return
+        }
+
+        guard let track = self.playerService.currentTrack else {
+            if self.currentTrackVideoId != nil {
+                self.finalizeCurrentTrack()
+            }
+            self.stopProgressTick()
+            return
+        }
+
+        let videoIdChanged = track.videoId != self.currentTrackVideoId
+        // Also detected by title and artist, for the natural transitions where the video ID is
+        // carried over while the track underneath changes.
+        let metadataChanged = self.currentTrackVideoId != nil
+            && (track.title != self.currentTrackTitle || track.artistsDisplay != self.currentTrackArtist)
+
+        if videoIdChanged || metadataChanged {
+            self.finalizeCurrentTrack()
+            self.startTrackingNewTrack(track)
+        }
+
+        if transition.isPlaying {
+            if !self.hasSentNowPlaying {
+                self.sendNowPlaying(track)
+            }
+            self.startProgressTick()
+        } else {
+            self.lastProgressTime = nil
+            self.stopProgressTick()
+        }
+    }
+
+    /// Whether the play-time tick is running. Internal so a test can assert that nothing switched on
+    /// means no timer at all.
+    var isCountingPlayTime: Bool {
+        self.progressTask != nil
+    }
+
+    /// Starts the play-time tick, at most once, and only when there is a reason for it.
+    private func startProgressTick() {
+        guard self.progressTask == nil, self.hasAnyEnabledConnectedService else { return }
+        self.progressTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                self.pollPlayerState()
+                guard let self else { return }
+                guard self.hasAnyEnabledConnectedService, self.playerService.isPlaying else {
+                    self.stopProgressTick()
+                    return
+                }
+                self.tickProgress()
                 try? await Task.sleep(for: .milliseconds(500))
             }
         }
     }
 
-    /// Core polling logic — called every 500ms.
-    private func pollPlayerState() {
-        // Skip if no service is both enabled and connected
-        guard self.hasAnyEnabledConnectedService else { return }
+    private func stopProgressTick() {
+        self.progressTask?.cancel()
+        self.progressTask = nil
+    }
 
-        let currentTrack = self.playerService.currentTrack
-        let isPlaying = self.playerService.isPlaying
+    /// One play-time sample. The accumulation rules are unchanged — positive deltas under two seconds
+    /// of progress and under two seconds of wall clock — so the thresholds land on the same second.
+    private func tickProgress() {
+        guard let track = self.playerService.currentTrack else { return }
         let progress = self.playerService.progress
-        let duration = self.playerService.duration
 
-        // Track change detection
-        if let track = currentTrack {
-            let videoIdChanged = track.videoId != self.currentTrackVideoId
-            // Also detect by title/artist for natural transitions where videoId is stale
-            let metadataChanged = self.currentTrackVideoId != nil
-                && (track.title != self.currentTrackTitle || track.artistsDisplay != self.currentTrackArtist)
-
-            if videoIdChanged || metadataChanged {
-                // Track changed — finalize previous, start tracking new
-                self.finalizeCurrentTrack()
-                self.startTrackingNewTrack(track)
-            } else if track.videoId == self.currentTrackVideoId,
-                      self.hasScrobbled,
-                      progress < self.lastProgress - 5.0
-            {
-                // Same track but progress jumped backward significantly — replay detected
-                self.finalizeCurrentTrack()
-                self.startTrackingNewTrack(track)
-            }
-
-            // Accumulate play time (only when playing)
-            if isPlaying {
-                self.accumulatePlayTime(progress: progress)
-            } else {
-                // Reset progress tracking when paused
-                self.lastProgressTime = nil
-            }
-
-            // Send "now playing" once per track
-            if !self.hasSentNowPlaying, isPlaying {
-                self.sendNowPlaying(track)
-            }
-
-            // Check scrobble threshold.
-            // Duration can be unknown (0) early in playback, so threshold logic
-            // must still run to allow min-seconds fallback.
-            if !self.hasScrobbled {
-                self.checkScrobbleThreshold(track: track, duration: duration)
-            }
-        } else if self.currentTrackVideoId != nil {
-            // Track was cleared
+        if track.videoId == self.currentTrackVideoId,
+           self.hasScrobbled,
+           progress < self.lastProgress - 5.0
+        {
+            // Same track, progress jumped back a long way: a replay, not a seek.
             self.finalizeCurrentTrack()
+            self.startTrackingNewTrack(track)
+        }
+
+        self.accumulatePlayTime(progress: progress)
+
+        if !self.hasScrobbled {
+            self.checkScrobbleThreshold(track: track, duration: self.playerService.duration)
         }
     }
 
@@ -355,6 +399,10 @@ final class ScrobblingCoordinator {
                 try? await Task.sleep(for: .seconds(30))
 
                 guard !Task.isCancelled else { return }
+                // A service connected since the last tick: start tracking the track already playing.
+                if self.currentTrackVideoId == nil {
+                    self.handle(self.playerService.transitionSnapshot)
+                }
                 await self.flushQueue()
             }
         }

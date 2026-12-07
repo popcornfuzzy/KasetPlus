@@ -7,7 +7,7 @@ import Testing
 /// The queue entry, its artwork and its metadata stay the song in both directions: only the page
 /// that is played changes. Page loads are observed through a recording hook, so these cases need
 /// no live page.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct PlaybackVariantTests {
     private var playerService: PlayerService

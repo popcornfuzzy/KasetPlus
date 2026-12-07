@@ -51,14 +51,7 @@ struct ArtistDiscographyView: View {
     }
 
     private func playlistFromAlbum(_ album: Album) -> Playlist {
-        Playlist(
-            id: album.id,
-            title: album.title,
-            description: nil,
-            thumbnailURL: album.thumbnailURL,
-            trackCount: album.trackCount,
-            author: album.artistsDisplay
-        )
+        Playlist(album: album)
     }
 
     private func albumCard(_ album: Album) -> some View {

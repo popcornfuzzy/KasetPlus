@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Kaset
 
-@Suite(.serialized, .tags(.viewModel), .timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct MoodsAndGenresViewModelTests {
     var mockClient: MockYTMusicClient
@@ -155,5 +155,34 @@ struct MoodsAndGenresViewModelTests {
     @Test("Client is exposed for navigation")
     func clientIsExposed() {
         #expect(self.viewModel.client is MockYTMusicClient)
+    }
+}
+
+
+/// The page belongs to the account it was requested for: a load already in flight when the account
+/// changes must not paint the previous channel's feed.
+@Suite(.serialized, .timeLimit(.minutes(1)))
+@MainActor
+struct MoodsAndGenresViewModelAccountSwitchTests {
+    @Test("Activate discards a feed requested for the previous account")
+    func activateDiscardsInFlightLoad() async {
+        let mockClient = MockYTMusicClient()
+        let viewModel = MoodsAndGenresViewModel(client: mockClient)
+        mockClient.moodsAndGenresResponse = HomeResponse(sections: [TestFixtures.makeHomeSection(title: "Previous channel")])
+        mockClient.moodsAndGenresResponseDelay = .milliseconds(200)
+
+        let staleLoad = Task { await viewModel.load() }
+        // Wait for the first request to be in flight — the mock counts it before its delay.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while mockClient.getMoodsAndGenresCallCount == 0, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+
+        mockClient.moodsAndGenresResponse = HomeResponse(sections: [TestFixtures.makeHomeSection(title: "Current channel")])
+        await viewModel.activate(accountID: "account-b")
+        await staleLoad.value
+
+        #expect(viewModel.sections.map(\.title) == ["Current channel"])
+        #expect(viewModel.loadingState == .loaded)
     }
 }

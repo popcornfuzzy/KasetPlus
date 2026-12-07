@@ -19,7 +19,7 @@ import Testing
 ///
 /// App-level coverage that must run every time lives in `KasetHarness`, which mounts the app's real
 /// window **invisibly** — transparent, beyond the display, never key — and needs no gate.
-/// See `docs/adr/0056-offscreen-app-harness.md`.
+/// See `docs/adr/0066-offscreen-app-harness.md`.
 enum WindowTestGate {
     /// Whether the window-hosting suites were asked for.
     static var isEnabled: Bool {

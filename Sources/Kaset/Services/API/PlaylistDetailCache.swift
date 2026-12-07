@@ -29,22 +29,39 @@ struct PlaylistDetailCache: Sendable {
     ///
     /// A playlist page model is constructed whenever its window's body is evaluated, and each one seeds
     /// itself, so decoding the same JSON again for every construction would put that work on the main
-    /// thread for nothing. Held per instance, so a store with its own directory never sees another's
-    /// pages.
-    private let memory = PageMemory()
+    /// thread for nothing.
+    ///
+    /// Held per *directory* rather than per value: the directory is the cache, and a page is only ever
+    /// saved and then read back through whichever value was handy. Two stores over different
+    /// directories still never see each other's pages.
+    private var memory: PageMemory {
+        PageMemoryRegistry.shared.memory(for: self.directoryURL)
+    }
 
     /// Directory holding one JSON file per account and playlist.
     let directoryURL: URL
+
+    /// Filesystem work for the write path, off the caller's actor.
+    ///
+    /// A page is stored every time it grows, which is while the reader is scrolling: its encode, an
+    /// atomic write and the directory stat a prune needs all ran on the main actor.
+    private let disk: PlaylistCacheDiskStore
 
     private let logger = DiagnosticsLogger.api
 
     /// - Parameter directory: Directory for the stored pages. Defaults to
     ///   Application Support/Kaset/PlaylistCache; injectable so tests never touch the real cache.
     init(directory: URL? = nil) {
-        self.directoryURL = directory ?? Self.defaultDirectory()
+        let directoryURL = directory ?? Self.defaultDirectory()
+        self.directoryURL = directoryURL
         try? FileManager.default.createDirectory(
-            at: self.directoryURL,
+            at: directoryURL,
             withIntermediateDirectories: true
+        )
+        self.disk = PlaylistCacheDiskStore(
+            directory: directoryURL,
+            maxEntries: Self.maxEntries,
+            staleAge: Self.staleAge
         )
     }
 
@@ -73,7 +90,8 @@ struct PlaylistDetailCache: Sendable {
             }
 
             guard Date().timeIntervalSince(file.savedAt) < Self.staleAge else {
-                try? FileManager.default.removeItem(at: fileURL)
+                let disk = self.disk
+                Task { await disk.remove(at: fileURL) }
                 return nil
             }
 
@@ -91,6 +109,9 @@ struct PlaylistDetailCache: Sendable {
     }
 
     /// Stores a page for the next open, replacing anything stored for the same playlist and account.
+    ///
+    /// The decoded page goes into memory here, so a reader of this store sees the page it just saved
+    /// without waiting for the file; the encode, the write and the prune run on `disk`.
     func save(_ detail: PlaylistDetail, playlistId: String, accountID: String?) {
         let cacheKey = Self.cacheKey(playlistId: playlistId, accountID: accountID)
         let file = StoredPlaylist(
@@ -101,21 +122,20 @@ struct PlaylistDetailCache: Sendable {
             detail: detail
         )
 
-        do {
-            let data = try JSONEncoder().encode(file)
-            try data.write(to: self.fileURL(for: cacheKey), options: .atomic)
-            self.memory.pages.setObject(DecodedPage(detail), forKey: cacheKey as NSString)
-            self.prune()
-        } catch {
-            self.logger.debug("Playlist cache: could not store a page: \(error.localizedDescription)")
-        }
+        self.memory.pages.setObject(DecodedPage(detail), forKey: cacheKey as NSString)
+
+        let fileURL = self.fileURL(for: cacheKey)
+        let disk = self.disk
+        Task { await disk.store(file, at: fileURL) }
     }
 
     /// Drops the page stored for this playlist under this account, for a playlist that no longer exists.
     func remove(playlistId: String, accountID: String?) {
         let cacheKey = Self.cacheKey(playlistId: playlistId, accountID: accountID)
         self.memory.pages.removeObject(forKey: cacheKey as NSString)
-        try? FileManager.default.removeItem(at: self.fileURL(for: cacheKey))
+        let fileURL = self.fileURL(for: cacheKey)
+        let disk = self.disk
+        Task { await disk.remove(at: fileURL) }
     }
 
     // MARK: - Keys
@@ -141,17 +161,57 @@ struct PlaylistDetailCache: Sendable {
 
     private func fileURL(for cacheKey: String) -> URL {
         let digest = SHA256.hash(data: Data(cacheKey.utf8))
-        let name = digest.compactMap { String(format: "%02x", $0) }.joined()
+        let name = digest.hexEncodedString
         return self.directoryURL.appendingPathComponent(name).appendingPathExtension("json")
     }
 
-    // MARK: - Eviction
+    // MARK: - Locations
+
+    /// Real `~/Library/Application Support/Kaset/PlaylistCache` directory.
+    private static func defaultDirectory() -> URL {
+        AppDirectories.applicationSupport.appendingPathComponent("PlaylistCache", isDirectory: true)
+    }
+}
+
+// MARK: - PlaylistCacheDiskStore
+
+/// Owns the stored pages' filesystem work: the encode, the atomic write and the prune that follows it.
+///
+/// A page is saved every time it grows, so doing that inline put a JSON encode, a flush and a
+/// directory stat on the main actor once per appended page. The actor keeps that off the reader's
+/// thread and serializes it, so a write and the prune that follows cannot interleave.
+private actor PlaylistCacheDiskStore {
+    private let directory: URL
+    private let maxEntries: Int
+    private let staleAge: TimeInterval
+    private let fileManager = FileManager.default
+    private let logger = DiagnosticsLogger.api
+
+    init(directory: URL, maxEntries: Int, staleAge: TimeInterval) {
+        self.directory = directory
+        self.maxEntries = maxEntries
+        self.staleAge = staleAge
+    }
+
+    func store(_ file: StoredPlaylist, at fileURL: URL) {
+        do {
+            let data = try JSONEncoder().encode(file)
+            try data.write(to: fileURL, options: .atomic)
+            self.prune()
+        } catch {
+            self.logger.debug("Playlist cache: could not store a page: \(error.localizedDescription)")
+        }
+    }
+
+    func remove(at fileURL: URL) {
+        try? self.fileManager.removeItem(at: fileURL)
+    }
 
     /// Drops expired pages and keeps only the most recently opened ones.
     private func prune() {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
-        guard let files = try? FileManager.default.contentsOfDirectory(
-            at: self.directoryURL,
+        guard let files = try? self.fileManager.contentsOfDirectory(
+            at: self.directory,
             includingPropertiesForKeys: keys
         ) else { return }
 
@@ -160,43 +220,42 @@ struct PlaylistDetailCache: Sendable {
         for file in files where file.pathExtension == "json" {
             let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
                 ?? .distantPast
-            if now.timeIntervalSince(modified) >= Self.staleAge {
-                try? FileManager.default.removeItem(at: file)
+            if now.timeIntervalSince(modified) >= self.staleAge {
+                try? self.fileManager.removeItem(at: file)
             } else {
                 kept.append((file, modified))
             }
         }
 
-        guard kept.count > Self.maxEntries else { return }
-        for entry in kept.sorted(by: { $0.modified < $1.modified }).prefix(kept.count - Self.maxEntries) {
-            try? FileManager.default.removeItem(at: entry.url)
+        guard kept.count > self.maxEntries else { return }
+        for entry in kept.sorted(by: { $0.modified < $1.modified }).prefix(kept.count - self.maxEntries) {
+            try? self.fileManager.removeItem(at: entry.url)
         }
-    }
-
-    // MARK: - Locations
-
-    /// Real `~/Library/Application Support/Kaset/PlaylistCache` directory.
-    ///
-    /// Resolved from the actual home directory (`getpwuid`) rather than `.applicationSupportDirectory`
-    /// because a sandboxed app gets redirected to its container. The app sandbox grants access to this
-    /// real path via a home-relative temporary exception in `Kaset.entitlements` — the same resolution
-    /// `LyricsCacheStore` uses.
-    private static func defaultDirectory() -> URL {
-        let home = self.realHomeDirectory() ?? FileManager.default.homeDirectoryForCurrentUser
-        return home
-            .appendingPathComponent("Library/Application Support/Kaset", isDirectory: true)
-            .appendingPathComponent("PlaylistCache", isDirectory: true)
-    }
-
-    private static func realHomeDirectory() -> URL? {
-        guard let passwd = getpwuid(getuid()),
-              let home = passwd.pointee.pw_dir
-        else { return nil }
-        return URL(fileURLWithPath: String(cString: home), isDirectory: true)
     }
 }
 
 // MARK: - Decoded page
+
+/// The decoded pages of every directory a store has been made for, so a save through one value is a
+/// hit for the next read through another over the same directory.
+private final class PageMemoryRegistry: @unchecked Sendable {
+    static let shared = PageMemoryRegistry()
+
+    private let lock = NSLock()
+    private var pages: [String: PageMemory] = [:]
+
+    func memory(for directory: URL) -> PageMemory {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        let key = directory.standardizedFileURL.path
+        if let existing = self.pages[key] {
+            return existing
+        }
+        let memory = PageMemory()
+        self.pages[key] = memory
+        return memory
+    }
+}
 
 /// The pages a store has decoded, for the life of its process.
 ///

@@ -106,35 +106,11 @@ jobs:
       - name: Clear SPM artifacts cache
         run: rm -rf ~/Library/Caches/org.swift.swiftpm/artifacts
 
+      # The skip list and the retry live in Scripts/test.sh, shared with
+      # tests.yml: the two copies had drifted, and this one was missing a suite
+      # the other excluded. See docs/testing.md for what is excluded and why.
       - name: Run unit tests
-        run: |
-          set -uo pipefail
-
-          # Serial execution: the suite shares @MainActor singletons and several
-          # tests wait on fixed timings. See docs/testing.md.
-          #
-          # The environment-dependent suites are excluded. They need Apple
-          # Intelligence or real AVFoundation playback and are documented as never
-          # gating a release (docs/testing.md). What is left is deterministic, and
-          # a single retry absorbs a residual timing flake on a busy runner: a real
-          # failure still fails both attempts.
-          SKIP="KasetUITests|MusicIntentIntegrationTests|CanvasVideoViewTests"
-
-          for attempt in 1 2; do
-            echo "::group::swift test (attempt $attempt of 2)"
-            if swift test -q --no-parallel --skip "$SKIP"; then
-              echo "::endgroup::"
-              echo "Unit tests passed on attempt $attempt."
-              exit 0
-            fi
-            echo "::endgroup::"
-            if [ "$attempt" -eq 1 ]; then
-              echo "::warning::Unit tests failed on the first attempt; retrying once."
-            fi
-          done
-
-          echo "::error::Unit tests failed on both attempts."
-          exit 1
+        run: Scripts/test.sh
 
       - name: Set up the code signing identity
         id: signing

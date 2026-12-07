@@ -4,7 +4,7 @@ import Testing
 
 // MARK: - LastFMServiceTests
 
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct LastFMServiceTests {
     // MARK: - Initialization

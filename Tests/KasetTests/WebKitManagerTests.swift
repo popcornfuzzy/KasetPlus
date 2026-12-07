@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for WebKitManager.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct WebKitManagerTests {
     var webKitManager: WebKitManager

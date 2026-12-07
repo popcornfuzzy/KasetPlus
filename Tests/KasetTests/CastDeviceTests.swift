@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Cast device discovery metadata and registry behaviour.
-@Suite(.tags(.service))
+@Suite
 struct CastDeviceTests {
     // MARK: - Discovery Metadata
 

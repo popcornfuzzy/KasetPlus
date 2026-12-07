@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// The CASTV2 conversation that puts the Default Media Receiver on Kaset's stream.
-@Suite(.tags(.service))
+@Suite
 @MainActor
 struct CastReceiverSessionTests {
     // MARK: - Handshake

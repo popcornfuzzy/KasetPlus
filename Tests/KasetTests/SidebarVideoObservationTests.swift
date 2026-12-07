@@ -10,7 +10,7 @@ import Testing
 /// no video on screen — must still reach the drift handlers, which reload for real drift.
 ///
 /// Page loads are observed through a recording hook, so the integration cases need no live page.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct SidebarVideoObservationTests {
     enum Setup: Sendable {

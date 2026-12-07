@@ -31,7 +31,6 @@ import Testing
 /// KASET_INTEGRATION_TESTS=1 swift test --skip KasetUITests --filter MusicIntentIntegrationTests
 /// ```
 @Suite(
-    .tags(.integration, .slow),
     .serialized,
     .enabled(if: IntegrationTestGate.isEnabled, IntegrationTestGate.requirement),
     .enabled(if: SystemLanguageModel.default.availability == .available, "Apple Intelligence required")

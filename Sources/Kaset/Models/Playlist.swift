@@ -342,19 +342,24 @@ struct PlaylistDetail: Identifiable, Codable {
     }
 }
 
-// MARK: - LikedSongsResponse
+// MARK: - Album Presentation
 
-/// Response from the liked songs API, including pagination support.
-struct LikedSongsResponse {
-    /// The liked songs returned in this response.
-    let songs: [Song]
-
-    /// Continuation token for fetching more songs, if available.
-    let continuationToken: String?
-
-    /// Whether more songs are available to load.
-    var hasMore: Bool {
-        self.continuationToken != nil
+extension Playlist {
+    /// The page an album opens as.
+    ///
+    /// An album page and a playlist page share one shape, so a shelf's album item is pushed onto the
+    /// navigation stack as the playlist it is displayed as. `thumbnailFallback` is the artwork of the
+    /// row the album was reached from, used when the album carries none; `author` overrides the credit
+    /// when the surface shows a different byline (a track's artists rather than the album's).
+    init(album: Album, thumbnailFallback: URL? = nil, author: String? = nil) {
+        self.init(
+            id: album.id,
+            title: album.title,
+            description: nil,
+            thumbnailURL: album.thumbnailURL ?? thumbnailFallback,
+            trackCount: album.trackCount,
+            author: author ?? album.artistsDisplay
+        )
     }
 }
 

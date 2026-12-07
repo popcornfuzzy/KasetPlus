@@ -7,7 +7,7 @@ import os
 /// Controls music playback via a hidden WKWebView.
 @MainActor
 @Observable
-final class PlayerService: NSObject, PlayerServiceProtocol {
+final class PlayerService: NSObject {
     enum RemoteSkipDirection {
         case next
         case previous
@@ -89,11 +89,13 @@ final class PlayerService: NSObject, PlayerServiceProtocol {
             DiagnosticsLogger.player.notice(
                 "NOWPLAYING '\(previous?.title ?? "nil", privacy: .public)' (\(previous?.videoId ?? "-", privacy: .public)) -> '\(self.currentTrack?.title ?? "nil", privacy: .public)' (\(self.currentTrack?.videoId ?? "-", privacy: .public))"
             )
-            let frames = Thread.callStackSymbols.dropFirst().prefix(8).map { frame -> String in
-                let parts = frame.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: true)
-                return parts.count == 4 ? String(parts[3]) : String(frame)
-            }.joined(separator: " <- ")
-            DiagnosticsLogger.player.debug("NOWPLAYING writer: \(frames, privacy: .public)")
+            #if DEBUG
+                let frames = Thread.callStackSymbols.dropFirst().prefix(8).map { frame -> String in
+                    let parts = frame.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: true)
+                    return parts.count == 4 ? String(parts[3]) : String(frame)
+                }.joined(separator: " <- ")
+                DiagnosticsLogger.player.debug("NOWPLAYING writer: \(frames, privacy: .public)")
+            #endif
         }
     }
 
@@ -342,9 +344,6 @@ final class PlayerService: NSObject, PlayerServiceProtocol {
         }
     }
 
-    /// Display mode for the queue panel (popup vs side panel).
-    var queueDisplayMode: QueueDisplayMode = .popup
-
     /// Whether the queue panel is visible.
     var showQueue: Bool = false {
         didSet {
@@ -497,9 +496,6 @@ final class PlayerService: NSObject, PlayerServiceProtocol {
     /// Whether a tuning request is in flight; the tuning row disables itself meanwhile.
     var isApplyingQueueTuner = false
 
-    /// UserDefaults key for persisting queue display mode.
-    static let queueDisplayModeKey = "kaset.queue.displayMode"
-
     /// Undo/redo history for queue (up to 10 states). In-memory only.
     private struct QueueSnapshot {
         let queue: [Song]
@@ -526,8 +522,12 @@ final class PlayerService: NSObject, PlayerServiceProtocol {
     /// UserDefaults key for persisting repeat mode.
     static let repeatModeKey = "playerRepeatMode"
 
-    /// Task handle for the background queue metadata enrichment service.
-    var enrichmentTask: Task<Void, Never>?
+    /// The pass a queue change started, so a burst of changes becomes one pass instead of several.
+    var enrichmentPass: Task<Void, Never>?
+
+    /// Video IDs already asked about, so a row whose metadata stays incomplete after a fetch is not
+    /// asked for again on the next change.
+    var enrichedVideoIds: Set<String> = []
 
     // MARK: - Initialization
 
@@ -593,19 +593,11 @@ final class PlayerService: NSObject, PlayerServiceProtocol {
             }
         }
 
-        // Restore queue display mode
-        if let savedMode = UserDefaults.standard.string(forKey: Self.queueDisplayModeKey),
-            let mode = QueueDisplayMode(rawValue: savedMode)
-        {
-            self.queueDisplayMode = mode
-            self.logger.info("Restored queue display mode: \(mode.displayName)")
-        }
-
         // Load mock state for UI tests
         self.loadMockStateIfNeeded()
 
-        // Start queue metadata enrichment service
-        self.startQueueEnrichmentService()
+        // Enrich whatever the queue is missing, from the queue's own changes.
+        self.observeQueueEnrichment()
     }
 
     /// Returns true if the given song is the current track.
@@ -783,17 +775,6 @@ final class PlayerService: NSObject, PlayerServiceProtocol {
     /// Hides the Now Playing sidebar.
     func closeNowPlayingSidebar() {
         self.nowPlayingSidebarPage = nil
-    }
-
-    /// Toggles between popup and side panel queue display modes.
-    func toggleQueueDisplayMode() {
-        if self.queueDisplayMode == .popup {
-            self.queueDisplayMode = .sidepanel
-        } else {
-            self.queueDisplayMode = .popup
-        }
-        UserDefaults.standard.set(self.queueDisplayMode.rawValue, forKey: Self.queueDisplayModeKey)
-        self.logger.info("Queue display mode: \(self.queueDisplayMode.displayName)")
     }
 
     // MARK: - Queue Undo / Redo

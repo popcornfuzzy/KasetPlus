@@ -4,7 +4,7 @@ import Testing
 
 // MARK: - SyncedLyricsTests
 
-@Suite(.tags(.model))
+@Suite
 struct SyncedLyricsTests {
     @Test("Line statuses computation")
     func lineStatuses() {
@@ -31,7 +31,7 @@ struct SyncedLyricsTests {
 
 // MARK: - SyncedLyricsServiceTests
 
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct SyncedLyricsServiceTests {
     @Test("fetchLyrics prefers synced results over plain results")

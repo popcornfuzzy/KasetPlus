@@ -1,4 +1,4 @@
-# ADR-0013: Musixmatch Rich-Sync Lyrics Provider
+# ADR-0062: Musixmatch Rich-Sync Lyrics Provider
 
 ## Status
 

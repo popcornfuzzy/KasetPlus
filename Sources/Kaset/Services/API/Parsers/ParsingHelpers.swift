@@ -173,12 +173,6 @@ enum ParsingHelpers {
         return nil
     }
 
-    /// Extracts song count from subtitle data (e.g., "Playlist • 145 songs" → 145).
-    static func extractSongCountFromSubtitle(from data: [String: Any]) -> Int? {
-        guard let subtitle = extractSubtitle(from: data) else { return nil }
-        return Self.extractSongCount(from: subtitle)
-    }
-
     /// Extracts title from runs data.
     static func extractTitle(from data: [String: Any], key: String = "title") -> String? {
         if let titleData = data[key] as? [String: Any],
@@ -453,29 +447,6 @@ enum ParsingHelpers {
             return subtitle.isEmpty ? nil : subtitle
         }
         return nil
-    }
-
-    /// Extracts song count from flex columns subtitle (e.g., "Playlist • 145 songs" → 145).
-    static func extractSongCountFromFlexColumns(_ data: [String: Any]) -> Int? {
-        guard let subtitle = extractSubtitleFromFlexColumns(data) else { return nil }
-        return Self.extractSongCount(from: subtitle)
-    }
-
-    /// Strips song count patterns from a string (e.g., " • 145 songs" or " • 2,429 tracks").
-    /// The song count is typically displayed separately in the UI from the actual parsed count.
-    static func stripSongCountPattern(from text: String) -> String {
-        var result = text.replacingOccurrences(
-            of: #" • [\d,]+ (?:songs?|tracks?)"#,
-            with: "",
-            options: .regularExpression
-        )
-
-        // Also strip leading " • " if the result starts with it
-        if result.hasPrefix(" • ") {
-            result = String(result.dropFirst(3))
-        }
-
-        return result.trimmingCharacters(in: .whitespaces)
     }
 
     /// Extracts song count from subtitle text (e.g., "Playlist • YouTube Music • 145 songs" → 145).

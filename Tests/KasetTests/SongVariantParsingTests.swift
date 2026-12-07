@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests that parsers carry the song/video counterpart and `musicVideoType`.
-@Suite(.serialized, .tags(.parser))
+@Suite(.serialized)
 struct SongVariantParsingTests {
     // MARK: - Fixtures
 

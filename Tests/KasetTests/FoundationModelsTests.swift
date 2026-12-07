@@ -4,7 +4,7 @@ import Testing
 
 // MARK: - PlaylistChangesTests
 
-@Suite(.tags(.model))
+@Suite
 struct PlaylistChangesTests {
     @Test("PlaylistChanges with empty removals")
     func emptyRemovals() {
@@ -59,7 +59,7 @@ struct PlaylistChangesTests {
 
 // MARK: - LyricsSummaryTests
 
-@Suite(.tags(.model))
+@Suite
 struct LyricsSummaryTests {
     @Test("LyricsSummary with minimal themes")
     func minimalThemes() {

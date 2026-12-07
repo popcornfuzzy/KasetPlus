@@ -17,7 +17,7 @@ import Testing
 /// This drives the real shell in a real window, because the takeover is SwiftUI's and only its real
 /// hosting in a real window has any of it.
 @MainActor
-@Suite(.tags(.model), .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
+@Suite(.enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct WindowToolbarTakeoverTests {
     @Observable
     final class PathBox {

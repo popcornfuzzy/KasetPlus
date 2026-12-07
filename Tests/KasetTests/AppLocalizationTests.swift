@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Kaset
 
-@Suite(.tags(.service))
+@Suite
 struct AppLocalizationTests {
     @Test("Bundle.module localizes artist strings in unit tests")
     func moduleBundleLocalizesArtistStrings() throws {

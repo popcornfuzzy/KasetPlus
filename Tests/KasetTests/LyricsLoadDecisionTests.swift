@@ -7,7 +7,7 @@ import Testing
 /// lyric surface re-runs its search when either changes, which is how a variant switch used to send
 /// the whole provider pipeline off again for a song whose lyrics were already on screen. These tests
 /// pin the decision a surface makes before it touches its search task.
-@Suite(.tags(.model))
+@Suite
 @MainActor
 struct LyricsLoadDecisionTests {
     /// The queue entry: the id a search and its result are keyed by.

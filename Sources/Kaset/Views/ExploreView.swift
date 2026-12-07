@@ -5,6 +5,7 @@ import SwiftUI
 struct ExploreView: View {
     @State var viewModel: ExploreViewModel
     @Environment(PlayerService.self) private var playerService
+    @Environment(AccountService.self) private var accountService: AccountService?
     @State private var navigationPath = NavigationPath()
     @State private var networkMonitor = NetworkMonitor.shared
 
@@ -38,11 +39,17 @@ struct ExploreView: View {
                 PlayerBar.reservedBand
             }
         }
+        // The feed is the account's, so the page tells its model which account it is showing: a
+        // change of account discards the old feed instead of leaving it up under the new request.
         .onAppear {
-            if self.viewModel.loadingState == .idle {
-                Task {
-                    await self.viewModel.load()
-                }
+            let accountID = self.accountService?.currentAccount?.id
+            Task {
+                await self.viewModel.activate(accountID: accountID)
+            }
+        }
+        .onChange(of: self.accountService?.currentAccount?.id) { _, accountID in
+            Task {
+                await self.viewModel.activate(accountID: accountID)
             }
         }
         .refreshable {
@@ -95,27 +102,11 @@ struct ExploreView: View {
     // MARK: - Actions
 
     private func playItem(_ item: HomeSectionItem, in _: HomeSection, at _: Int) {
-        switch item {
-        case let .song(song):
-            // Play the song and fetch similar songs (radio queue) in the background
-            Task {
-                await self.playerService.playWithRadio(song: song)
-            }
-        case let .playlist(playlist):
-            self.navigationPath.append(playlist)
-        case let .album(album):
-            let playlist = Playlist(
-                id: album.id,
-                title: album.title,
-                description: nil,
-                thumbnailURL: album.thumbnailURL,
-                trackCount: album.trackCount,
-                author: album.artistsDisplay
-            )
-            self.navigationPath.append(playlist)
-        case let .artist(artist):
-            self.navigationPath.append(artist)
-        }
+        item.performDefaultAction(
+            playerService: self.playerService,
+            openPlaylist: { self.navigationPath.append($0) },
+            openArtist: { self.navigationPath.append($0) }
+        )
     }
 }
 

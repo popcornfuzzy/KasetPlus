@@ -5,7 +5,7 @@ import Testing
 
 // MARK: - LyricsCacheStoreTests
 
-@Suite(.tags(.service))
+@Suite
 struct LyricsCacheStoreTests {
     @Test("save writes one file per song and load round-trips")
     func saveAndLoadRoundTrip() throws {
@@ -198,9 +198,9 @@ struct LyricsCacheStoreTests {
 
     @Test("safeFileName sanitizes path-hostile characters")
     func safeFileNameSanitizes() {
-        #expect(LyricsCacheStore.safeFileName(for: "abc-123_XYZ") == "abc-123_XYZ")
-        #expect(LyricsCacheStore.safeFileName(for: "../evil") == "___evil")
-        #expect(LyricsCacheStore.safeFileName(for: "") == "unknown")
+        #expect("abc-123_XYZ".sanitizedFileName == "abc-123_XYZ")
+        #expect("../evil".sanitizedFileName == "___evil")
+        #expect("".sanitizedFileName == "unknown")
     }
 
     // MARK: - Helpers
@@ -221,7 +221,7 @@ struct LyricsCacheStoreTests {
 
 // MARK: - SyncedLyricsServicePersistenceTests
 
-@Suite(.tags(.service))
+@Suite
 @MainActor
 struct SyncedLyricsServicePersistenceTests {
     @Test("fetchLyrics writes to disk and a new instance reads from disk")

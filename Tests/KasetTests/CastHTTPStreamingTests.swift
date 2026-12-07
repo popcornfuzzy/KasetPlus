@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// The local HTTP stream the Cast receiver fetches.
-@Suite(.tags(.service))
+@Suite
 struct CastHTTPStreamingTests {
     // MARK: - Request Parsing
 

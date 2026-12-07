@@ -32,7 +32,7 @@ import Testing
 /// several *sampled* frames to arrive and that no single sample carries most of it, which a change
 /// applied in one step cannot satisfy, rather than pretending to follow a 0.42 s spring at 60 Hz.
 @MainActor
-@Suite(.tags(.model), .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
+@Suite(.enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct LyricsEmphasisAnimationTests {
     /// Advances the run loop for the given wall-clock time, so the hosted view actually renders
     /// frames instead of jumping straight to the end state.

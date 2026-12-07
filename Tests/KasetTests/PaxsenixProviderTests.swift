@@ -1,7 +1,7 @@
 import Testing
 @testable import Kaset
 
-@Suite(.tags(.service))
+@Suite
 struct PaxsenixProviderTests {
     @Test("Parses ELRC word-timing lines into word-synced lyrics")
     func parsesELRCWithWordTimings() {

@@ -14,14 +14,9 @@ on:
       - "Tests/**"
       - "Scripts/**"
       - ".github/workflows/dev-build.yml"
-  pull_request:
-    paths:
-      - "**.swift"
-      - "Package.swift"
-      - "Sources/**"
-      - "Tests/**"
-      - "Scripts/**"
-      - ".github/workflows/dev-build.yml"
+  # No pull_request trigger: this job builds a universal release bundle and a DMG,
+  # which was thrown away on PRs (the artifact upload is not run there). PRs are
+  # covered by `tests.yml`, which compiles the same package in debug.
   workflow_dispatch:
 
 jobs:
@@ -38,6 +33,16 @@ jobs:
 
       - name: Show Swift version
         run: swift --version
+
+      # Compiler output only depends on Package.resolved and the toolchain, so it
+      # survives between runs. The SPM artifact cache is still cleared below (#119).
+      - name: Cache SwiftPM build products
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: ${{ runner.os }}-xcode26.2-spm-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode26.2-spm-
 
       - name: Clear SPM artifacts cache
         run: rm -rf ~/Library/Caches/org.swift.swiftpm/artifacts
@@ -96,7 +101,6 @@ jobs:
 
       - name: Upload DMG
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v4
-        if: github.event_name != 'pull_request'
         with:
           name: kaset-dev-${{ steps.slug.outputs.sha_short }}
           path: kaset-dev.dmg

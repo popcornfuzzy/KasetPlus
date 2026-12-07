@@ -14,7 +14,7 @@ import Testing
 /// ELRC. A line the source gives to a singer other than the one the document leads with is
 /// drawn against the other edge of the sheet.
 @MainActor
-@Suite(.tags(.model), .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
+@Suite(.enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct SingerTurnsTests {
     // MARK: - Apple Music TTML
 

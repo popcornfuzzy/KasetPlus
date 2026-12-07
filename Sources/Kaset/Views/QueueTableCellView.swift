@@ -60,6 +60,20 @@ enum QueueRowTextColor {
     })
 }
 
+// MARK: - IndicatorHostingView
+
+/// The shared now-playing indicator, hosted in an AppKit row.
+///
+/// A plain `NSHostingView` takes the mouse inside its bounds, which would stop a click on the playing
+/// row's indicator column from playing that row; this one ignores hits and lets the row's own click
+/// handler see them.
+@available(macOS 26.0, *)
+final class IndicatorHostingView: NSHostingView<NowPlayingIndicator> {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+}
+
 // MARK: - QueueTableCellView
 
 @available(macOS 26.0, *)
@@ -67,12 +81,19 @@ class QueueTableCellView: NSView {
     /// Height of a song row.
     static let rowHeight: CGFloat = 56
 
+    /// The indicator column every row reserves, playing or not: the track number, or the equaliser.
+    static let indicatorSlot = NSSize(width: 24, height: 20)
+
+    /// The side of the square the shared indicator is drawn at here — the height the row's own
+    /// waveform used to occupy.
+    static let indicatorSize: CGFloat = 16
+
     private var onPlay: (() -> Void)?
     private var isCurrentTrack: Bool = false
     private var isPlaying: Bool = false
     private var stackView: NSStackView?
     private var indicatorLabel = NSTextField()
-    private var waveformView: NSView?
+    private var indicatorHost: NSHostingView<NowPlayingIndicator>?
     private let thumbnailImageView = NSImageView()
     private var imageLoadTask: Task<Void, Never>?
     private var currentSongId: String?
@@ -104,13 +125,14 @@ class QueueTableCellView: NSView {
         stackView.translatesAutoresizingMaskIntoConstraints = false
         self.stackView = stackView
 
-        // Indicator container (for number or waveform) — keep fixed so long text doesn't shift row layout
+        // Indicator container (for the track number or the playing equaliser) — keep fixed so long
+        // text doesn't shift row layout.
         let indicatorContainer = NSView()
         indicatorContainer.translatesAutoresizingMaskIntoConstraints = false
-        let indicatorWidth = indicatorContainer.widthAnchor.constraint(equalToConstant: 24)
+        let indicatorWidth = indicatorContainer.widthAnchor.constraint(equalToConstant: Self.indicatorSlot.width)
         indicatorWidth.priority = .required
         indicatorWidth.isActive = true
-        indicatorContainer.heightAnchor.constraint(equalToConstant: 20).isActive = true
+        indicatorContainer.heightAnchor.constraint(equalToConstant: Self.indicatorSlot.height).isActive = true
         indicatorContainer.setContentHuggingPriority(.required, for: .horizontal)
         indicatorContainer.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -293,59 +315,64 @@ class QueueTableCellView: NSView {
         self.isPlaying = isPlaying
 
         if isCurrentTrack {
-            // Show animated waveform for current track
+            // The playing row shows the app's single indicator — the playlist rows' equaliser — in the
+            // slot the number otherwise holds. It is a real subview only in this one row, so a queue of
+            // a hundred songs hosts one equaliser, not a hundred.
             self.indicatorLabel.stringValue = ""
             self.indicatorLabel.isHidden = true
-
-            // Create or update waveform view
-            if self.waveformView == nil {
-                let waveView = WaveformView(frame: NSRect(x: 0, y: 0, width: 24, height: 16))
-                waveView.translatesAutoresizingMaskIntoConstraints = false
-                self.waveformView = waveView
-
-                // Find indicator container and add waveform
-                if let indicatorContainer = indicatorLabel.superview {
-                    indicatorContainer.addSubview(waveView)
-                    NSLayoutConstraint.activate([
-                        waveView.centerXAnchor.constraint(equalTo: indicatorContainer.centerXAnchor),
-                        waveView.centerYAnchor.constraint(equalTo: indicatorContainer.centerYAnchor),
-                        waveView.widthAnchor.constraint(equalToConstant: 24),
-                        waveView.heightAnchor.constraint(equalToConstant: 16),
-                    ])
-                }
-            }
-
-            if let waveView = waveformView as? WaveformView {
-                waveView.isHidden = false
-                waveView.isAnimating = isPlaying
-            }
+            self.showPlayingIndicator(isPlaying: isPlaying)
         } else {
             // Show number for non-current tracks
             self.indicatorLabel.isHidden = false
             self.indicatorLabel.stringValue = "\(index + 1)"
             self.indicatorLabel.textColor = QueueRowTextColor.detail
 
-            // Hide waveform
-            self.waveformView?.isHidden = true
+            // Nothing plays in this row, and a reused row must not leave an animation running unseen.
+            self.removePlayingIndicator()
         }
 
         self.applyLayerColours()
     }
 
-    /// Paints the parts of the row that are not text fields: the row's own tint and the waveform's bars.
+    /// Puts the shared indicator in the row's slot, or tells the one already there whether to move.
+    private func showPlayingIndicator(isPlaying: Bool) {
+        if let host = self.indicatorHost {
+            host.rootView = NowPlayingIndicator(isPlaying: isPlaying, size: Self.indicatorSize)
+            return
+        }
+
+        guard let indicatorContainer = self.indicatorLabel.superview else { return }
+        let host = IndicatorHostingView(
+            rootView: NowPlayingIndicator(isPlaying: isPlaying, size: Self.indicatorSize)
+        )
+        host.translatesAutoresizingMaskIntoConstraints = false
+        indicatorContainer.addSubview(host)
+        NSLayoutConstraint.activate([
+            host.centerXAnchor.constraint(equalTo: indicatorContainer.centerXAnchor),
+            host.centerYAnchor.constraint(equalTo: indicatorContainer.centerYAnchor),
+            host.widthAnchor.constraint(equalToConstant: Self.indicatorSize),
+            host.heightAnchor.constraint(equalToConstant: Self.indicatorSize),
+        ])
+        self.indicatorHost = host
+    }
+
+    private func removePlayingIndicator() {
+        self.indicatorHost?.removeFromSuperview()
+        self.indicatorHost = nil
+    }
+
+    /// Paints the part of the row that is not a text field: the row's own tint.
     ///
-    /// Both live as `CGColor`s in layers, and a layer holds a *resolved* colour — so each is handed a
+    /// It lives as a `CGColor` in a layer, and a layer holds a *resolved* colour — so it is handed a
     /// fresh one whenever the row's state changes, and handed it inside the appearance the row actually
     /// draws in, since `NSAppearance.current` is the drawing context's and not this view's. The text
-    /// fields need none of this: each re-resolves its own dynamic colour when the appearance changes.
+    /// fields need none of this: each re-resolves its own dynamic colour when the appearance changes,
+    /// and the indicator is SwiftUI, which resolves its own.
     private func applyLayerColours() {
         self.effectiveAppearance.performAsCurrentDrawingAppearance {
             self.layer?.backgroundColor = self.isCurrentTrack
                 ? NSColor.systemRed.withAlphaComponent(0.1).cgColor
                 : NSColor.clear.cgColor
-            if let waveView = self.waveformView as? WaveformView {
-                waveView.tintColor = self.isPlaying ? NSColor.systemRed : QueueRowTextColor.detail
-            }
         }
     }
 
@@ -364,8 +391,7 @@ class QueueTableCellView: NSView {
         self.imageLoadTask = nil
         self.currentSongId = nil
         self.thumbnailImageView.image = nil
-        self.waveformView?.removeFromSuperview()
-        self.waveformView = nil
+        self.removePlayingIndicator()
     }
 }
 
@@ -458,120 +484,5 @@ class QueueSectionHeaderCellView: NSView {
 
     @objc private func handleClearClick() {
         self.onClear?()
-    }
-}
-
-// MARK: - WaveformView
-
-@available(macOS 26.0, *)
-class WaveformView: NSView {
-    var isAnimating: Bool = false {
-        didSet {
-            self.updateAnimation()
-        }
-    }
-
-    var tintColor: NSColor = .systemRed {
-        didSet {
-            layer?.sublayers?.forEach { $0.backgroundColor = self.tintColor.cgColor }
-        }
-    }
-
-    private var timer: Timer?
-    private var bars: [CALayer] = []
-    private var startTime: CFTimeInterval = 0
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        self.setupBars()
-    }
-
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        self.setupBars()
-    }
-
-    private func setupBars() {
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
-
-        // Create 3 bars for the waveform
-        let barWidth: CGFloat = 3
-        let barSpacing: CGFloat = 2
-        let totalWidth = CGFloat(3) * barWidth + CGFloat(2) * barSpacing
-        let startX = (bounds.width - totalWidth) / 2
-
-        for i in 0 ..< 3 {
-            let bar = CALayer()
-            bar.backgroundColor = self.tintColor.cgColor
-            bar.cornerRadius = 1
-            bar.frame = NSRect(
-                x: startX + CGFloat(i) * (barWidth + barSpacing),
-                y: bounds.height / 2 - 4,
-                width: barWidth,
-                height: 8
-            )
-            layer?.addSublayer(bar)
-            self.bars.append(bar)
-        }
-    }
-
-    private func updateAnimation() {
-        if self.isAnimating {
-            self.startAnimation()
-        } else {
-            self.stopAnimation()
-            // Reset to static middle position
-            for bar in self.bars {
-                bar.frame.size.height = 8
-                bar.frame.origin.y = (bounds.height - 8) / 2
-            }
-        }
-    }
-
-    private func startAnimation() {
-        guard timer == nil else { return }
-
-        self.startTime = CACurrentMediaTime()
-
-        // Use Timer for 30fps animation - simpler and safer than CVDisplayLink
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.updateBars()
-            }
-        }
-        // Add to common run loop modes to ensure it runs during tracking/dragging
-        if let timer {
-            RunLoop.current.add(timer, forMode: .common)
-        }
-    }
-
-    private func stopAnimation() {
-        self.timer?.invalidate()
-        self.timer = nil
-    }
-
-    private func updateBars() {
-        guard self.isAnimating else { return }
-
-        let elapsed = CACurrentMediaTime() - self.startTime
-        let barHeights: [CGFloat] = [
-            4 + 8 * CGFloat(abs(sin(elapsed * 4))),
-            4 + 10 * CGFloat(abs(sin(elapsed * 3 + 1))),
-            4 + 6 * CGFloat(abs(sin(elapsed * 5 + 2))),
-        ]
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true) // Disable implicit animations
-        for (i, bar) in self.bars.enumerated() {
-            let height = min(barHeights[i], bounds.height)
-            bar.frame.size.height = height
-            bar.frame.origin.y = (bounds.height - height) / 2
-        }
-        CATransaction.commit()
-    }
-
-    deinit {
-        self.stopAnimation()
     }
 }

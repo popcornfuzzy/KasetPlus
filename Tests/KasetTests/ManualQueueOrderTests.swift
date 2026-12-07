@@ -5,7 +5,7 @@ import Testing
 /// The queue is two queues in one list, Spotify-style: the songs the playlist/album loaded, and the
 /// songs the reader added by hand. Hand-queued songs play first, in the order they were added, and the
 /// playlist resumes after them.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct ManualQueueOrderTests {
     var playerService: PlayerService

@@ -103,40 +103,6 @@ final class SearchViewModel {
         return self.client.hasMoreSearchResults
     }
 
-    /// Available filters.
-    enum SearchFilter: String, CaseIterable, Identifiable {
-        case all = "All"
-        case songs = "Songs"
-        case albums = "Albums"
-        case artists = "Artists"
-        case featuredPlaylists = "Featured playlists"
-        case communityPlaylists = "Community playlists"
-        case podcasts = "Podcasts"
-
-        var id: String {
-            rawValue
-        }
-
-        var displayName: String {
-            switch self {
-            case .all:
-                String(localized: "All")
-            case .songs:
-                String(localized: "Songs")
-            case .albums:
-                String(localized: "Albums")
-            case .artists:
-                String(localized: "Artists")
-            case .featuredPlaylists:
-                String(localized: "Featured playlists")
-            case .communityPlaylists:
-                String(localized: "Community playlists")
-            case .podcasts:
-                String(localized: "Podcasts")
-            }
-        }
-    }
-
     /// Filtered results based on selected filter.
     var filteredItems: [SearchResultItem] {
         switch self.selectedFilter {
@@ -293,23 +259,7 @@ final class SearchViewModel {
 
     /// Requests the results for one query and filter.
     private func results(for term: String, filter: SearchFilter) async throws -> SearchResponse {
-        // Use filtered search for specific filters to get more results
-        switch filter {
-        case .all:
-            try await self.client.search(query: term)
-        case .songs:
-            try await self.client.searchSongsWithPagination(query: term)
-        case .albums:
-            try await self.client.searchAlbums(query: term)
-        case .artists:
-            try await self.client.searchArtists(query: term)
-        case .featuredPlaylists:
-            try await self.client.searchFeaturedPlaylists(query: term)
-        case .communityPlaylists:
-            try await self.client.searchCommunityPlaylists(query: term)
-        case .podcasts:
-            try await self.client.searchPodcasts(query: term)
-        }
+        try await self.client.search(query: term, filter: filter)
     }
 
     /// Loads more search results via continuation.

@@ -6,7 +6,7 @@ import Testing
 /// view is squeezed below its minimum and the column's fixed width draws straight over it — the
 /// "content cropped behind the sidebar" bug. These are the invariants that stop that happening, tested
 /// as arithmetic so they cannot silently regress behind a layout change.
-@Suite(.tags(.model))
+@Suite
 struct NowPlayingSidebarColumnGeometryTests {
     /// The real window's numbers, so the tests fail if the app's own limits drift.
     private static let real = NowPlayingSidebarColumnGeometry(

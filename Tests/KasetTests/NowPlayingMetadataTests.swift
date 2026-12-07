@@ -4,7 +4,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for the media-session metadata pin that keeps the system's Now Playing panel on Kaset's track.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct NowPlayingMetadataTests {
     @Test("The panel describes the playing track, with its own artwork")

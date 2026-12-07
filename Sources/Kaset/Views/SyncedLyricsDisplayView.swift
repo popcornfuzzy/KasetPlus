@@ -1,5 +1,115 @@
 import SwiftUI
 
+// MARK: - LyricsSheetPalette
+
+/// The colours and metrics a lyric sheet is drawn with.
+///
+/// The panel, the Now Playing column and the fullscreen player draw *the same sheet* over different
+/// surfaces: the panel in the app's text colours at reading size, the player in white over artwork at
+/// twice the size. Everything else about the sheet — the display clock, the scroll and its resume, the
+/// emphasis falloff, the karaoke fill, the pause dots' timing — is one implementation, and before this
+/// the player had a second copy of all of it that differed only in these numbers.
+///
+/// So the numbers are the parameter. A palette cannot change when a row changes, only how it looks.
+@MainActor
+struct LyricsSheetPalette: Equatable {
+    /// The line being read, and its backing vocal.
+    var leadColor: Color = .primary
+    var backgroundVocalColor: Color = .secondary
+    /// The pause dots.
+    var dotColor: Color = .primary
+    /// The submitter credit at the foot of the sheet.
+    var creditColor: Color = .secondary
+
+    /// The size a line is drawn at, when the surface does not override it. The panel draws at reading
+    /// size and the player at twice that; the Now Playing column's lyric page passes its own
+    /// (`NowPlayingSidebarLayout.lyricsPageLineFontSize`), which is a size rather than a look.
+    var lineFontSize: CGFloat = SyncedLyricsDisplayView.defaultLineFontSize
+    /// The size the backing vocal is drawn at, from its line's own size: the panel keeps a fixed
+    /// couple of points under it (`scale` 1, `inset` -2), the player draws it at a fraction so a large
+    /// line's backing reads as accompaniment rather than as a second line (0.62, 0).
+    var backgroundFontScale: CGFloat = 1
+    var backgroundFontInset: CGFloat = -2
+    /// Wrapped text inside one line, and the gap between a line and its backing vocal.
+    var lineSpacing: CGFloat = 2
+    var stackingSpacing: CGFloat = 2
+    /// The gap between two lines of the sheet, and the air above and below one row.
+    var rowSpacing: CGFloat = 0
+    var rowVerticalPadding: CGFloat = 5
+    /// The space the sheet keeps above its first line and below its last, so the first and last line
+    /// of a song can both reach the middle.
+    var topSpacer: CGFloat = 60
+    var bottomSpacer: CGFloat = 120
+    /// The inset inside the sheet, on the leading edge and — for a duet, whose other singer is drawn
+    /// against the trailing one — on the trailing edge.
+    var horizontalPadding: CGFloat = 16
+    var trailingPadding: CGFloat = 0
+    /// The gap line's `♪`, for a silence too short to earn any pause dots.
+    var gapLineSpacing: CGFloat = 2
+
+    /// The pause dots: their size, the gap between them, how far a bouncing dot lifts, and the air
+    /// above and below the row.
+    var dotSize: CGFloat = 7
+    var dotSpacing: CGFloat = 5
+    var dotLift: CGFloat = 2.8
+    var dotsVerticalPadding: CGFloat = 7
+
+    /// How a row's content is aligned inside its own row: whether the backing vocal line sits on the
+    /// singer's edge with the lead (the player), or always starts at the leading edge (the panel, which
+    /// has done so since before the two sheets shared a row).
+    var alignsContentToSingerEdge: Bool = false
+    /// Whether a line is fixed to its measured height. The panel's sheet fixes it so a wrapped line
+    /// cannot be vertically squeezed; the player never did, and its rows are free to compress.
+    var fixesLineSize: Bool = true
+
+    /// How strongly a row away from the highlight recedes out of focus.
+    var surfaceBlur: CGFloat = 0
+    /// Whether pointing at a row lifts it a step back towards the highlight. The player has the room
+    /// and the pointer for it; the panel's sheet is read, not browsed.
+    var highlightsHoveredRows: Bool = false
+    /// Whether this sheet is the one that starts the lyrics poll when it appears. The panel is; the
+    /// fullscreen player manages the poll with the rest of its surfaces.
+    var startsLyricsPollOnAppear: Bool = true
+
+    /// The app's own sheet: the panel.
+    static let panel = LyricsSheetPalette()
+
+    /// The Now Playing column's lyric page: the panel's look, with no inset of its own. The page
+    /// insets the sheet itself (`NowPlayingSidebarLayout.lyricsPagePadding`), and a second inset here
+    /// padded every line twice.
+    static let lyricsPage = LyricsSheetPalette(horizontalPadding: 0)
+
+    /// The fullscreen player's sheet: white over artwork, at twice the size, with the rows receding
+    /// out of focus away from the line being sung.
+    static let fullscreen = LyricsSheetPalette(
+        leadColor: .white,
+        backgroundVocalColor: .white.opacity(0.55),
+        dotColor: .white,
+        creditColor: .white.opacity(0.55),
+        lineFontSize: 36,
+        backgroundFontScale: 0.62,
+        backgroundFontInset: 0,
+        lineSpacing: 2,
+        stackingSpacing: 6,
+        rowSpacing: 18,
+        rowVerticalPadding: 0,
+        topSpacer: 28,
+        bottomSpacer: 84,
+        horizontalPadding: 0,
+        trailingPadding: 16,
+        gapLineSpacing: 18,
+        dotSize: 13,
+        dotSpacing: 9,
+        dotLift: 5.2,
+        dotsVerticalPadding: 13,
+        alignsContentToSingerEdge: true,
+        fixesLineSize: false,
+        surfaceBlur: 1.3,
+        highlightsHoveredRows: true,
+        startsLyricsPollOnAppear: false
+    )
+}
+
 // MARK: - SyncedLyricsDisplayView
 
 struct SyncedLyricsDisplayView: View {
@@ -29,17 +139,14 @@ struct SyncedLyricsDisplayView: View {
     /// sheet is still driven programmatically (it keeps centering the current line), it just cannot
     /// be dragged by the reader.
     var allowsScrolling: Bool = true
-    /// The size the sheet's lines are drawn at.
+    /// A line size this surface draws at instead of its palette's.
     ///
-    /// The panel and the fullscreen player use the sheet's own size. The Now Playing sidebar's lyric
-    /// page draws them a little larger: the column is the only thing on screen while it is open, and
-    /// its lines have the width for it.
-    var lineFontSize: CGFloat = SyncedLyricsDisplayView.defaultLineFontSize
-    /// The inset inside the sheet, around its rows.
-    ///
-    /// A caller that already insets the sheet itself — the sidebar's lyric page does, with
-    /// `NowPlayingSidebarLayout.lyricsPagePadding` — hands this `0` rather than padding the text twice.
-    var horizontalPadding: CGFloat = 16
+    /// The palette carries the size for the panel (reading size) and the player (twice that). The Now
+    /// Playing column's lyric page draws them a little larger than the panel: the column is the only
+    /// thing on screen while it is open, and its lines have the width for it.
+    var lineFontSize: CGFloat?
+    /// The colours and metrics every part of the sheet is drawn with (see ``LyricsSheetPalette``).
+    var palette: LyricsSheetPalette = .panel
     let onSeek: (Int) -> Void
 
     /// A lyric line at the size the panel and the fullscreen player draw it.
@@ -90,6 +197,8 @@ struct SyncedLyricsDisplayView: View {
     /// Timer task to resume auto-scroll after user interaction.
     @State private var scrollResumeTask: Task<Void, Never>?
     @State private var resumeScrollGeneration = 0
+    /// The row the pointer is over, on a sheet whose palette highlights one.
+    @State private var hoveredLineId: UUID?
 
     /// How this row draws this frame: whether it runs on the display clock at all, and how often it
     /// may redraw. One decision, taken in one place (`KaraokeFrameBudget.plan`), because the two
@@ -136,8 +245,8 @@ struct SyncedLyricsDisplayView: View {
         isCovered: Bool = false,
         allowsScrolling: Bool = true,
         animationStyle: LyricsAnimationStyle? = nil,
-        lineFontSize: CGFloat = SyncedLyricsDisplayView.defaultLineFontSize,
-        horizontalPadding: CGFloat = 16,
+        lineFontSize: CGFloat? = nil,
+        palette: LyricsSheetPalette = .panel,
         onSeek: @escaping (Int) -> Void
     ) {
         self.lyrics = lyrics
@@ -148,7 +257,7 @@ struct SyncedLyricsDisplayView: View {
         self.isCovered = isCovered
         self.allowsScrolling = allowsScrolling
         self.lineFontSize = lineFontSize
-        self.horizontalPadding = horizontalPadding
+        self.palette = palette
         self.onSeek = onSeek
 
         let changes = KaraokeFillModel.lineChanges(in: lyrics)
@@ -168,80 +277,30 @@ struct SyncedLyricsDisplayView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    Spacer().frame(height: 60)
+                LazyVStack(alignment: .leading, spacing: self.palette.rowSpacing) {
+                    Spacer().frame(height: self.palette.topSpacer)
 
                     ForEach(Array(self.lyrics.lines.enumerated()), id: \.element.id) { index, line in
-                        let status = self.currentStatus(for: index)
-                        let plan = self.plan(forLineAt: index)
-                        // Anchored on the line the sheet has travelled to, not the one still being
-                        // sung: the scale-in belongs to the scroll, the brightness waits for the
-                        // first word, and the row being sung loses the full look as soon as the sheet
-                        // travels past it — its scale-back is the scroll's, not a second animation
-                        // arriving after the page has already moved (`LyricLineEmphasis.emphasis`).
-                        let resolvedEmphasis = LyricLineEmphasis.emphasis(
-                            forLineAt: index,
-                            status: status,
-                            focusIndex: self.scrollLineIndex ?? self.currentLineIndex
-                        )
-                        // Reduce Motion keeps the brightness and drops the travel.
-                        let lineEmphasis = self.reduceMotion ? resolvedEmphasis.settled : resolvedEmphasis
-                        // A line with nothing to sing is a pause, and a pause is the dots. The
-                        // test is the same one the dots themselves use, so the row that draws
-                        // them and the state they are drawn from cannot disagree.
-                        if self.lyrics.isPauseLine(at: index) {
-                            // When this silence began — asked of the line *above* it, and measured from
-                            // that line's own words — is settled once for the row, not once per frame:
-                            // only the dots' state is a function of the display position.
-                            let interlude = self.lyrics.pauseInterlude(forLineAt: index)
-                            KaraokeTimeSource(
-                                line: line,
-                                status: status,
-                                isLive: plan.isLive,
-                                clock: self.clock,
-                                minimumFrameInterval: plan.minimumInterval
-                            ) { displayTimeMs in
-                                SyncedPauseDotsLineView(
-                                    dots: SyncedLyrics.PauseDots(interlude: interlude, at: Int(displayTimeMs)),
-                                    status: status,
-                                    lineEmphasis: lineEmphasis,
-                                    isTrailingAligned: self.lyrics.isTrailingAligned(at: index),
-                                    onTap: { self.onSeek(line.timeInMs) }
-                                )
-                            }
-                            .id(line.id)
-                        } else {
-                            SyncedLineView(
-                                line: line,
-                                lineIndex: index,
-                                isTrailingAligned: self.lyrics.isTrailingAligned(at: index),
-                                status: status,
-                                lineEmphasis: lineEmphasis,
-                                isLive: plan.isLive,
-                                clock: self.clock,
-                                layoutCache: self.layoutCache,
-                                minimumFrameInterval: plan.minimumInterval,
-                                emphasis: self.karaokeEmphasis,
-                                style: self.animationStyle ?? self.settings.lyricsAnimationStyle,
-                                richTiming: self.richTiming,
-                                fontSize: self.lineFontSize,
-                                onTap: { self.onSeek(line.timeInMs) }
-                            )
-                            .id(line.id)
-                        }
+                        self.row(at: index, line: line)
                     }
 
                     // The submitter credit belongs to the lyrics, not to the panel:
                     // it sits at the end of the sheet, out of the way until read to
                     // the bottom.
                     if let attribution = self.lyrics.attribution, attribution.hasSubmitter {
-                        LyricsSubmitterCredit(attribution: attribution)
+                        LyricsSubmitterCredit(attribution: attribution, color: self.palette.creditColor)
                             .padding(.top, 28)
                     }
 
-                    Spacer().frame(height: 120)
+                    Spacer().frame(height: self.palette.bottomSpacer)
                 }
-                .padding(.horizontal, self.horizontalPadding)
+                .padding(.horizontal, self.palette.horizontalPadding)
+                // A margin on the trailing edge only, because that is the edge a duet's other singer
+                // is drawn against: the sheet runs to the surface's right edge, so a right-aligned
+                // line would otherwise end exactly on it.
+                .padding(.trailing, self.palette.trailingPadding)
+                // A pointed-at row lifts into place rather than snapping there.
+                .animation(.easeOut(duration: 0.16), value: self.hoveredLineId)
             }
             .scrollIndicators(.hidden)
             .scrollDisabled(!self.allowsScrolling)
@@ -309,8 +368,10 @@ struct SyncedLyricsDisplayView: View {
                 self.receiveClockSample(timeMs: self.currentTimeMs, isPlaying: self.isPlaying)
                 self.syncCurrentLine(at: Double(self.currentTimeMs), proxy: proxy, animate: false)
                 self.armNextChange(using: proxy)
-                SingletonPlayerWebView.shared.startLyricsPoll()
-                SingletonPlayerWebView.shared.sendCurrentLyricsTime()
+                if self.palette.startsLyricsPollOnAppear {
+                    SingletonPlayerWebView.shared.startLyricsPoll()
+                    SingletonPlayerWebView.shared.sendCurrentLyricsTime()
+                }
             }
             .task {
                 await self.settleScroll(using: proxy)
@@ -318,8 +379,92 @@ struct SyncedLyricsDisplayView: View {
             .onDisappear {
                 self.scrollResumeTask?.cancel()
                 self.wakeUp.cancel()
+                self.hoveredLineId = nil
             }
         }
+    }
+
+    /// One line of the sheet. A method rather than a closure so the type checker has a body
+    /// small enough to solve; it reads the same values either way.
+    @ViewBuilder
+    private func row(at index: Int, line: SyncedLyricLine) -> some View {
+    let status = self.currentStatus(for: index)
+    let plan = self.plan(forLineAt: index)
+    // A line is drawn against the edge its singer has; a row with nothing to
+    // sing follows the line above it (`SyncedLyrics.isTrailingAligned(at:)`).
+    let isTrailingAligned = self.lyrics.isTrailingAligned(at: index)
+    let alignment: Alignment = isTrailingAligned ? .trailing : .leading
+    let seek: () -> Void = { self.onSeek(line.timeInMs) }
+    // Anchored on the line the sheet has travelled to, not the one still being
+    // sung: the scale-in belongs to the scroll, the brightness waits for the
+    // first word, and the row being sung loses the full look as soon as the sheet
+    // travels past it — its scale-back is the scroll's, not a second animation
+    // arriving after the page has already moved (`LyricLineEmphasis.emphasis`).
+    let resolvedEmphasis = LyricLineEmphasis.emphasis(
+        forLineAt: index,
+        status: status,
+        focusIndex: self.scrollLineIndex ?? self.currentLineIndex,
+        surfaceBlur: self.palette.surfaceBlur,
+        isHovered: self.hoveredLineId == line.id
+    )
+    // Reduce Motion keeps the brightness and drops the travel.
+    let lineEmphasis = self.reduceMotion ? resolvedEmphasis.settled : resolvedEmphasis
+    // A line with nothing to sing is a pause, and a pause is the dots. The
+    // test is the same one the dots themselves use, so the row that draws
+    // them and the state they are drawn from cannot disagree.
+    if self.lyrics.isPauseLine(at: index) {
+        // When this silence began — asked of the line *above* it, and measured from
+        // that line's own words — is settled once for the row, not once per frame:
+        // only the dots' state is a function of the display position.
+        let interlude = self.lyrics.pauseInterlude(forLineAt: index)
+        KaraokeTimeSource(
+            line: line,
+            status: status,
+            isLive: plan.isLive,
+            clock: self.clock,
+            minimumFrameInterval: plan.minimumInterval
+        ) { displayTimeMs in
+            SyncedPauseDotsLineView(
+                dots: SyncedLyrics.PauseDots(interlude: interlude, at: Int(displayTimeMs)),
+                status: status,
+                lineEmphasis: lineEmphasis,
+                isTrailingAligned: isTrailingAligned,
+                palette: self.palette,
+                onTap: seek
+            )
+        }
+        .frame(maxWidth: .infinity, alignment: alignment)
+        .onHover { isHovered in self.hover(line.id, isHovered: isHovered, status: status) }
+        .id(line.id)
+    } else {
+        SyncedLineView(
+            line: line,
+            lineIndex: index,
+            isTrailingAligned: isTrailingAligned,
+            status: status,
+            lineEmphasis: lineEmphasis,
+            isLive: plan.isLive,
+            clock: self.clock,
+            layoutCache: self.layoutCache,
+            minimumFrameInterval: plan.minimumInterval,
+            emphasis: self.karaokeEmphasis,
+            style: self.animationStyle ?? self.settings.lyricsAnimationStyle,
+            richTiming: self.richTiming,
+                                            fontSize: self.lineFontSize ?? self.palette.lineFontSize,
+            palette: self.palette,
+            onTap: seek
+        )
+        .frame(maxWidth: .infinity, alignment: alignment)
+        .onHover { isHovered in self.hover(line.id, isHovered: isHovered, status: status) }
+        .id(line.id)
+    }
+    }
+
+    /// The pointer entering or leaving a row. Only a palette that highlights hovered rows records it,
+    /// and never for the row being sung, which already has the full look.
+    private func hover(_ lineId: UUID, isHovered: Bool, status: SyncedLyrics.LineStatus) {
+        guard self.palette.highlightsHoveredRows, status != .current else { return }
+        self.hoveredLineId = isHovered ? lineId : nil
     }
 
     private func receiveClockSample(timeMs: Int, isPlaying: Bool) {
@@ -761,16 +906,18 @@ struct SyncedPauseDotsLineView: View {
     /// them (`SyncedLyrics.isTrailingAligned(at:)`): an interlude inside the other singer's
     /// section is a pause in *their* part, and the dots are drawn where their lines are.
     var isTrailingAligned: Bool = false
+    /// The surface's colours and dot metrics (see ``LyricsSheetPalette``).
+    var palette: LyricsSheetPalette = .panel
     let onTap: () -> Void
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: self.palette.dotSpacing) {
             ForEach(0 ..< 3, id: \.self) { dotIndex in
                 self.dotView(for: self.status(of: dotIndex))
             }
         }
         .frame(maxWidth: .infinity, alignment: self.isTrailingAligned ? .trailing : .leading)
-        .padding(.vertical, 7)
+        .padding(.vertical, self.palette.dotsVerticalPadding)
         .opacity(self.lineEmphasis.opacity)
         .scaleEffect(
             self.lineEmphasis.scale,
@@ -791,10 +938,10 @@ struct SyncedPauseDotsLineView: View {
         // own: the row is already redrawing per frame while it is the one being sung, and
         // two clocks on one row are two chances to disagree about when that is.
         Circle()
-            .fill(Color.primary)
-            .frame(width: 7, height: 7)
+            .fill(self.palette.dotColor)
+            .frame(width: self.palette.dotSize, height: self.palette.dotSize)
             .opacity(self.dotOpacity(for: dotStatus))
-            .offset(y: dotStatus == .active ? -2.8 * self.dots.lift : 0)
+            .offset(y: dotStatus == .active ? -self.palette.dotLift * self.dots.lift : 0)
     }
 
     private func status(of index: Int) -> SyncedLyrics.PauseDotStatus {
@@ -841,6 +988,8 @@ struct SyncedLineView: View {
     /// The size this row draws at; the sheet passes the size its caller asked for. The layout cache is
     /// keyed by it, so a row measured at one size is never drawn at another.
     var fontSize: CGFloat = SyncedLyricsDisplayView.defaultLineFontSize
+    /// The surface's colours and metrics (see ``LyricsSheetPalette``).
+    var palette: LyricsSheetPalette = .panel
     let onTap: () -> Void
 
     var body: some View {
@@ -849,7 +998,10 @@ struct SyncedLineView: View {
         // measured at its own smaller size and cached under its own key, so the two
         // layouts of one row never evict each other.
         let layout = self.layoutCache.layout(for: self.line, fontSize: self.fontSize)
-        let backgroundLayout = self.layoutCache.backgroundLayout(for: self.line, fontSize: self.fontSize - 2)
+        let backgroundLayout = self.layoutCache.backgroundLayout(
+            for: self.line,
+            fontSize: (self.fontSize * self.palette.backgroundFontScale) + self.palette.backgroundFontInset
+        )
 
         return KaraokeTimeSource(
             line: self.line,
@@ -867,7 +1019,9 @@ struct SyncedLineView: View {
         // from its own side rather than sliding across the panel.
         .scaleEffect(self.lineEmphasis.scale, anchor: self.alignment == .trailing ? .trailing : .leading)
         .offset(y: self.lineEmphasis.drift)
-        .padding(.vertical, 5)
+        // Distant lines recede out of focus on a surface that asks for it (`surfaceBlur`).
+        .blur(radius: self.lineEmphasis.blur)
+        .padding(.vertical, self.palette.rowVerticalPadding)
         // Keyed to the resolved emphasis rather than to the status, so the row moves both when it
         // takes or gives the baton and when the highlight moves anywhere else in the column. Never
         // conditional: a line change is the panel's most visible motion — see the panel's
@@ -892,23 +1046,27 @@ struct SyncedLineView: View {
             // A short instrumental gap that is not long enough for the pause dots.
             Text("♪")
                 .font(.system(size: self.fontSize, weight: .bold))
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineSpacing(self.palette.gapLineSpacing)
+                .foregroundStyle(self.palette.leadColor)
+                .fixedSize(horizontal: false, vertical: self.palette.fixesLineSize)
         } else {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(
+                alignment: self.palette.alignsContentToSingerEdge && self.isTrailingAligned ? .trailing : .leading,
+                spacing: self.palette.stackingSpacing
+            ) {
                 if hasLead {
                     KaraokeLyricsLineView(
                         layout: layout,
                         displayTimeMs: displayTimeMs,
-                        color: .primary,
+                        color: self.palette.leadColor,
                         emphasis: self.emphasis,
-                        lineSpacing: 2,
+                        lineSpacing: self.palette.lineSpacing,
                         style: self.style,
                         isSettled: self.status == .previous,
                         richTiming: self.richTiming,
                         isTrailingAligned: self.isTrailingAligned
                     )
-                    .fixedSize(horizontal: false, vertical: true)
+                    .fixedSize(horizontal: false, vertical: self.palette.fixesLineSize)
                 }
                 if let backgroundLayout {
                     // The backing vocal is driven by the same display clock position as the
@@ -919,15 +1077,15 @@ struct SyncedLineView: View {
                     KaraokeLyricsLineView(
                         layout: backgroundLayout,
                         displayTimeMs: displayTimeMs,
-                        color: .secondary,
+                        color: self.palette.backgroundVocalColor,
                         emphasis: self.emphasis,
-                        lineSpacing: 2,
+                        lineSpacing: self.palette.lineSpacing,
                         style: self.style,
                         isSettled: self.status == .previous,
                         richTiming: self.richTiming,
                         isTrailingAligned: self.isTrailingAligned
                     )
-                    .fixedSize(horizontal: false, vertical: true)
+                    .fixedSize(horizontal: false, vertical: self.palette.fixesLineSize)
                 }
             }
         }

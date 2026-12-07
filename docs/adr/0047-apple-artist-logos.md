@@ -61,6 +61,6 @@ The lookup runs in `.task(id: detail.id)` on the header, so leaving the page can
 - The feature depends on Apple's page markup, which is not a published API. Parsing is guarded so a
   change degrades to "no logo"; it can never break the artist page.
 - No credentials are involved: both the iTunes API and the artist page are public, so nothing has to be
-  discovered at runtime (unlike the Apple Music canvas token in ADR-0013).
+  discovered at runtime (unlike the Apple Music canvas token in ADR-0063).
 - The header gains one network lookup per artist visit (cached per process), and one more for the album
   check; both are skipped when the setting is off or the page has no catalogue titles.

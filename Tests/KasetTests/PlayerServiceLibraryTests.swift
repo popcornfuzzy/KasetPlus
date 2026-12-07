@@ -11,7 +11,7 @@ import Testing
 /// these tests failed in CI on exactly that: the 200 ms sleep came and went before
 /// the rating request was sent. Waits that assert something *did not* happen still
 /// use a sleep, because there is no event to wait for.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct PlayerServiceLibraryTests {
     var playerService: PlayerService

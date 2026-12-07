@@ -7,6 +7,11 @@ import Observation
 final class SettingsManager {
     static let shared = SettingsManager()
 
+    /// Where the settings are written. Production uses the app's own defaults; a test passes a
+    /// suite of its own, so two tests can hold different settings at the same time instead of
+    /// rewriting the process's.
+    private let defaults: UserDefaults
+
     // MARK: - Settings Keys
 
     private enum Keys {
@@ -142,32 +147,32 @@ final class SettingsManager {
     /// Whether to show system notifications when the track changes.
     var showNowPlayingNotifications: Bool {
         didSet {
-            UserDefaults.standard.set(self.showNowPlayingNotifications, forKey: Keys.showNowPlayingNotifications)
+            self.defaults.set(self.showNowPlayingNotifications, forKey: Keys.showNowPlayingNotifications)
         }
     }
 
     /// The default page to show when the app launches.
     var defaultLaunchPage: LaunchPage {
         didSet {
-            UserDefaults.standard.set(self.defaultLaunchPage.rawValue, forKey: Keys.defaultLaunchPage)
+            self.defaults.set(self.defaultLaunchPage.rawValue, forKey: Keys.defaultLaunchPage)
         }
     }
 
     /// Whether haptic feedback is enabled.
     var hapticFeedbackEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(self.hapticFeedbackEnabled, forKey: Keys.hapticFeedbackEnabled)
+            self.defaults.set(self.hapticFeedbackEnabled, forKey: Keys.hapticFeedbackEnabled)
         }
     }
 
     /// Whether to remember shuffle/repeat settings across app restarts.
     var rememberPlaybackSettings: Bool {
         didSet {
-            UserDefaults.standard.set(self.rememberPlaybackSettings, forKey: Keys.rememberPlaybackSettings)
+            self.defaults.set(self.rememberPlaybackSettings, forKey: Keys.rememberPlaybackSettings)
             // Clear stale values when setting is disabled to prevent unexpected restoration
             if !self.rememberPlaybackSettings {
-                UserDefaults.standard.removeObject(forKey: "playerShuffleEnabled")
-                UserDefaults.standard.removeObject(forKey: "playerRepeatMode")
+                self.defaults.removeObject(forKey: "playerShuffleEnabled")
+                self.defaults.removeObject(forKey: "playerRepeatMode")
             }
         }
     }
@@ -175,14 +180,14 @@ final class SettingsManager {
     /// Which buttons to show in the Now Playing widget: skip forward/backward or next/previous track.
     var mediaControlStyle: MediaControlStyle {
         didSet {
-            UserDefaults.standard.set(self.mediaControlStyle.rawValue, forKey: Keys.mediaControlStyle)
+            self.defaults.set(self.mediaControlStyle.rawValue, forKey: Keys.mediaControlStyle)
         }
     }
 
     /// Per-service enabled flags stored as a dictionary.
     private var enabledServices: [String: Bool] {
         didSet {
-            UserDefaults.standard.set(self.enabledServices, forKey: Keys.enabledServices)
+            self.defaults.set(self.enabledServices, forKey: Keys.enabledServices)
         }
     }
 
@@ -211,14 +216,14 @@ final class SettingsManager {
     /// Percentage of track duration required before scrobbling (0.0–1.0).
     var scrobblePercentThreshold: Double {
         didSet {
-            UserDefaults.standard.set(self.scrobblePercentThreshold, forKey: Keys.scrobblePercentThreshold)
+            self.defaults.set(self.scrobblePercentThreshold, forKey: Keys.scrobblePercentThreshold)
         }
     }
 
     /// Minimum seconds of play time before scrobbling (overrides percentage for long tracks).
     var scrobbleMinSeconds: TimeInterval {
         didSet {
-            UserDefaults.standard.set(self.scrobbleMinSeconds, forKey: Keys.scrobbleMinSeconds)
+            self.defaults.set(self.scrobbleMinSeconds, forKey: Keys.scrobbleMinSeconds)
         }
     }
 
@@ -226,7 +231,7 @@ final class SettingsManager {
     /// Off by default: the card says what the reader is listening to, which is theirs to publish.
     var discordRichPresenceEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(self.discordRichPresenceEnabled, forKey: Keys.discordRichPresenceEnabled)
+            self.defaults.set(self.discordRichPresenceEnabled, forKey: Keys.discordRichPresenceEnabled)
         }
     }
 
@@ -236,7 +241,7 @@ final class SettingsManager {
     /// Priority order of the lyrics providers, highest first.
     private(set) var lyricsProviderOrder: [LyricsProviderID] {
         didSet {
-            UserDefaults.standard.set(self.lyricsProviderOrder.map(\.rawValue), forKey: Keys.lyricsProviderOrder)
+            self.defaults.set(self.lyricsProviderOrder.map(\.rawValue), forKey: Keys.lyricsProviderOrder)
         }
     }
 
@@ -244,7 +249,7 @@ final class SettingsManager {
     /// re-enabling a provider restores it to its previous priority.
     private(set) var disabledLyricsProviders: Set<LyricsProviderID> {
         didSet {
-            UserDefaults.standard.set(self.disabledLyricsProviders.map(\.rawValue), forKey: Keys.lyricsDisabledProviders)
+            self.defaults.set(self.disabledLyricsProviders.map(\.rawValue), forKey: Keys.lyricsDisabledProviders)
         }
     }
 
@@ -273,16 +278,6 @@ final class SettingsManager {
         } else {
             self.disabledLyricsProviders.insert(id)
         }
-    }
-
-    /// Reorders the provider list, e.g. from a drag operation. Mirrors SwiftUI's
-    /// `move(fromOffsets:toOffset:)` semantics without importing SwiftUI here.
-    func moveLyricsProviders(fromOffsets source: IndexSet, toOffset destination: Int) {
-        self.lyricsProviderOrder = Self.reorderedLyricsProviders(
-            self.lyricsProviderOrder,
-            from: source,
-            to: destination
-        )
     }
 
     nonisolated static func reorderedLyricsProviders(
@@ -336,14 +331,14 @@ final class SettingsManager {
     /// Whether synced lyrics are preferred.
     var syncedLyricsEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(self.syncedLyricsEnabled, forKey: Keys.syncedLyricsEnabled)
+            self.defaults.set(self.syncedLyricsEnabled, forKey: Keys.syncedLyricsEnabled)
         }
     }
 
     /// How word-by-word lyrics animate as they are sung.
     var lyricsAnimationStyle: LyricsAnimationStyle {
         didSet {
-            UserDefaults.standard.set(self.lyricsAnimationStyle.rawValue, forKey: Keys.lyricsAnimationStyle)
+            self.defaults.set(self.lyricsAnimationStyle.rawValue, forKey: Keys.lyricsAnimationStyle)
         }
     }
 
@@ -354,7 +349,7 @@ final class SettingsManager {
     /// emphasis. The amount is Better Lyrics' own and is not a setting.
     var lyricsWordSlideEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(self.lyricsWordSlideEnabled, forKey: Keys.lyricsWordSlideEnabled)
+            self.defaults.set(self.lyricsWordSlideEnabled, forKey: Keys.lyricsWordSlideEnabled)
         }
     }
 
@@ -371,21 +366,21 @@ final class SettingsManager {
     /// Whether conservative ad blocking hooks are enabled.
     var safeAdBlockingEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(self.safeAdBlockingEnabled, forKey: Keys.safeAdBlockingEnabled)
+            self.defaults.set(self.safeAdBlockingEnabled, forKey: Keys.safeAdBlockingEnabled)
         }
     }
 
     /// Whether animated album canvases are shown in the fullscreen now-playing view.
     var animatedCanvasEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(self.animatedCanvasEnabled, forKey: Keys.animatedCanvasEnabled)
+            self.defaults.set(self.animatedCanvasEnabled, forKey: Keys.animatedCanvasEnabled)
         }
     }
 
     /// Whether artist pages draw the artist's wordmark logo from Apple Music when it has one.
     var artistLogosEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(self.artistLogosEnabled, forKey: Keys.artistLogosEnabled)
+            self.defaults.set(self.artistLogosEnabled, forKey: Keys.artistLogosEnabled)
         }
     }
 
@@ -394,7 +389,7 @@ final class SettingsManager {
     /// the classic Lyrics and Queue panels.
     var nowPlayingSidebarEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(self.nowPlayingSidebarEnabled, forKey: Keys.nowPlayingSidebarEnabled)
+            self.defaults.set(self.nowPlayingSidebarEnabled, forKey: Keys.nowPlayingSidebarEnabled)
         }
     }
 
@@ -402,7 +397,7 @@ final class SettingsManager {
     /// width back next launch. Stored unclamped; the layout clamps it to its own limits on read.
     var nowPlayingSidebarWidth: Double {
         didSet {
-            UserDefaults.standard.set(self.nowPlayingSidebarWidth, forKey: Keys.nowPlayingSidebarWidth)
+            self.defaults.set(self.nowPlayingSidebarWidth, forKey: Keys.nowPlayingSidebarWidth)
         }
     }
 
@@ -410,35 +405,38 @@ final class SettingsManager {
     /// kept for the sidebar video.
     var preferAudioVersionsEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(self.preferAudioVersionsEnabled, forKey: Keys.preferAudioVersionsEnabled)
+            self.defaults.set(self.preferAudioVersionsEnabled, forKey: Keys.preferAudioVersionsEnabled)
         }
     }
 
     // MARK: - Initialization
 
-    private init() {
+    /// - Parameter defaults: the store to read and write. The app's own by default; the keys are the
+    ///   same whichever store it is, so an existing installation's settings are untouched.
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         // Load persisted settings or use defaults
-        self.showNowPlayingNotifications = UserDefaults.standard.object(forKey: Keys.showNowPlayingNotifications) as? Bool ?? true
-        self.hapticFeedbackEnabled = UserDefaults.standard.object(forKey: Keys.hapticFeedbackEnabled) as? Bool ?? true
-        self.rememberPlaybackSettings = UserDefaults.standard.object(forKey: Keys.rememberPlaybackSettings) as? Bool ?? false
+        self.showNowPlayingNotifications = self.defaults.object(forKey: Keys.showNowPlayingNotifications) as? Bool ?? true
+        self.hapticFeedbackEnabled = self.defaults.object(forKey: Keys.hapticFeedbackEnabled) as? Bool ?? true
+        self.rememberPlaybackSettings = self.defaults.object(forKey: Keys.rememberPlaybackSettings) as? Bool ?? false
 
         // Load per-service enabled flags, migrating from legacy lastFMEnabled if needed
-        if let stored = UserDefaults.standard.dictionary(forKey: Keys.enabledServices) as? [String: Bool] {
+        if let stored = self.defaults.dictionary(forKey: Keys.enabledServices) as? [String: Bool] {
             self.enabledServices = stored
-        } else if let legacyEnabled = UserDefaults.standard.object(forKey: Keys.lastFMEnabled) as? Bool {
+        } else if let legacyEnabled = self.defaults.object(forKey: Keys.lastFMEnabled) as? Bool {
             // Migrate from single-service flag to dictionary
             self.enabledServices = ["Last.fm": legacyEnabled]
         } else {
             self.enabledServices = [:]
         }
-        self.scrobblePercentThreshold = UserDefaults.standard.object(forKey: Keys.scrobblePercentThreshold) as? Double ?? 0.5
-        self.scrobbleMinSeconds = UserDefaults.standard.object(forKey: Keys.scrobbleMinSeconds) as? Double ?? 240
-        self.discordRichPresenceEnabled = UserDefaults.standard.object(forKey: Keys.discordRichPresenceEnabled) as? Bool ?? false
-        self.syncedLyricsEnabled = UserDefaults.standard.object(forKey: Keys.syncedLyricsEnabled) as? Bool ?? true
-        self.lyricsAnimationStyle = UserDefaults.standard.string(forKey: Keys.lyricsAnimationStyle)
+        self.scrobblePercentThreshold = self.defaults.object(forKey: Keys.scrobblePercentThreshold) as? Double ?? 0.5
+        self.scrobbleMinSeconds = self.defaults.object(forKey: Keys.scrobbleMinSeconds) as? Double ?? 240
+        self.discordRichPresenceEnabled = self.defaults.object(forKey: Keys.discordRichPresenceEnabled) as? Bool ?? false
+        self.syncedLyricsEnabled = self.defaults.object(forKey: Keys.syncedLyricsEnabled) as? Bool ?? true
+        self.lyricsAnimationStyle = self.defaults.string(forKey: Keys.lyricsAnimationStyle)
             .flatMap(LyricsAnimationStyle.init(rawValue:)) ?? .standard
-        self.lyricsWordSlideEnabled = UserDefaults.standard.object(forKey: Keys.lyricsWordSlideEnabled) as? Bool ?? false
-        if let storedOrder = UserDefaults.standard.stringArray(forKey: Keys.lyricsProviderOrder) {
+        self.lyricsWordSlideEnabled = self.defaults.object(forKey: Keys.lyricsWordSlideEnabled) as? Bool ?? false
+        if let storedOrder = self.defaults.stringArray(forKey: Keys.lyricsProviderOrder) {
             let storedIDs = storedOrder.compactMap(LyricsProviderID.init(rawValue:))
             // Append providers added since the order was saved so new sources
             // become available without a migration.
@@ -448,25 +446,25 @@ final class SettingsManager {
             self.lyricsProviderOrder = Self.defaultLyricsProviderOrder
         }
 
-        if let storedDisabled = UserDefaults.standard.stringArray(forKey: Keys.lyricsDisabledProviders) {
+        if let storedDisabled = self.defaults.stringArray(forKey: Keys.lyricsDisabledProviders) {
             self.disabledLyricsProviders = Set(storedDisabled.compactMap(LyricsProviderID.init(rawValue:)))
         } else {
             // Migrate the legacy single-choice preset into the per-provider model.
             self.disabledLyricsProviders = Self.disabledProvidersForLegacyChoice(
-                UserDefaults.standard.string(forKey: Keys.lyricsProvider)
+                self.defaults.string(forKey: Keys.lyricsProvider)
             )
         }
-        self.safeAdBlockingEnabled = UserDefaults.standard.object(forKey: Keys.safeAdBlockingEnabled) as? Bool ?? true
-        self.animatedCanvasEnabled = UserDefaults.standard.object(forKey: Keys.animatedCanvasEnabled) as? Bool ?? true
-        self.artistLogosEnabled = UserDefaults.standard.object(forKey: Keys.artistLogosEnabled) as? Bool ?? true
+        self.safeAdBlockingEnabled = self.defaults.object(forKey: Keys.safeAdBlockingEnabled) as? Bool ?? true
+        self.animatedCanvasEnabled = self.defaults.object(forKey: Keys.animatedCanvasEnabled) as? Bool ?? true
+        self.artistLogosEnabled = self.defaults.object(forKey: Keys.artistLogosEnabled) as? Bool ?? true
         // Default on: the sidebar is the app's right-sidebar design out of the box. A reader who
         // prefers the classic lyrics/queue panels opts out and gets a stored `false` back.
-        self.nowPlayingSidebarEnabled = UserDefaults.standard.object(forKey: Keys.nowPlayingSidebarEnabled) as? Bool ?? true
+        self.nowPlayingSidebarEnabled = self.defaults.object(forKey: Keys.nowPlayingSidebarEnabled) as? Bool ?? true
 
-        self.nowPlayingSidebarWidth = UserDefaults.standard.object(forKey: Keys.nowPlayingSidebarWidth) as? Double ?? 380
-        self.preferAudioVersionsEnabled = UserDefaults.standard.object(forKey: Keys.preferAudioVersionsEnabled) as? Bool ?? true
+        self.nowPlayingSidebarWidth = self.defaults.object(forKey: Keys.nowPlayingSidebarWidth) as? Double ?? 380
+        self.preferAudioVersionsEnabled = self.defaults.object(forKey: Keys.preferAudioVersionsEnabled) as? Bool ?? true
 
-        if let rawValue = UserDefaults.standard.string(forKey: Keys.mediaControlStyle),
+        if let rawValue = self.defaults.string(forKey: Keys.mediaControlStyle),
            let style = MediaControlStyle(rawValue: rawValue)
         {
             self.mediaControlStyle = style
@@ -474,7 +472,7 @@ final class SettingsManager {
             self.mediaControlStyle = .nextPreviousTrack
         }
 
-        if let rawValue = UserDefaults.standard.string(forKey: Keys.defaultLaunchPage),
+        if let rawValue = self.defaults.string(forKey: Keys.defaultLaunchPage),
            let page = LaunchPage(rawValue: rawValue)
         {
             self.defaultLaunchPage = page
@@ -483,11 +481,11 @@ final class SettingsManager {
         }
 
         // Persist migration from legacy lastFMEnabled key (must run after all properties initialized)
-        if UserDefaults.standard.object(forKey: Keys.enabledServices) == nil,
-           UserDefaults.standard.object(forKey: Keys.lastFMEnabled) != nil
+        if self.defaults.object(forKey: Keys.enabledServices) == nil,
+           self.defaults.object(forKey: Keys.lastFMEnabled) != nil
         {
-            UserDefaults.standard.set(self.enabledServices, forKey: Keys.enabledServices)
-            UserDefaults.standard.removeObject(forKey: Keys.lastFMEnabled)
+            self.defaults.set(self.enabledServices, forKey: Keys.enabledServices)
+            self.defaults.removeObject(forKey: Keys.lastFMEnabled)
         }
     }
 

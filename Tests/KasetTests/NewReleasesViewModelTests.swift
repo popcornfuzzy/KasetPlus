@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Kaset
 
-@Suite(.serialized, .tags(.viewModel), .timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct NewReleasesViewModelTests {
     var mockClient: MockYTMusicClient
@@ -155,5 +155,34 @@ struct NewReleasesViewModelTests {
     @Test("Client is exposed for navigation")
     func clientIsExposed() {
         #expect(self.viewModel.client is MockYTMusicClient)
+    }
+}
+
+
+/// The page belongs to the account it was requested for: a load already in flight when the account
+/// changes must not paint the previous channel's feed.
+@Suite(.serialized, .timeLimit(.minutes(1)))
+@MainActor
+struct NewReleasesViewModelAccountSwitchTests {
+    @Test("Activate discards a feed requested for the previous account")
+    func activateDiscardsInFlightLoad() async {
+        let mockClient = MockYTMusicClient()
+        let viewModel = NewReleasesViewModel(client: mockClient)
+        mockClient.newReleasesResponse = HomeResponse(sections: [TestFixtures.makeHomeSection(title: "Previous channel")])
+        mockClient.newReleasesResponseDelay = .milliseconds(200)
+
+        let staleLoad = Task { await viewModel.load() }
+        // Wait for the first request to be in flight — the mock counts it before its delay.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while mockClient.getNewReleasesCallCount == 0, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+
+        mockClient.newReleasesResponse = HomeResponse(sections: [TestFixtures.makeHomeSection(title: "Current channel")])
+        await viewModel.activate(accountID: "account-b")
+        await staleLoad.value
+
+        #expect(viewModel.sections.map(\.title) == ["Current channel"])
+        #expect(viewModel.loadingState == .loaded)
     }
 }

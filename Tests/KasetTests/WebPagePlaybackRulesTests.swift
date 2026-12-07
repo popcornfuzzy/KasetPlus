@@ -4,7 +4,7 @@ import Testing
 
 /// The rules behind Kaset's in-page track changes: what the page is asked, and what Kaset concludes
 /// when the page turns out to be playing something else.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct WebPagePlaybackRulesTests {
     private func song(_ videoId: String) -> Song {

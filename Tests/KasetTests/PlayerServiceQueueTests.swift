@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for PlayerService queue operations, undo/redo, and metadata enrichment.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct PlayerServiceQueueTests {
     var playerService: PlayerService
@@ -615,36 +615,68 @@ struct PlayerServiceQueueTests {
         #expect(self.mockClient.getSongCalled == true)
     }
 
-    // MARK: - Queue Display Mode Tests
+    // MARK: - Enrichment on Mutation
 
-    @Test("Toggle queue display mode switches between popup and side panel")
-    func toggleQueueDisplayMode() {
-        // Arrange
-        let initialMode = self.playerService.queueDisplayMode
-
-        // Act
-        self.playerService.toggleQueueDisplayMode()
-
-        // Assert
-        #expect(self.playerService.queueDisplayMode != initialMode)
-
-        // Act again
-        self.playerService.toggleQueueDisplayMode()
-
-        // Assert - Back to original
-        #expect(self.playerService.queueDisplayMode == initialMode)
+    private func incompleteSong(_ index: Int) -> Song {
+        Song(id: "incomplete-\(index)", title: "Loading...", artists: [], videoId: "incomplete-\(index)")
     }
 
-    @Test("Queue display mode persists to UserDefaults")
-    func queueDisplayModePersistence() {
-        // Arrange
-        self.playerService.queueDisplayMode = .popup
+    private func completeSong(_ index: Int) -> Song {
+        Song(
+            id: "complete-\(index)",
+            title: "Song \(index)",
+            artists: [Artist(id: "UC\(index)", name: "Artist \(index)")],
+            duration: 200,
+            thumbnailURL: URL(string: "https://example.com/\(index).jpg"),
+            videoId: "complete-\(index)"
+        )
+    }
 
-        // Act
-        self.playerService.toggleQueueDisplayMode()
+    @Test("A queue change enriches only the rows that are missing metadata")
+    func queueChangeEnrichesOnlyIncompleteRows() async {
+        self.playerService.queue = [self.completeSong(0), self.completeSong(1), self.incompleteSong(2)]
 
-        // Assert
-        let savedMode = UserDefaults.standard.string(forKey: "kaset.queue.displayMode")
-        #expect(savedMode == QueueDisplayMode.sidepanel.rawValue)
+        for _ in 0 ..< 100 where self.mockClient.getSongVideoIds.isEmpty {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        #expect(self.mockClient.getSongVideoIds == ["incomplete-2"])
+    }
+
+    @Test("A restore fills playhead-first and stops at the per-change cap")
+    func restoreEnrichesNearPlayheadWithinCap() async {
+        self.playerService.queue = (0 ..< 20).map { self.incompleteSong($0) }
+        self.playerService.currentIndex = 15
+
+        for _ in 0 ..< 200 where self.mockClient.getSongVideoIds.count < PlayerService.enrichmentBatchLimit {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        // The first change enriches the rows nearest the playhead, and no more than the cap.
+        let firstPass = Array(self.mockClient.getSongVideoIds.prefix(PlayerService.enrichmentBatchLimit))
+        #expect(firstPass.count == PlayerService.enrichmentBatchLimit)
+        #expect(firstPass.first == "incomplete-15")
+        #expect(Set(firstPass) == Set([
+            "incomplete-15", "incomplete-14", "incomplete-16",
+            "incomplete-13", "incomplete-17", "incomplete-12",
+            "incomplete-18", "incomplete-11",
+        ]))
+    }
+
+    @Test("A row already asked about is never asked again")
+    func enrichedRowIsNotRefetched() async {
+        let song = self.incompleteSong(0)
+        self.playerService.queue = [song]
+
+        for _ in 0 ..< 100 where self.mockClient.getSongVideoIds.isEmpty {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(self.mockClient.getSongVideoIds == ["incomplete-0"])
+
+        // A later change re-examines the queue; the row is still incomplete, but it was already asked.
+        self.playerService.queue.append(self.completeSong(1))
+        try? await Task.sleep(for: .milliseconds(700))
+
+        #expect(self.mockClient.getSongVideoIds == ["incomplete-0"])
     }
 }

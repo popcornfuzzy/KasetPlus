@@ -18,7 +18,7 @@ import Testing
 /// red. The assertion is the difference between the two runs — with nothing selected the column holds no
 /// white at all, and with a row selected it holds exactly one white glyph.
 @MainActor
-@Suite(.tags(.model), .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
+@Suite(.enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct SidebarIconColourTests {
     /// Advances the run loop so the hosted list lays out and draws.
     private func pump(_ seconds: Double) {

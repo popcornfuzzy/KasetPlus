@@ -223,14 +223,7 @@ struct HistoryView: View {
             }
 
             if let album = song.album, album.hasNavigableId {
-                let playlist = Playlist(
-                    id: album.id,
-                    title: album.title,
-                    description: nil,
-                    thumbnailURL: album.thumbnailURL ?? song.thumbnailURL,
-                    trackCount: album.trackCount,
-                    author: album.artistsDisplay
-                )
+                let playlist = Playlist(album: album, thumbnailFallback: song.thumbnailURL)
                 NavigationLink(value: playlist) {
                     Label(String(localized: "Go to Album"), systemImage: "square.stack")
                 }

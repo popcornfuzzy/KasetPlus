@@ -5,7 +5,7 @@ import os
 /// Manages authentication state for YouTube Music.
 @MainActor
 @Observable
-final class AuthService: AuthServiceProtocol {
+final class AuthService {
     /// Authentication states.
     enum State: Equatable {
         case initializing

@@ -7,7 +7,7 @@ import Testing
 /// page being up and audio actually starting. These tests pin how those two turn into a drawing, the
 /// quantization that keeps the WebView's per-frame progress from redrawing the bar, and the rules
 /// that decide when the player layer is hosted and when the shell is loaded into it.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct PlayerBarLoadingTests {
     private var playerService: PlayerService
@@ -231,7 +231,7 @@ struct PlayerBarLoadingTests {
         .deletingLastPathComponent() // the file
         .deletingLastPathComponent() // KasetTests
         .deletingLastPathComponent() // Tests
-        .appending(path: "Sources/Kaset/Views/MiniPlayerWebView.swift")
+        .appending(path: "Sources/Kaset/Views/SingletonPlayerWebView.swift")
 
     // Source guards: an `@Observable` read from WebKit's own callbacks crashed the app in
     // `_AccessList.addAccess`, which no test that runs without launching it can reproduce.

@@ -43,7 +43,7 @@ struct EqualizerView: View {
 
 /// A single animated bar in the equalizer.
 @available(macOS 26.0, *)
-private struct EqualizerBar: View {
+struct EqualizerBar: View {
     let isAnimating: Bool
     let barIndex: Int
     let barWidth: CGFloat
@@ -51,12 +51,12 @@ private struct EqualizerBar: View {
     let color: Color
 
     /// Each bar has different timing for natural look.
-    private var animationDelay: Double {
+    var animationDelay: Double {
         Double(self.barIndex) * 0.15
     }
 
     /// Each bar has different duration for variety.
-    private var animationDuration: Double {
+    var animationDuration: Double {
         switch self.barIndex % 3 {
         case 0: 0.4
         case 1: 0.5
@@ -65,7 +65,7 @@ private struct EqualizerBar: View {
     }
 
     /// Height range for each bar varies.
-    private var minHeight: CGFloat {
+    var minHeight: CGFloat {
         switch self.barIndex % 3 {
         case 0: 0.15
         case 1: 0.2
@@ -73,7 +73,7 @@ private struct EqualizerBar: View {
         }
     }
 
-    private var maxHeight: CGFloat {
+    var maxHeight: CGFloat {
         switch self.barIndex % 3 {
         case 0: 0.9
         case 1: 1.0
@@ -142,17 +142,23 @@ struct NowPlayingIndicator: View {
     var isPlaying: Bool
     var size: CGFloat = 16
 
+    /// The equaliser drawn while playing. One construction, so the queue's row and a playlist row are
+    /// never given different bars, rates or colours — only a different slot to draw them in.
+    static var equalizer: EqualizerView {
+        EqualizerView(
+            isAnimating: true,
+            barCount: 3,
+            spacing: 2,
+            barWidth: 3,
+            cornerRadius: 1.5,
+            color: .red
+        )
+    }
+
     var body: some View {
         Group {
             if self.isPlaying {
-                EqualizerView(
-                    isAnimating: true,
-                    barCount: 3,
-                    spacing: 2,
-                    barWidth: 3,
-                    cornerRadius: 1.5,
-                    color: .red
-                )
+                Self.equalizer
             } else {
                 Image(systemName: "speaker.fill")
                     .font(.system(size: self.size * 0.7))

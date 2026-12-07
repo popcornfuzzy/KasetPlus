@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// ADTS headers that frame AAC access units for the Cast receiver.
-@Suite(.tags(.service))
+@Suite
 struct ADTSHeaderTests {
     // MARK: - Sampling Rate Mapping
 

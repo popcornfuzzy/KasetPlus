@@ -267,4 +267,31 @@ enum AccessibilityID {
         static let videoContent = "videoWindow.content"
     }
 
+    // MARK: - Sidebar Profile
+
+    enum SidebarProfile {
+        static let container = "sidebarProfile"
+        static let profileButton = "sidebarProfile.profileButton"
+        static let loadingState = "sidebarProfile.loading"
+        static let errorState = "sidebarProfile.error"
+        static let loggedOutState = "sidebarProfile.loggedOut"
+    }
+
+    // MARK: - Account Switcher
+
+    enum AccountSwitcher {
+        static let container = "accountSwitcher"
+        static let header = "accountSwitcher.header"
+        static let accountsList = "accountSwitcher.accountsList"
+
+        static func accountRow(index: Int) -> String {
+            "accountSwitcher.account.\(index)"
+        }
+    }
+
+    // MARK: - Toast
+
+    enum Toast {
+        static let container = "toast.container"
+    }
 }

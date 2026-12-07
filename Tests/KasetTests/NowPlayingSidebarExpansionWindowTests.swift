@@ -8,7 +8,7 @@ import Testing
 /// numbers that decide it: where its edges are at each point of the move, that the card's rounding is
 /// gone by the end, and that the spring's overshoot cannot grow the window past the column — a window
 /// wider than its surface is a page drawn outside the column.
-@Suite("The card window growing into the Now Playing column", .tags(.model))
+@Suite("The card window growing into the Now Playing column")
 struct NowPlayingSidebarExpansionWindowTests {
     /// The column's surface, as the window's shape receives it.
     private static let surface = CGRect(x: 0, y: 0, width: 380, height: 760)

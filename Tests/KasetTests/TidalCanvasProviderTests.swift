@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Kaset
 
-@Suite(.tags(.service))
+@Suite
 struct TidalCanvasProviderTests {
     // MARK: - Video URL formatting
 

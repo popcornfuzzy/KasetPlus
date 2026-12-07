@@ -73,7 +73,7 @@ actor ArtistLogoCache {
     /// slashes in it must not be able to escape the directory.
     private func fileURL(for artistId: String) -> URL {
         let digest = SHA256.hash(data: Data(artistId.utf8))
-        let name = digest.map { String(format: "%02x", $0) }.joined()
+        let name = digest.hexEncodedString
         return self.directory.appendingPathComponent(name)
     }
 }

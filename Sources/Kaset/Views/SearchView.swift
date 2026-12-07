@@ -244,14 +244,14 @@ struct SearchView: View {
     private var filterChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(SearchViewModel.SearchFilter.allCases) { filter in
+                ForEach(SearchFilter.allCases) { filter in
                     self.filterChip(filter)
                 }
             }
         }
     }
 
-    private func filterChip(_ filter: SearchViewModel.SearchFilter) -> some View {
+    private func filterChip(_ filter: SearchFilter) -> some View {
         Button {
             withAnimation(AppAnimation.spring) {
                 self.viewModel.selectedFilter = filter
@@ -443,14 +443,7 @@ struct SearchView: View {
             self.navigationPath.append(playlist)
         case let .album(album):
             self.navigationPath.append(
-                Playlist(
-                    id: album.id,
-                    title: album.title,
-                    description: nil,
-                    thumbnailURL: album.thumbnailURL,
-                    trackCount: album.trackCount,
-                    author: album.artistsDisplay
-                )
+                Playlist(album: album)
             )
         }
     }
@@ -706,14 +699,7 @@ struct SearchView: View {
 
         // Go to Album - show if album has valid browse ID
         if let album = song.album, album.hasNavigableId {
-            let playlist = Playlist(
-                id: album.id,
-                title: album.title,
-                description: nil,
-                thumbnailURL: album.thumbnailURL ?? song.thumbnailURL,
-                trackCount: album.trackCount,
-                author: album.artistsDisplay
-            )
+            let playlist = Playlist(album: album, thumbnailFallback: song.thumbnailURL)
             NavigationLink(value: playlist) {
                 Label("Go to Album", systemImage: "square.stack")
             }
@@ -723,14 +709,7 @@ struct SearchView: View {
     @ViewBuilder
     private func albumContextMenu(_ album: Album) -> some View {
         Button {
-            let playlist = Playlist(
-                id: album.id,
-                title: album.title,
-                description: nil,
-                thumbnailURL: album.thumbnailURL,
-                trackCount: album.trackCount,
-                author: album.artistsDisplay
-            )
+            let playlist = Playlist(album: album)
             self.navigationPath.append(playlist)
         } label: {
             Label("View Album", systemImage: "square.stack")
@@ -950,14 +929,7 @@ struct SearchView: View {
             self.navigationPath.append(artist)
         case let .album(album):
             // Navigate as playlist for now
-            let playlist = Playlist(
-                id: album.id,
-                title: album.title,
-                description: nil,
-                thumbnailURL: album.thumbnailURL,
-                trackCount: album.trackCount,
-                author: album.artistsDisplay
-            )
+            let playlist = Playlist(album: album)
             self.navigationPath.append(playlist)
         case let .playlist(playlist):
             self.navigationPath.append(playlist)

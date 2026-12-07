@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for LyricsParser.
-@Suite(.tags(.parser))
+@Suite
 struct LyricsParserTests {
     // MARK: - Extract Lyrics Browse ID Tests
 

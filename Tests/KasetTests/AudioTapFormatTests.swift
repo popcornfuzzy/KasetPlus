@@ -4,7 +4,7 @@ import Testing
 @testable import Kaset
 
 /// How a captured Core Audio stream maps onto an `AudioBufferList`.
-@Suite(.tags(.service))
+@Suite
 struct AudioTapFormatTests {
     // MARK: - Layout
 

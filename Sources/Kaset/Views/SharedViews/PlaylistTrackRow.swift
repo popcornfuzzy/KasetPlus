@@ -17,6 +17,9 @@ struct PlaylistTrackRow: View, Equatable {
     /// it keeps the cache from decoding a 320×320 bitmap for a 40×40 slot.
     static let thumbnailSize = CGSize(width: 40, height: 40)
 
+    /// The side of the square the shared now-playing indicator is drawn at in this column.
+    static let nowPlayingIndicatorSize: CGFloat = 14
+
     /// Horizontal inset applied to the row's *content*. The row itself and its highlight span the
     /// full width of the list — see `body`.
     static let contentInset: CGFloat = 24
@@ -196,7 +199,9 @@ struct PlaylistTrackRow: View, Equatable {
             // Now playing indicator or index
             Group {
                 if self.isCurrentTrack {
-                    NowPlayingIndicator(isPlaying: self.isPlaying, size: 14)
+                    // The app's one now-playing indicator — the queue row draws this same view, at
+                    // its own slot's size — in the size this column has always had.
+                    NowPlayingIndicator(isPlaying: self.isPlaying, size: Self.nowPlayingIndicatorSize)
                 } else if self.showsIndex {
                     Text("\(self.index + 1)")
                         .font(.system(size: 14))
@@ -336,14 +341,7 @@ struct PlaylistTrackMenuContent: View {
         }
 
         if let album = self.song.album, album.hasNavigableId {
-            let playlist = Playlist(
-                id: album.id,
-                title: album.title,
-                description: nil,
-                thumbnailURL: album.thumbnailURL ?? self.song.thumbnailURL,
-                trackCount: album.trackCount,
-                author: album.artistsDisplay
-            )
+            let playlist = Playlist(album: album, thumbnailFallback: self.song.thumbnailURL)
             NavigationLink(value: playlist) {
                 Label("Go to Album", systemImage: "square.stack")
             }

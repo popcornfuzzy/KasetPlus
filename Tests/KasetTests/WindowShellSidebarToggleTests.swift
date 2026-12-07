@@ -15,7 +15,7 @@ import Testing
 /// run while a synchronous test spins `RunLoop.current` — a run-loop harness tests a shell that never
 /// installs its toolbar and never applies a state change.
 @MainActor
-@Suite(.tags(.model), .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
+@Suite(.enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct WindowShellSidebarToggleTests {
     /// What the shell reports back to the app, recorded and — like `MainWindow` — fed back as app state.
     @MainActor

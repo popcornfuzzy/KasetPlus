@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Kaset
 
-@Suite(.tags(.service), .serialized)
+@Suite(.serialized)
 struct PaxsenixProviderSelectionTests {
     @Test("parse keeps a line-synced TTML result instead of downgrading to plain")
     func lineSyncedSurvivesPlain() {

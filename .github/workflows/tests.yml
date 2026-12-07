@@ -12,6 +12,7 @@ on:
       - "Package.swift"
       - "Sources/**"
       - "Tests/**"
+      - "Scripts/**"
       - ".github/workflows/tests.yml"
   pull_request:
     branches: [main]
@@ -20,19 +21,22 @@ on:
       - "Package.swift"
       - "Sources/**"
       - "Tests/**"
+      - "Scripts/**"
       - ".github/workflows/tests.yml"
   schedule:
-    # The integration suites are excluded from the stable unit-test run (see
+    # The integration suites are excluded from the unit run (see
     # docs/testing.md); this nightly run is what exercises them.
     - cron: "0 4 * * *"
   workflow_dispatch:
 
 jobs:
-  macos_unit_tests:
-    name: macOS Unit Tests
+  macos_tests:
+    name: macOS Tests
     # The nightly schedule exists to exercise the integration suites below.
     if: github.event_name != 'schedule'
-    timeout-minutes: 20
+    # Unit tests and the UI-test app build compile the same module graph, so they
+    # share one job and one checkout: a second job paid for a second cold compile.
+    timeout-minutes: 45
     runs-on: macos-26
     steps:
       - name: Checkout code
@@ -44,89 +48,27 @@ jobs:
       - name: Show Swift version
         run: swift --version
 
-      - name: Clear SPM artifacts cache
-        run: rm -rf ~/Library/Caches/org.swift.swiftpm/artifacts
-
-      # The suite is written for serial execution: suites share @MainActor
-      # singletons (SongLikeStatusManager's cache and rating knobs) that their
-      # setups clear, and several tests wait on fixed sleeps. Run in parallel
-      # and one suite's setup lands inside another's awaits, which is how this
-      # job used to fail on tests that pass in isolation.
-      # The environment-dependent suites are excluded: MusicIntentIntegrationTests
-      # because its Apple Intelligence output is non-deterministic (the
-      # integration job below runs it), CanvasVideoViewTests because it needs
-      # real AVFoundation playback, and KaraokeLyricsPerformanceTests because a
-      # frame's cost is the machine's rather than the app's (also run below).
-      # docs/testing.md documents all of them as never gating a merge or a
-      # release. A single retry absorbs a residual timing flake on a busy
-      # runner; a real failure still fails both attempts.
-      - name: Run unit tests
-        run: |
-          set -uo pipefail
-          SKIP="KasetUITests|MusicIntentIntegrationTests|CanvasVideoViewTests|KaraokeLyricsPerformanceTests"
-          for attempt in 1 2; do
-            echo "::group::swift test (attempt $attempt of 2)"
-            if swift test -q --no-parallel --skip "$SKIP"; then
-              echo "::endgroup::"
-              exit 0
-            fi
-            echo "::endgroup::"
-            if [ "$attempt" -eq 1 ]; then
-              echo "::warning::Unit tests failed on the first attempt; retrying once."
-            fi
-          done
-          echo "::error::Unit tests failed on both attempts."
-          exit 1
-
-  macos_integration_tests:
-    name: macOS Integration Tests
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    timeout-minutes: 30
-    runs-on: macos-26
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4
-
-      - name: Select Xcode version
-        run: sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
-
-      - name: Show Swift version
-        run: swift --version
-
-      - name: Clear SPM artifacts cache
-        run: rm -rf ~/Library/Caches/org.swift.swiftpm/artifacts
-
-      # LLM output is non-deterministic, so these are never a merge gate: they
-      # run nightly and on demand, and may need a re-run. See docs/testing.md.
+      # The compiler's output is the expensive part of a run, and it depends only on
+      # Package.resolved and the toolchain, so it survives between runs.
       #
-      # KASET_INTEGRATION_TESTS is what asks for the suite: it costs ~66s of
-      # on-device model calls, so a plain `swift test` skips it
-      # (IntegrationTestGate) and this job has to opt in.
-      - name: Run integration tests
-        run: 'KASET_INTEGRATION_TESTS=1 swift test -q --no-parallel --filter "MusicIntentIntegrationTests"'
-
-      # A frame's cost is the machine's, so this is not a merge gate either: run
-      # nightly on an idle runner, where an absolute budget means something.
-      - name: Run karaoke frame budget
-        run: 'KASET_INTEGRATION_TESTS=1 swift test -q --no-parallel --filter "KaraokeLyricsPerformanceTests"'
-
-  macos_ui_tests:
-    name: macOS UI Tests
-    if: github.event_name != 'schedule'
-    timeout-minutes: 30
-    runs-on: macos-26
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4
-
-      - name: Select Xcode version
-        run: sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
-
-      - name: Show Xcode version
-        run: xcodebuild -version
+      # The SPM *artifact* cache is still cleared below: a stale artifact failed to
+      # apply as a delta and aborted the host app (#119). `.build` is a different
+      # directory, so caching it does not bring that back.
+      - name: Cache SwiftPM build products
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: ${{ runner.os }}-xcode26.2-spm-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode26.2-spm-
 
       - name: Clear SPM artifacts cache
         run: rm -rf ~/Library/Caches/org.swift.swiftpm/artifacts
+
+      # The skip list, the retry and the reason for both live in Scripts/test.sh, so
+      # the release workflow runs the same suite with the same exclusions.
+      - name: Run unit tests
+        run: Scripts/test.sh
 
       - name: Build app bundle for UI tests
         env:
@@ -159,3 +101,80 @@ jobs:
           name: macOS-UITestResults
           path: ./build/*.xcresult
           retention-days: 7
+
+  macos_integration_tests:
+    name: macOS Integration Tests
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 30
+    runs-on: macos-26
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4
+
+      - name: Select Xcode version
+        run: sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+
+      - name: Show Swift version
+        run: swift --version
+
+      - name: Cache SwiftPM build products
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: ${{ runner.os }}-xcode26.2-spm-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode26.2-spm-
+
+      - name: Clear SPM artifacts cache
+        run: rm -rf ~/Library/Caches/org.swift.swiftpm/artifacts
+
+      # LLM output is non-deterministic, so these are never a merge gate: they
+      # run nightly and on demand, and may need a re-run. See docs/testing.md.
+      #
+      # KASET_INTEGRATION_TESTS is what asks for the suite: it costs ~66s of
+      # on-device model calls, so a plain `swift test` skips it
+      # (IntegrationTestGate) and this job has to opt in.
+      - name: Run integration tests
+        run: 'KASET_INTEGRATION_TESTS=1 swift test -q --filter "MusicIntentIntegrationTests"'
+
+      # A frame's cost is the machine's, so this is not a merge gate either: run
+      # nightly on an idle runner, where an absolute budget means something.
+      - name: Run karaoke frame budget
+        run: 'KASET_INTEGRATION_TESTS=1 swift test -q --filter "KaraokeLyricsPerformanceTests"'
+
+  # The window-hosting suites put a real window on screen, so they are never part of a
+  # merge gate: nightly and on demand only. See docs/testing.md.
+  #
+  # KASET_WINDOW_TESTS is what asks for them (WindowTestGate); with it set, the ordinary
+  # run picks every gated suite up, so a suite added later cannot be forgotten here.
+  macos_window_tests:
+    name: macOS Window Tests
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # A suite that hangs on a window that never appears would otherwise occupy a runner.
+    timeout-minutes: 30
+    runs-on: macos-26
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4
+
+      - name: Select Xcode version
+        run: sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+
+      - name: Show Swift version
+        run: swift --version
+
+      - name: Cache SwiftPM build products
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: ${{ runner.os }}-xcode26.2-spm-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode26.2-spm-
+
+      - name: Clear SPM artifacts cache
+        run: rm -rf ~/Library/Caches/org.swift.swiftpm/artifacts
+
+      - name: Run window suites
+        env:
+          KASET_WINDOW_TESTS: "1"
+        run: Scripts/test.sh

@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for fullscreen now-playing and related capability state.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct VideoSupportTests {
     var playerService: PlayerService

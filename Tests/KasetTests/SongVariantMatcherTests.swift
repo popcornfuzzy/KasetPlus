@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for `SongVariantMatcher`.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct SongVariantMatcherTests {
     private func makeSong(

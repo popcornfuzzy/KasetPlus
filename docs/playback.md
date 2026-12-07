@@ -62,13 +62,13 @@ This sets:
 - `pendingPlayVideoId` = video ID
 - playback kind (podcast classification) for transport and fullscreen presentation.
   Nothing auto-opens: the sidebar video only shows when the reader enables it and a video
-  is available (see [ADR-0032](adr/0032-sidebar-video-replaces-mini-player.md)).
+  is available (see [ADR-0065](adr/0065-sidebar-video-replaces-mini-player.md)).
 
 ### 2. WebView Loads
 
 `MainWindow` hosts the player layer for the whole signed-in session, not only while a video is
 pending, so the WebView exists — and is already showing the YouTube Music shell — before the first
-play ([ADR-0027](adr/0027-player-webview-preload-and-loading-strip.md)):
+play ([ADR-0064](adr/0064-player-webview-preload-and-loading-strip.md)):
 
 ```swift
 if PlayerWebViewPreload.shouldHostPlayerWebView(
@@ -544,7 +544,7 @@ Kaset treats its own queue as the source of truth whenever one exists:
 
 The Now Playing right sidebar shows the music video / video podcast in place of the
 artwork when the reader enables it and `hasVideoSurface` is true (see
-[ADR-0032](adr/0032-sidebar-video-replaces-mini-player.md)). The sidebar re-parents the
+[ADR-0065](adr/0065-sidebar-video-replaces-mini-player.md)). The sidebar re-parents the
 singleton WebView with the video-focused presentation; the main window keeps a hidden 1×1
 audio layer and stands down while the sidebar hosts the surface. Height follows the
 observed video ratio clamped to 0.75–2.4 within the artwork's 150–520pt bounds.

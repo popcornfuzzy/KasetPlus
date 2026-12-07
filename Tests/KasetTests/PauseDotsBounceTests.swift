@@ -14,7 +14,7 @@ import Testing
 /// The bounce is now a value of the interlude's own progress (see
 /// `SyncedLyrics.PauseInterlude.dotLift`), which makes every dot arrive at rest, leave at rest,
 /// and take a number of bounces chosen from the length of its turn.
-@Suite(.tags(.model))
+@Suite
 struct PauseDotsBounceTests {
     /// A pause of the given length, alone in its sheet, at 1000 ms.
     private func pause(durationMs: Int) -> SyncedLyrics {

@@ -51,7 +51,7 @@ struct LyricsCacheStore: Sendable {
 
     /// URL for a single song's cached lyrics file.
     func fileURL(for videoId: String) -> URL {
-        self.directoryURL.appendingPathComponent(Self.safeFileName(for: videoId) + ".json")
+        self.directoryURL.appendingPathComponent(videoId.sanitizedFileName + ".json")
     }
 
     /// Loads cached lyrics for a song, if a current valid file exists.
@@ -116,7 +116,7 @@ struct LyricsCacheStore: Sendable {
         ) else { return }
 
         for file in files where file.pathExtension == "json" {
-            if let keepVideoId, file.deletingPathExtension().lastPathComponent == Self.safeFileName(for: keepVideoId) {
+            if let keepVideoId, file.deletingPathExtension().lastPathComponent == keepVideoId.sanitizedFileName {
                 continue
             }
             try? FileManager.default.removeItem(at: file)
@@ -194,15 +194,6 @@ struct LyricsCacheStore: Sendable {
 
     // MARK: - Helpers
 
-    /// Sanitizes a video ID for use as a file name.
-    static func safeFileName(for videoId: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        let sanitized = videoId.unicodeScalars.map { scalar -> String in
-            allowed.contains(scalar) ? String(scalar) : "_"
-        }.joined()
-        return sanitized.isEmpty ? "unknown" : sanitized
-    }
-
     static func defaultDirectory() -> URL {
         Self.kasetApplicationSupportDirectory.appendingPathComponent("LyricsCache", isDirectory: true)
     }
@@ -212,23 +203,8 @@ struct LyricsCacheStore: Sendable {
     }
 
     /// Real `~/Library/Application Support/Kaset` directory.
-    ///
-    /// Resolved from the actual home directory (`getpwuid`) rather than
-    /// `.applicationSupportDirectory` because a sandboxed app gets redirected to
-    /// its container. The app sandbox grants access to this real path via a
-    /// home-relative temporary exception in `Kaset.entitlements`.
     private static var kasetApplicationSupportDirectory: URL {
-        let home = Self.realHomeDirectory() ?? FileManager.default.homeDirectoryForCurrentUser
-        return home.appendingPathComponent("Library/Application Support/Kaset", isDirectory: true)
-    }
-
-    /// Returns the user's real home directory even when running sandboxed
-    /// (`FileManager.homeDirectoryForCurrentUser` points at the container).
-    private static func realHomeDirectory() -> URL? {
-        guard let passwd = getpwuid(getuid()),
-              let home = passwd.pointee.pw_dir
-        else { return nil }
-        return URL(fileURLWithPath: String(cString: home), isDirectory: true)
+        AppDirectories.applicationSupport
     }
 }
 

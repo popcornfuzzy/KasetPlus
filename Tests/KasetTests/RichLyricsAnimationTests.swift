@@ -7,7 +7,7 @@ import Testing
 /// These are arithmetic, so they are asserted directly rather than through pixels: the look the
 /// pixels carry is `RichLyricsRenderTests`' business, and the timing it is built from is this
 /// suite's.
-@Suite(.tags(.model))
+@Suite
 struct RichLyricsAnimationTests {
     private static let timing = RichLyricsTiming.standard
 

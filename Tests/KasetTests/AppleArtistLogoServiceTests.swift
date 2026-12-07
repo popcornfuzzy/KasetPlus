@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for reading artist wordmarks out of an Apple Music artist page.
-@Suite("AppleArtistLogoService", .tags(.service))
+@Suite("AppleArtistLogoService")
 struct AppleArtistLogoServiceTests {
     /// A page shaped like Apple's: hydration JSON in a `serialized-server-data` script, with the header
     /// node carrying the logo (or `null` for artists without one).

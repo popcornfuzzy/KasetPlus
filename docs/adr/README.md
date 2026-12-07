@@ -47,7 +47,6 @@ What becomes easier or more difficult because of this change?
 | [0010](0010-airplay-fix.md) | Fix AirPlay for WebView-Based Playback | Superseded by ADR-0015 |
 | [0011](0011-scrobbling-support.md) | Scrobbling Support (Last.fm) | Accepted |
 | [0012](0012-synced-lyrics-architecture.md) | Synced Lyrics Provider Architecture | Accepted |
-| [0012](0012-localization-strategy.md) | Localization Strategy (String Catalogs) | Superseded by ADR-0016 |
 | [0013](0013-like-status-coalescing.md) | Coalesced, Cancellable Like/Dislike Rating Pipeline | Accepted |
 | [0014](0014-playlist-scroll-performance.md) | Playlist Scroll Performance | Accepted |
 | [0015](0015-chromecast-audio-casting.md) | Google Cast Support via Local Audio Streaming | Accepted |
@@ -66,8 +65,7 @@ What becomes easier or more difficult because of this change?
 | [0028](0028-song-video-variant-matching.md) | Song/Video Variant Matching | Accepted |
 | [0029](0029-now-playing-sidebar.md) | Now Playing Sidebar (Artwork-First Right Sidebar) | Accepted |
 | [0030](0030-appkit-window-shell.md) | AppKit Window Shell (Split View + App-Owned Toolbar) | Accepted |
-| [0031](0031-window-model-and-player-surface-ownership.md) | Window Model and Single-Owner Player Surface | Partially superseded by ADR-0032 |
-| [0032](0032-sidebar-video-replaces-mini-player.md) | Sidebar Video Replaces the Mini Player | Accepted |
+| [0031](0031-window-model-and-player-surface-ownership.md) | Window Model and Single-Owner Player Surface | Partially superseded by ADR-0065 |
 | [0032](0032-two-singer-lyrics.md) | Two Singers in Synced Lyrics (Opposite Turns) | Accepted |
 | [0033](0033-playlist-header-action-row.md) | Playlist/Album Header Action Row (Primary Actions + One Overflow Menu) | Accepted |
 | [0034](0034-shell-owned-window-title.md) | Shell-Owned Window Title (No `navigationTitle` in the Shell) | Accepted |
@@ -93,3 +91,10 @@ What becomes easier or more difficult because of this change?
 | [0057](0057-album-a-now-playing-track-opens.md) | The Album a Now-Playing Track Opens | Accepted |
 | [0058](0058-now-playing-overview-scrolls-over-its-cover.md) | The Now Playing Overview Scrolls Over Its Cover | Accepted |
 | [0059](0059-lyrics-match-identity.md) | A Lyrics Match Must Be the Same Recording | Accepted |
+
+| [0061](0061-localization-strategy.md) | Localization Strategy (String Catalogs) | Superseded by ADR-0016 |
+| [0062](0062-musixmatch-rich-sync-lyrics.md) | Musixmatch Rich-Sync Lyrics Provider | Accepted |
+| [0063](0063-album-canvas.md) | Album Canvas in Fullscreen Now Playing | Accepted |
+| [0064](0064-player-webview-preload-and-loading-strip.md) | Player WebView Preload and the Player Bar Loading Strip | Accepted |
+| [0065](0065-sidebar-video-replaces-mini-player.md) | Sidebar Video Replaces the Mini Player | Accepted |
+| [0066](0066-offscreen-app-harness.md) | The App as an Offscreen Value (`KasetHarness` and `--probe`) | Accepted |

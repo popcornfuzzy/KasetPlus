@@ -54,6 +54,9 @@ swift test -q --no-parallel --skip KasetUITests
 
 # Window-hosting suites put a real window on screen, so they are troubleshooting tools, not a gate
 KASET_WINDOW_TESTS=1 swift test --skip KasetUITests --filter "WindowToolbarTests|WindowShellDividerTests"
+# All of them, and what CI's macos_window_tests job runs (nightly and workflow_dispatch only;
+# never on a pull request or a push, and not part of branch protection)
+KASET_WINDOW_TESTS=1 Scripts/test.sh
 
 # The app's own window, offscreen (nothing appears): state, navigation, press, render, scenarios
 Scripts/kaset-probe.sh state
@@ -65,7 +68,7 @@ KASET_INTEGRATION_TESTS=1 swift test --skip KasetUITests --filter CanvasVideoVie
 KASET_INTEGRATION_TESTS=1 swift test --skip KasetUITests --filter KaraokeLyricsPerformanceTests
 ```
 
-**The full unit suite must finish within two minutes** (~105s for 2097 tests on a 10-core Mac, the three
+**The full unit suite must finish within two minutes** (~57s for 2461 tests on a 10-core Mac, the three
 opt-in machine suites skipped). Past that, a run is a test waiting on something it should have been told —
 a persisted setting, a real-world readiness timeout — not a slow machine. See
 [docs/testing.md](docs/testing.md#unit-tests). Run the affected suites while iterating; run the full

@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for the automix tuning row (`QueueTunerChip`) and re-tuning the queue.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct PlayerServiceQueueTunerTests {
     var playerService: PlayerService

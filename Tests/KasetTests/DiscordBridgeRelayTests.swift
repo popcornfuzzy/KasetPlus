@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import Kaset
 
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 struct DiscordBridgeRelayTests {
     // MARK: - Helpers
 

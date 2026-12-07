@@ -6,7 +6,7 @@ import Testing
 
 /// Coverage for the podcasts page's collection view: the snapshot it applies, and the cards fitting the
 /// slots its layout gives them.
-@Suite(.serialized, .tags(.viewModel))
+@Suite(.serialized)
 @MainActor
 struct PodcastFeedTests {
     private static func episode(id: String, title: String) -> PodcastEpisode {

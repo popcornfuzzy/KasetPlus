@@ -19,7 +19,7 @@ import Testing
 /// the first, the side panes had no range left at the window's own opening width, so their dividers were
 /// pinned and a drag collapsed the pane instead of resizing it.
 @MainActor
-@Suite(.tags(.model))
+@Suite
 struct WindowShellLayoutTests {
     /// The layout as the app states it.
     private var appLayout: WindowShellLayout {

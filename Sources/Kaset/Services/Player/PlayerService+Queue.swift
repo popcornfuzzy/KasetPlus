@@ -845,31 +845,45 @@ extension PlayerService {
 
     // MARK: - Queue Metadata Enrichment
 
-    /// Starts the background metadata enrichment service.
-    /// This periodically checks the queue for songs with incomplete metadata and fetches full details.
-    func startQueueEnrichmentService() {
-        // Cancel any existing task
-        enrichmentTask?.cancel()
+    /// How many rows one queue change may enrich.
+    ///
+    /// A 200-row restore is *one* change. Without a cap it would serialise 200 `getSong` calls — twenty
+    /// seconds of requests at the spacing below — before the reader had touched anything. The next
+    /// change carries on from where this one stopped, and the rows nearest the playhead are the ones
+    /// that get filled first.
+    static let enrichmentBatchLimit = 8
 
-        enrichmentTask = Task { [weak self] in
-            guard let self else { return }
-
-            while !Task.isCancelled {
-                // Wait 30 seconds between checks
-                try? await Task.sleep(for: .seconds(30))
-
-                guard !Task.isCancelled else { break }
-
-                // Perform enrichment
-                await self.enrichQueueMetadata()
+    /// Watches the queue and enriches what changed.
+    ///
+    /// This replaces a 30 s sweep of the whole queue: a queue that has not changed has nothing to
+    /// enrich, so a clock only ever re-asked the same questions. The observer re-arms itself after
+    /// every change and holds the player weakly, so it adds no task of its own to keep alive.
+    func observeQueueEnrichment() {
+        withObservationTracking {
+            _ = self.queue
+        } onChange: {
+            // Detached, like every other setting/state observation here: a `Task {}` would inherit the
+            // access list of the scope that wrote the queue (see `docs/common-bug-patterns.md`).
+            Task.detached { [weak self] in
+                await self?.queueChanged()
             }
         }
     }
 
-    /// Stops the background enrichment service.
-    func stopQueueEnrichmentService() {
-        enrichmentTask?.cancel()
-        enrichmentTask = nil
+    private func queueChanged() {
+        self.observeQueueEnrichment()
+        self.scheduleEnrichmentPass()
+    }
+
+    /// Coalesces a burst of changes into one bounded pass.
+    private func scheduleEnrichmentPass() {
+        self.enrichmentPass?.cancel()
+        self.enrichmentPass = Task { @MainActor [weak self] in
+            // A moment's quiet: adding a row usually touches the queue more than once.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self else { return }
+            await self.enrichQueueMetadata(limit: Self.enrichmentBatchLimit)
+        }
     }
 
     /// Identifies songs in the queue that need metadata enrichment.
@@ -896,34 +910,40 @@ extension PlayerService {
         return songsNeedingEnrichment
     }
 
-    /// Enriches queue metadata by fetching full song details for incomplete entries.
-    /// This updates the queue in-place and persists the enriched data.
-    func enrichQueueMetadata() async {
+    /// Enriches up to `limit` incomplete rows, nearest the playhead first.
+    ///
+    /// A row that has already been asked about is never asked again, whatever came back: a provider
+    /// that has no better metadata for a video would otherwise be asked for it on every change.
+    func enrichQueueMetadata(limit: Int = .max) async {
         guard let client = self.ytMusicClient else { return }
 
-        let songsToEnrich = self.identifySongsNeedingEnrichment()
+        let playhead = max(0, self.queueHighlightIndex ?? self.currentIndex)
+        let candidates = self.identifySongsNeedingEnrichment()
+            .filter { !self.enrichedVideoIds.contains($0.videoId) }
+            .sorted { abs($0.index - playhead) < abs($1.index - playhead) }
 
-        guard !songsToEnrich.isEmpty else { return }
+        guard !candidates.isEmpty else { return }
+        let batch = Array(candidates.prefix(limit))
+        self.logger.info("Enriching metadata for \(batch.count) of \(candidates.count) incomplete queue rows")
 
-        self.logger.info("Enriching metadata for \(songsToEnrich.count) songs in queue")
-
-        // Process in small batches to avoid overwhelming the API
-        // Process one song at a time to be gentle on the API
-        for (index, videoId) in songsToEnrich {
-            // Check if still needed (song might have been removed)
+        // Process in small batches to avoid overwhelming the API; one song at a time to be gentle.
+        for (index, videoId) in batch {
+            // Check if still needed (song might have been removed or replaced)
             guard index < queue.count, queue[index].videoId == videoId else { continue }
 
             do {
                 let enrichedSong = try await client.getSong(videoId: videoId)
+                // Only a row that was actually asked about is settled. A failed fetch stays
+                // eligible, so a transient error is retried by a later pass rather than leaving the
+                // row "Loading..." for the session.
+                self.enrichedVideoIds.insert(videoId)
 
-                // Update the queue in-place
                 if index < queue.count, queue[index].videoId == videoId {
                     queue[index] = enrichedSong
                     self.logger.debug("Enriched song \(index): '\(enrichedSong.title)' - artists: \(enrichedSong.artistsDisplay)")
                 }
 
-                // Small delay between requests to be API-friendly
-                if songsToEnrich.count > 1 {
+                if batch.count > 1 {
                     try? await Task.sleep(for: .milliseconds(100))
                 }
             } catch {
@@ -931,8 +951,6 @@ extension PlayerService {
             }
         }
 
-        // Save the enriched queue to persistence
         self.saveQueueForPersistence()
-        self.logger.info("Queue metadata enrichment complete, saved to persistence")
     }
 }

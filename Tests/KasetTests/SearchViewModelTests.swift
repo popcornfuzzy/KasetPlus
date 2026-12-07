@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for SearchViewModel using mock client.
-@Suite(.serialized, .tags(.viewModel), .timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct SearchViewModelTests {
     var mockClient: MockYTMusicClient
@@ -80,13 +80,13 @@ struct SearchViewModelTests {
 
     @Test("Podcast filter is available")
     func podcastFilterIsAvailable() {
-        let filters = SearchViewModel.SearchFilter.allCases
+        let filters = SearchFilter.allCases
         #expect(filters.contains(.podcasts))
     }
 
     @Test("Podcast filter has correct raw value")
     func podcastFilterRawValue() {
-        #expect(SearchViewModel.SearchFilter.podcasts.rawValue == "Podcasts")
+        #expect(SearchFilter.podcasts.rawValue == "Podcasts")
     }
 
     @Test("Selected filter defaults to all")

@@ -5,7 +5,7 @@ import Testing
 
 // MARK: - PodcastVideoPreferencesTests
 
-@Suite(.tags(.service))
+@Suite
 @MainActor
 struct PodcastVideoPreferencesTests {
     @Test("the video can be switched off and on again")
@@ -33,7 +33,7 @@ struct PodcastVideoPreferencesTests {
 
 // MARK: - FullscreenPodcastPresentationTests
 
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct FullscreenPodcastPresentationTests {
     init() {
@@ -106,7 +106,7 @@ struct FullscreenPodcastPresentationTests {
 /// arithmetic at the window it is most often opened in — the 2558×1401 usable area of a 5K display —
 /// and at the sizes around it, so the columns cannot drift back into a capped strip in the middle of
 /// a large window, nor push the transport row off a short one.
-@Suite(.tags(.model))
+@Suite
 struct FullscreenPodcastGeometryTests {
     /// The app's recommended window, and the one the report is about.
     private static let recommended = FullscreenPodcastGeometry(

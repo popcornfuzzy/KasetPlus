@@ -8,7 +8,7 @@ import Testing
 /// The karaoke highlight is driven by a 10 Hz WebView poll, so the clock's job is to
 /// make that stream look continuous: advance every frame, absorb sample jitter by
 /// changing speed instead of jumping, snap on seeks, and freeze when paused.
-@Suite(.tags(.model))
+@Suite
 struct LyricsPlaybackClockTests {
     private static let start = Date(timeIntervalSinceReferenceDate: 1000)
 
@@ -165,7 +165,7 @@ struct LyricsPlaybackClockTests {
 
 /// Word timings are onsets: the fill has to lead each onset slightly, land before the
 /// next one, and — for lyrics no provider word-timed — still sweep the line.
-@Suite(.tags(.model))
+@Suite
 struct KaraokeFillModelTests {
     private static func wordTimedLine() -> SyncedLyricLine {
         SyncedLyricLine(
@@ -859,7 +859,7 @@ struct KaraokeFillModelTests {
 
 /// A word's fill window is split between its characters, and that split is what makes the
 /// emphasis a wave travelling through the word instead of one lift of the whole word.
-@Suite(.tags(.model))
+@Suite
 struct KaraokeCharacterTests {
     /// One word-timed word and its characters, with the widths the renderer would have measured.
     private static func word(text: String, widths: [CGFloat]) -> (KaraokeWord, [KaraokeCharacter]) {
@@ -1027,7 +1027,7 @@ struct KaraokeCharacterTests {
 /// the panel it was in. These hold the split that gives it somewhere to break — the unit's own
 /// words, each carrying its slice of the unit's fill window, so the row wraps and the karaoke edge
 /// still sweeps the unit in one continuous pass.
-@Suite(.tags(.model))
+@Suite
 struct KaraokeFragmentTests {
     /// One word-timed unit, as the provider handed it over.
     private static func unit(text: String) -> KaraokeWord {

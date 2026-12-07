@@ -27,8 +27,6 @@ struct FullscreenNowPlayingView: View {
     /// wide window; past this the sheet would put a handful of words on a very long line.
     private static let maxLyricsWidth: CGFloat = 720
 
-    @State private var lastLoadedIdentity: String?
-    @State private var lastLoadedSignature: String?
     @State private var loadTask: Task<Void, Never>?
     @State private var isLoadingFallback = false
     @State private var seekValue: Double = 0
@@ -583,6 +581,41 @@ struct FullscreenNowPlayingView: View {
 
     private var lyricsFadeMask: some View { LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: 0.92), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
 
+    // MARK: - Lyrics Loading
+
+    /// The search state lives in `SyncedLyricsService` (`LyricsSearchCoordinator`), so this surface and
+    /// the other two ask the same question — has this entry been searched, with these words? — and get
+    /// the same answer. The task is still this surface's: leaving the player cancels this search and no
+    /// one else's.
+    private func startLyricsLoad(for videoId: String?, forceRefresh: Bool = false) {
+        guard let task = self.syncedLyricsService.search.searchTask(
+            for: videoId,
+            player: self.playerService,
+            forceRefresh: forceRefresh
+        ) else {
+            // Nothing to search: drop the task still waiting for the previous track.
+            if videoId == nil {
+                self.loadTask?.cancel()
+                self.loadTask = nil
+            }
+            return
+        }
+        self.loadTask?.cancel()
+        self.loadTask = task
+    }
+
+    private func retryLyricsLoadIfMetadataImproved() {
+        guard let task = self.syncedLyricsService.search.retryTaskIfMetadataImproved(
+            player: self.playerService
+        ) else { return }
+        self.loadTask?.cancel()
+        self.loadTask = task
+    }
+
+    private func loadLyricsWhenReady(for videoId: String) async {
+        await self.syncedLyricsService.search.loadWhenReady(for: videoId, player: self.playerService)
+    }
+
     private func emptyLyricsState(icon: String, title: String, message: String) -> some View {
         VStack(spacing: 10) { Image(systemName: icon).font(.system(size: 34)).foregroundStyle(.white.opacity(0.7)); Text(title).font(.headline).foregroundStyle(.white.opacity(0.9)); Text(message).font(.subheadline).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center).padding(.horizontal, 20) }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -745,73 +778,6 @@ struct FullscreenNowPlayingView: View {
         }
     }
 
-    /// Starts (or restarts) the lyric lookup for a track, cancelling any lookup still waiting for the
-    /// previous track's metadata so a stale result can never land in the panel.
-    @MainActor
-    private func startLyricsLoad(for videoId: String?, forceRefresh: Bool = false) {
-        guard let videoId else {
-            self.loadTask?.cancel()
-            self.loadTask = nil
-            return
-        }
-        // A new song, a refined metadata signature, or an explicit refresh all warrant a rerun; the
-        // song that is already singing its lyrics does not — including when the page switches between
-        // the song and its video, which changes the title and duration but not the song (see
-        // `LyricsLoadDecision`). Deciding that *before* cancelling matters: these callers are
-        // `onChange`s that fire while a search is still in flight (playback starting, the title
-        // settling), and cancelling one of those left the track with no search at all until a refresh.
-        let identity = self.playerService.lyricsEntryId(for: videoId)
-        guard LyricsLoadDecision.shouldSearch(
-            videoId: identity,
-            lastSearchedVideoId: self.lastLoadedIdentity,
-            signature: self.lyricsSignature(for: videoId),
-            lastSearchedSignature: self.lastLoadedSignature,
-            hasDisplayedLyrics: self.hasDisplayedLyrics(for: identity),
-            isSearching: self.syncedLyricsService.isLoading && self.lastLoadedIdentity == identity,
-            forceRefresh: forceRefresh
-        ) else { return }
-
-        self.loadTask?.cancel()
-        self.loadTask = Task { await self.loadLyricsWhenReady(for: videoId, forceRefresh: forceRefresh) }
-    }
-
-    /// Re-runs a search that already ran for this track when the metadata it used has
-    /// since been refined — the failure mode where the pane searched before the WebView
-    /// reported the new song and then stayed on "No Lyrics Available". A result already
-    /// on screen is never re-searched on a metadata tweak.
-    @MainActor
-    private func retryLyricsLoadIfMetadataImproved() {
-        guard let videoId = self.playerService.currentTrack?.videoId,
-              self.playerService.hasObservedWebMetadata(for: videoId)
-        else { return }
-        let identity = self.playerService.lyricsEntryId(for: videoId)
-        guard self.lyricsSignature(for: videoId) != self.lastLoadedSignature,
-              !self.hasDisplayedLyrics(for: identity)
-        else { return }
-        self.startLyricsLoad(for: videoId, forceRefresh: self.lastLoadedIdentity == identity)
-    }
-
-    /// Whether a found sheet for the queue entry is on screen — whichever page of it is playing.
-    private func hasDisplayedLyrics(for identity: String) -> Bool {
-        guard let loadedVideoId = self.syncedLyricsService.currentLyricsVideoId else { return false }
-        return self.playerService.lyricsEntryId(for: loadedVideoId) == identity
-            && self.syncedLyricsService.currentLyrics.isAvailable
-    }
-
-    /// Identity of the metadata a search would run with. It changes when the WebView
-    /// refines the title/artist or the duration settles, which is exactly when a search
-    /// that ran against incomplete metadata should be retried.
-    private func lyricsSignature(for videoId: String) -> String? {
-        guard let metadata = self.playerService.lyricsSearchMetadata(for: videoId) else { return nil }
-        let duration = self.playerService.duration > 0 ? self.playerService.duration : (self.playerService.currentTrack?.duration ?? 0)
-        return LyricsSearchSignature.make(
-            videoId: videoId,
-            title: metadata.title,
-            artist: metadata.artist,
-            duration: duration
-        )
-    }
-
     private func installKeyMonitorIfNeeded() {
         guard self.keyMonitor == nil else { return }
         self.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
@@ -904,49 +870,6 @@ struct FullscreenNowPlayingView: View {
         }
     }
 
-    @MainActor
-    private func loadLyricsWhenReady(for videoId: String, forceRefresh: Bool = false) async {
-        for _ in 0 ..< 40 {
-            guard !Task.isCancelled,
-                  self.playerService.currentTrack?.videoId == videoId
-            else { return }
-            // Wait for the WebView's observed metadata before searching: it is the
-            // authoritative, normalized title/artist. Searching on the queue entry or the
-            // "Loading..." placeholder makes the providers match the wrong song (or
-            // nothing) and can leave the wrong lyrics on screen.
-            if self.playerService.hasObservedWebMetadata(for: videoId),
-               self.playerService.lyricsSearchMetadata(for: videoId) != nil
-            {
-                await self.loadLyrics(for: videoId, forceRefresh: forceRefresh)
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(250))
-        }
-
-        // The WebView never reported metadata in time: fall back to the current track's
-        // metadata rather than leaving the pane empty forever.
-        if self.playerService.lyricsSearchMetadata(for: videoId) != nil {
-            await self.loadLyrics(for: videoId, forceRefresh: forceRefresh)
-        }
-    }
-
-    @MainActor
-    private func loadLyrics(for videoId: String, forceRefresh: Bool = false) async {
-        self.isLoadingFallback = false
-        guard let track = self.playerService.currentTrack, track.videoId == videoId else { return }
-        // Search with the WebView's observed, normalized metadata when it has arrived: a
-        // queue entry can carry a title/artist YouTube has since refined, which makes the
-        // providers match the wrong song (or nothing) and caches the miss.
-        guard let metadata = self.playerService.lyricsSearchMetadata(for: videoId) else { return }
-        self.lastLoadedIdentity = self.playerService.lyricsEntryId(for: videoId)
-        self.lastLoadedSignature = self.lyricsSignature(for: videoId)
-        let info = LyricsSearchInfo(title: metadata.title, artist: metadata.artist, album: track.album?.title, duration: self.playerService.duration > 0 ? self.playerService.duration : track.duration, videoId: videoId)
-        if SettingsManager.shared.syncedLyricsEnabled { await self.syncedLyricsService.fetchLyrics(for: info, forceRefresh: forceRefresh) } else { self.syncedLyricsService.currentLyrics = .unavailable; self.syncedLyricsService.activeProvider = nil; self.syncedLyricsService.currentLyricsVideoId = videoId }
-        guard self.lastLoadedIdentity == self.playerService.lyricsEntryId(for: videoId),
-              self.playerService.currentTrack?.videoId == videoId
-        else { return }
-        if case .unavailable = self.syncedLyricsService.currentLyrics { self.isLoadingFallback = false; return }
-    }
 }
 
 // MARK: - FullscreenArtworkGeometry
@@ -1015,464 +938,21 @@ private struct FullscreenSyncedLyricsView: View {
     /// for nobody. A covered sheet draws no frames and keeps its clock from the playback samples.
     var isCovered: Bool = false
     let onSeek: (Int) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The word animation the reader chose, read here so a change of style reaches every row.
-    @State private var settings = SettingsManager.shared
-    /// Interpolated playback clock for the karaoke wipe. Owned here so the highlight
-    /// survives line changes and re-renders.
-    @State private var clock = LyricsPlaybackClock()
-    /// Measured line layouts, kept across the sheet's re-renders.
-    @State private var layoutCache = KaraokeLayoutCache()
-    /// Every moment this sheet's line state changes, built from its lines once
-    /// (`KaraokeFillModel.lineChanges`). Playback only ever searches this.
-    @State private var changes: [KaraokeLineChange]
-    /// The pending wake-up at the next change, so a line change lands on its own moment instead of
-    /// on the next 10 Hz sample.
-    @State private var wakeUp = KaraokeChangeWakeUp()
-    @State private var armedChangeMs: Double?
-    /// The line being sung: what the rows' emphasis and liveness are keyed to, and the only row
-    /// drawn bright. It moves when a line's own content opens (see `KaraokeFillModel.lineChanges`).
-    @State private var currentLineIndex: Int?
-    /// Every row being sung at the current position: usually just the highlight, and more when a
-    /// provider overlaps two lines in time, so both are drawn bright and filling at once
-    /// (`KaraokeFillModel.activeLineIndices`).
-    @State private var activeLineIndices: [Int]
-    /// The line the sheet is travelling to — the line being sung, or the one after it once its first
-    /// word is `KaraokeTiming.scrollLeadMs` away (`KaraokeFillModel.scrollIndex`).
-    @State private var scrollLineId: UUID?
-    /// The index behind `scrollLineId`, so the rows can anchor their emphasis on the line the sheet
-    /// has travelled to without resolving an id per row (`LyricLineEmphasis`).
-    @State private var scrollLineIndex: Int?
-    /// Whether the player is still putting itself in position: its first paint (a whole lyric
-    /// sheet) is the most expensive frame of its life, so during that window the sheet *jumps*
-    /// instead of scrolling. This is about where the sheet is, never about how a line changes —
-    /// it must not gate the rows' emphasis (see the initializer).
-    @State private var isSettling = true
-    @State private var userIsScrolling = false
-    @State private var scrollResumeTask: Task<Void, Never>?
-    @State private var resumeScrollGeneration = 0
-    @State private var hoveredLineId: UUID?
-
-    /// Seeds the highlight from the playback position so the sheet's first frame is already
-    /// the right one, which means the rows' emphasis animation never has to be switched off
-    /// while the player opens — see `SyncedLyricsDisplayView.init` for the bug that caused.
-    init(lyrics: SyncedLyrics, currentTimeMs: Int, isPlaying: Bool, isCovered: Bool = false, onSeek: @escaping (Int) -> Void) {
-        self.lyrics = lyrics
-        self.currentTimeMs = currentTimeMs
-        self.isPlaying = isPlaying
-        self.isCovered = isCovered
-        self.onSeek = onSeek
-
-        let changes = KaraokeFillModel.lineChanges(in: lyrics)
-        _changes = State(initialValue: changes)
-
-        let highlightIndex = KaraokeFillModel.highlightIndex(in: changes, at: Double(currentTimeMs))
-        _currentLineIndex = State(initialValue: highlightIndex)
-        _activeLineIndices = State(
-            initialValue: KaraokeFillModel.activeLineIndices(in: changes, at: Double(currentTimeMs))
-        )
-
-        let scrollIndex = KaraokeFillModel.scrollIndex(in: changes, at: Double(currentTimeMs))
-        _scrollLineId = State(initialValue: scrollIndex.map { lyrics.lines[$0].id })
-        _scrollLineIndex = State(initialValue: scrollIndex)
-    }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    Spacer().frame(height: 28)
-                    ForEach(Array(self.lyrics.lines.enumerated()), id: \.element.id) { index, line in
-                        let status = self.currentStatus(for: index)
-                        // A line is drawn against the edge its singer has; a row with nothing to
-                        // sing follows the line above it (`SyncedLyrics.isTrailingAligned(at:)`).
-                        let isTrailingAligned = self.lyrics.isTrailingAligned(at: index)
-                        let plan = self.plan(forLineAt: index)
-                        // Anchored on the line the sheet has travelled to, not the one still being
-                        // sung: the scale-in belongs to the scroll, the brightness waits for the
-                        // first word, and the row being sung loses the full look as soon as the sheet
-                        // travels past it — its scale-back is the scroll's, not a second animation
-                        // arriving after the page has already moved (`LyricLineEmphasis.emphasis`).
-                        let resolvedEmphasis = LyricLineEmphasis.emphasis(
-                            forLineAt: index,
-                            status: status,
-                            focusIndex: self.scrollLineIndex ?? self.currentLineIndex,
-                            surfaceBlur: 1.3,
-                            isHovered: self.hoveredLineId == line.id
-                        )
-                        // Reduce Motion keeps the brightness and drops the travel.
-                        let lineEmphasis = self.reduceMotion ? resolvedEmphasis.settled : resolvedEmphasis
-                        if self.lyrics.isPauseLine(at: index) {
-                            // The interlude is settled once for the row, not once per frame: only the
-                            // dots' state is a function of the display position.
-                            let interlude = self.lyrics.pauseInterlude(forLineAt: index)
-                            KaraokeTimeSource(
-                                line: line,
-                                status: status,
-                                isLive: plan.isLive,
-                                clock: self.clock,
-                                minimumFrameInterval: plan.minimumInterval
-                            ) { displayTimeMs in
-                                FullscreenPauseDotsLineView(
-                                    dots: SyncedLyrics.PauseDots(interlude: interlude, at: Int(displayTimeMs)),
-                                    status: status,
-                                    lineEmphasis: lineEmphasis,
-                                    isTrailingAligned: isTrailingAligned
-                                )
-                            }
-                            .animation(AppAnimation.lyricEmphasis, value: lineEmphasis)
-                            .animation(.easeOut(duration: 0.16), value: self.hoveredLineId)
-                            .frame(maxWidth: .infinity, alignment: isTrailingAligned ? .trailing : .leading)
-                            .contentShape(Rectangle())
-                            .onHover { isHovered in if status != .current { self.hoveredLineId = isHovered ? line.id : nil } }
-                            .onTapGesture { self.onSeek(line.timeInMs) }
-                            .id(line.id)
-                        } else {
-                            FullscreenSyncedLineView(
-                                line: line,
-                                isTrailingAligned: isTrailingAligned,
-                                status: status,
-                                lineEmphasis: lineEmphasis,
-                                isLive: plan.isLive,
-                                clock: self.clock,
-                                layoutCache: self.layoutCache,
-                                minimumFrameInterval: plan.minimumInterval,
-                                emphasis: self.karaokeEmphasis,
-                                style: self.settings.lyricsAnimationStyle,
-                                richTiming: self.richTiming
-                            )
-                            .foregroundStyle(.white)
-                            .opacity(lineEmphasis.opacity)
-                            // Anchored to the edge the row sits on: an other-singer line grows
-                            // and shrinks from its own side.
-                            .scaleEffect(
-                                lineEmphasis.scale,
-                                anchor: isTrailingAligned ? .trailing : .leading
-                            )
-                            // Distant lines recede out of focus the way Apple Music lets go
-                            // of the lines around the one being sung.
-                            .blur(radius: lineEmphasis.blur)
-                            .animation(AppAnimation.lyricEmphasis, value: lineEmphasis)
-                            .animation(.easeOut(duration: 0.16), value: self.hoveredLineId)
-                            .frame(maxWidth: .infinity, alignment: isTrailingAligned ? .trailing : .leading)
-                            .contentShape(Rectangle())
-                            .onHover { isHovered in if status != .current { self.hoveredLineId = isHovered ? line.id : nil } }
-                            .onTapGesture { self.onSeek(line.timeInMs) }
-                            .id(line.id)
-                        }
-                    }
-                    // The submitter credit sits at the end of the sheet, out of the
-                    // way until the reader reaches the bottom.
-                    if let attribution = self.lyrics.attribution, attribution.hasSubmitter {
-                        LyricsSubmitterCredit(attribution: attribution, color: .white.opacity(0.55))
-                            .padding(.top, 28)
-                    }
-
-                    Spacer().frame(height: 84)
-                }
-                // A margin on the trailing edge only, because that is the edge a duet's other
-                // singer is drawn against: the sheet runs to the panel's right edge, so a
-                // right-aligned line would otherwise end exactly on it. The leading edge is
-                // where the lyrics column starts, next to the artwork, and stays there.
-                .padding(.trailing, 16)
-            }
-            .scrollIndicators(.hidden)
-            .onScrollPhaseChange { _, phase in
-                switch phase {
-                case .interacting:
-                    self.userIsScrolling = true
-                    self.resumeScrollGeneration += 1
-                    self.scrollResumeTask?.cancel()
-                case .decelerating:
-                    let generation = self.resumeScrollGeneration
-                    self.scrollResumeTask?.cancel()
-                    self.scrollResumeTask = Task {
-                        try? await Task.sleep(for: .seconds(4))
-                        guard !Task.isCancelled, generation == self.resumeScrollGeneration else { return }
-                        self.userIsScrolling = false
-                        if let scrollLineId = self.scrollLineId {
-                            Self.travel(using: proxy, to: scrollLineId)
-                        }
-                    }
-                default:
-                    break
-                }
-            }
-            .simultaneousGesture(DragGesture(minimumDistance: 1).onChanged { _ in self.userIsScrolling = true; self.resumeScrollGeneration += 1; self.scrollResumeTask?.cancel() }.onEnded { _ in let generation = self.resumeScrollGeneration; self.scrollResumeTask = Task { try? await Task.sleep(for: .seconds(4)); guard !Task.isCancelled, generation == self.resumeScrollGeneration else { return }; self.userIsScrolling = false; if let scrollLineId = self.scrollLineId { Self.travel(using: proxy, to: scrollLineId) } } })
-            .onChange(of: self.currentTimeMs) { _, newTimeMs in
-                self.receiveClockSample(timeMs: newTimeMs, isPlaying: self.isPlaying)
-                self.syncCurrentLine(at: Double(newTimeMs), proxy: proxy, animate: !self.userIsScrolling)
-                self.armNextChange(using: proxy)
-            }
-            .onChange(of: self.isPlaying) { _, newIsPlaying in
-                // The poll keeps reporting the same position while paused, so freezing
-                // the clock takes the play state rather than a fresh sample.
-                self.receiveClockSample(timeMs: self.currentTimeMs, isPlaying: newIsPlaying)
-                self.armNextChange(using: proxy)
-            }
-            .onChange(of: self.lyrics) { _, newLyrics in
-                // A new track's lyrics start at zero: without this the old clock
-                // position would flash the new first line as already sung.
-                self.changes = KaraokeFillModel.lineChanges(in: newLyrics)
-                self.clock.reset()
-                self.armedChangeMs = nil
-                self.receiveClockSample(timeMs: self.currentTimeMs, isPlaying: self.isPlaying)
-                self.syncCurrentLine(at: 0, proxy: proxy, animate: false)
-                self.armNextChange(using: proxy)
-                Task { await self.settleScroll(using: proxy) }
-            }
-            .onAppear {
-                self.receiveClockSample(timeMs: self.currentTimeMs, isPlaying: self.isPlaying)
-                self.syncCurrentLine(at: Double(self.currentTimeMs), proxy: proxy, animate: false)
-                self.armNextChange(using: proxy)
-            }
-            .task {
-                await self.settleScroll(using: proxy)
-            }
-            .onDisappear {
-                self.scrollResumeTask?.cancel()
-                self.wakeUp.cancel()
-                self.hoveredLineId = nil
-            }
-        }
-    }
-    /// How this row draws this frame: whether it runs on the display clock at all, and how often it
-    /// may redraw. The same decision the panel and the sidebar's sheets take
-    /// (`KaraokeFrameBudget.plan`), so a rate or a covered rule cannot drift between surfaces.
-    private func plan(forLineAt index: Int) -> KaraokeRowPlan {
-        KaraokeFrameBudget.plan(
-            isLive: self.isLive(lineIndex: index),
-            isCurrent: index == self.currentLineIndex || self.activeLineIndices.contains(index),
+        // The player's sheet *is* the panel's sheet — one clock, one scroll and its four-second
+        // resume, one set of line-change rules — drawn in white over artwork at twice the size, with
+        // the rows receding out of focus (`LyricsSheetPalette.fullscreen`). The player used to carry
+        // a second copy of the whole controller that differed only in these numbers.
+        SyncedLyricsDisplayView(
+            lyrics: self.lyrics,
+            currentTimeMs: self.currentTimeMs,
+            isPlaying: self.isPlaying,
+            // The full glow; the panel carries a little less of it.
+            emphasis: 1,
             isCovered: self.isCovered,
-            reduceMotion: self.reduceMotion,
-            isPlaying: self.isPlaying
+            palette: .fullscreen,
+            onSeek: self.onSeek
         )
     }
-    private var karaokeEmphasis: Double { self.reduceMotion ? 0 : 1 }
-
-    /// The Better Lyrics timing the rows draw with, resolved by the setting itself so both sheets
-    /// agree about what "off" means.
-    private var richTiming: RichLyricsTiming {
-        self.settings.richLyricsTiming
-    }
-
-    private func receiveClockSample(timeMs: Int, isPlaying: Bool) {
-        self.clock.receive(LyricsClockSample(hostTime: Date(), timeMs: timeMs, isPlaying: isPlaying))
-        // A covered sheet has no row on the display clock, so the clock is advanced here instead:
-        // the player is mounted between presentations, and its sheet must already be on the right
-        // line — and not slew towards it — the moment it is presented again.
-        if self.isCovered {
-            self.clock.advance(to: Date())
-        }
-    }
-
-    /// Puts the sheet in position after it appears or is replaced, and turns the sheet's
-    /// transitions back on once it has. A jump is repeated because the lazy stack usually
-    /// has not materialized the scroll target yet, and scrolling to a row that does not
-    /// exist does nothing; jumping never animates, so repeating it is invisible.
-    private func settleScroll(using proxy: ScrollViewProxy) async {
-        self.isSettling = true
-        defer { self.isSettling = false }
-
-        // Bounded by wall clock rather than by iteration count, so a busy main thread (the
-        // very thing this window is for) cannot stretch how long scrolls jump instead of
-        // animating.
-        let deadline = Date().addingTimeInterval(0.6)
-        for _ in 0 ..< 10 {
-            guard !Task.isCancelled, !self.userIsScrolling else { return }
-            await Task.yield()
-            if let scrollLineId = self.scrollLineId {
-                proxy.scrollTo(scrollLineId, anchor: .center)
-            }
-            guard Date() < deadline else { return }
-            try? await Task.sleep(for: .milliseconds(70))
-        }
-    }
-    private func currentStatus(for lineIndex: Int) -> SyncedLyrics.LineStatus {
-        KaraokeFillModel.status(
-            forLineAt: lineIndex,
-            highlightIndex: self.currentLineIndex,
-            activeIndices: self.activeLineIndices
-        )
-    }
-    /// Whether this row draws from the live display clock: the line being sung, the line
-    /// after it (so a line is never first seen part-way through its own first word), and
-    /// the line that has just finished until the clock is past its end — see
-    /// `KaraokeFillModel.isLiveRow` for why that last one keeps its scale-down smooth.
-    private func isLive(lineIndex: Int) -> Bool {
-        let line = self.lyrics.lines.indices.contains(lineIndex) ? self.lyrics.lines[lineIndex] : nil
-        return KaraokeFillModel.isLiveRow(
-            lineIndex: lineIndex,
-            currentLineIndex: self.currentLineIndex,
-            line: line,
-            clockMs: self.clock.displayPositionMs,
-            activeIndices: self.activeLineIndices
-        )
-    }
-    /// Moves the highlight and the scroll together, from one playback sample. The baton passes when
-    /// a line's first word starts filling; the scroll leads by `KaraokeTiming.scrollLeadMs` and takes
-    /// that whole lead to travel, so the sheet is there when it does
-    /// (`SyncedLyricsDisplayView.syncCurrentLine` has the full reasoning).
-    private func syncCurrentLine(at positionMs: Double, proxy: ScrollViewProxy, animate: Bool) {
-        self.updateHighlight(at: positionMs)
-
-        guard let scrollIndex = KaraokeFillModel.scrollIndex(in: self.changes, at: positionMs) else { return }
-        let newId = self.lyrics.lines[scrollIndex].id
-        let targetChanged = newId != self.scrollLineId
-        self.scrollLineId = newId
-        self.scrollLineIndex = scrollIndex
-        guard targetChanged else { return }
-        guard !self.userIsScrolling else { return }
-        // While the player is still opening, jump: an animated scroll competing with the
-        // sheet's first paint is what made opening it stutter.
-        if animate, !self.isSettling {
-            Self.travel(using: proxy, to: newId)
-        } else {
-            proxy.scrollTo(newId, anchor: .center)
-        }
-    }
-
-    /// Wakes the sheet at the next moment its line state changes, so a line change is not left
-    /// waiting for the next playback sample (`KaraokeChangeWakeUp`).
-    private func armNextChange(using proxy: ScrollViewProxy) {
-        guard self.isPlaying, !self.isCovered, !self.changes.isEmpty else {
-            self.armedChangeMs = nil
-            self.wakeUp.cancel()
-            return
-        }
-        let now = self.clock.displayPositionMs
-        guard let due = KaraokeFillModel.nextChangeMs(in: self.changes, after: now), due != self.armedChangeMs else {
-            return
-        }
-        self.armedChangeMs = due
-        self.wakeUp.arm(afterMs: max(1, due - now)) {
-            self.syncCurrentLine(at: self.clock.displayPositionMs, proxy: proxy, animate: !self.userIsScrolling)
-            self.armedChangeMs = nil
-            self.armNextChange(using: proxy)
-        }
-    }
-
-    /// The sheet's own travel: the one move every scroll to a line uses — the lead's own span, on the
-    /// long ease-out of `AppAnimation.lyricTravel`, so the page and the rows are one gesture.
-    private static func travel(using proxy: ScrollViewProxy, to id: UUID) {
-        withAnimation(AppAnimation.lyricTravel) {
-            proxy.scrollTo(id, anchor: .center)
-        }
-    }
-
-    /// Moves the highlight onto the line being sung (see `KaraokeFillModel.lineChanges`).
-    private func updateHighlight(at positionMs: Double) {
-        self.activeLineIndices = KaraokeFillModel.activeLineIndices(in: self.changes, at: positionMs)
-        guard let index = KaraokeFillModel.highlightIndex(in: self.changes, at: positionMs) else { return }
-        self.currentLineIndex = index
-    }
-}
-
-@available(macOS 26.0, *)
-private struct FullscreenSyncedLineView: View {
-    let line: SyncedLyricLine
-    /// The edge this row is drawn against, resolved by the sheet like every other row's.
-    let isTrailingAligned: Bool
-    let status: SyncedLyrics.LineStatus
-    /// This row's place on the column's emphasis falloff, resolved by the sheet.
-    let lineEmphasis: LyricLineEmphasis
-    let isLive: Bool
-    let clock: LyricsPlaybackClock
-    /// Measured line layouts, so a re-render of the sheet never measures a line again.
-    let layoutCache: KaraokeLayoutCache
-    let minimumFrameInterval: Double?
-    let emphasis: Double
-    /// How the line's words animate as they are sung.
-    let style: LyricsAnimationStyle
-    /// The Better Lyrics timing to draw with, when that is the style.
-    var richTiming: RichLyricsTiming = .standard
-
-    private static let fontSize: CGFloat = 36
-
-    var body: some View {
-        // Measured once per line, not once per frame or per sheet re-render. The backing
-        // vocal is measured at its own smaller size — the cache keys by size, so the two
-        // layouts of one row never evict each other.
-        let layout = self.layoutCache.layout(for: self.line, fontSize: Self.fontSize)
-        let backgroundLayout = self.layoutCache.backgroundLayout(
-            for: self.line,
-            fontSize: Self.fontSize * Self.backgroundFontSizeRatio
-        )
-
-        return KaraokeTimeSource(
-            line: self.line,
-            words: layout.words,
-            status: self.status,
-            isLive: self.isLive,
-            clock: self.clock,
-            minimumFrameInterval: self.minimumFrameInterval
-        ) { displayTimeMs in
-            let hasLead = !self.line.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-
-            if !hasLead, backgroundLayout == nil {
-                // A short instrumental gap that is not long enough for the pause dots.
-                Text("♪")
-                    .font(.system(size: Self.fontSize, weight: .bold))
-                    .lineSpacing(18)
-                    .foregroundStyle(.white)
-            } else {
-                VStack(alignment: self.isTrailingAligned ? .trailing : .leading, spacing: 6) {
-                    if hasLead {
-                        KaraokeLyricsLineView(
-                            layout: layout,
-                            displayTimeMs: displayTimeMs,
-                            color: .white,
-                            emphasis: self.emphasis,
-                            // Wrapped rows inside one line sit close, while the gap between lines
-                            // comes from the sheet's own stack spacing and stays as it was.
-                            lineSpacing: 2,
-                            style: self.style,
-                            isSettled: self.status == .previous,
-                            richTiming: self.richTiming,
-                            isTrailingAligned: self.isTrailingAligned
-                        )
-                    }
-                    if let backgroundLayout {
-                        // The backing vocal is driven by the same display clock position as the
-                        // lead: a word-timed one runs the same per-character wipe, and a phrase
-                        // the source never timed is drawn as a line-synced row — revealed whole
-                        // at the line's start, with no invented word boundaries. It is dimmer
-                        // and smaller so it reads as accompaniment.
-                        KaraokeLyricsLineView(
-                            layout: backgroundLayout,
-                            displayTimeMs: displayTimeMs,
-                            color: .white.opacity(0.55),
-                            emphasis: self.emphasis,
-                            lineSpacing: 2,
-                            style: self.style,
-                            isSettled: self.status == .previous,
-                            richTiming: self.richTiming,
-                            isTrailingAligned: self.isTrailingAligned
-                        )
-                    }
-                }
-            }
-        }
-        .offset(y: self.lineEmphasis.drift)
-    }
-
-    private static let backgroundFontSizeRatio: CGFloat = 0.62
-}
-
-@available(macOS 26.0, *)
-private struct FullscreenPauseDotsLineView: View {
-    let dots: SyncedLyrics.PauseDots
-    let status: SyncedLyrics.LineStatus
-    /// This row's place on the column's emphasis falloff, resolved by the sheet.
-    let lineEmphasis: LyricLineEmphasis
-    /// The dots belong on the edge of the line above them — an interlude inside the other
-    /// singer's section is a pause in *their* part.
-    var isTrailingAligned: Bool = false
-    var body: some View { HStack(spacing: 9) { ForEach(0 ..< 3, id: \.self) { dotIndex in self.dotView(for: self.status(of: dotIndex)) } }.frame(maxWidth: .infinity, alignment: self.isTrailingAligned ? .trailing : .leading).padding(.vertical, 13).opacity(self.lineEmphasis.opacity).scaleEffect(self.lineEmphasis.scale, anchor: self.isTrailingAligned ? .trailing : .leading).offset(y: self.lineEmphasis.drift).animation(.easeInOut(duration: 0.35), value: self.dots.statuses).animation(AppAnimation.lyricEmphasis, value: self.lineEmphasis) }
-    /// The bounce is a value off the row's own display clock rather than a timeline of its own:
-    /// the row is already redrawing per frame while it is the one being sung, and two clocks on
-    /// one row are two chances to disagree about when that is.
-    @ViewBuilder private func dotView(for dotStatus: SyncedLyrics.PauseDotStatus) -> some View { Circle().fill(Color.white).frame(width: 13, height: 13).opacity(self.dotOpacity(for: dotStatus)).offset(y: dotStatus == .active ? -5.2 * self.dots.lift : 0) }
-    private func status(of index: Int) -> SyncedLyrics.PauseDotStatus { self.dots.statuses.indices.contains(index) ? self.dots.statuses[index] : .notSung }
-    private func dotOpacity(for status: SyncedLyrics.PauseDotStatus) -> Double { switch status { case .notSung: 0.28; case .active: 1; case .sung: 0.65 } }
 }

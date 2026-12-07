@@ -29,7 +29,6 @@ import Testing
 /// ```
 @MainActor
 @Suite(
-    .tags(.model, .slow, .integration),
     .enabled(if: IntegrationTestGate.isEnabled, IntegrationTestGate.requirement),
     .timeLimit(.minutes(3))
 )

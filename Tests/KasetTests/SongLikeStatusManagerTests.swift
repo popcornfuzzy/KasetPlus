@@ -3,15 +3,16 @@ import Testing
 @testable import Kaset
 
 /// Tests for SongLikeStatusManager.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct SongLikeStatusManagerTests {
     var manager: SongLikeStatusManager
     var mockClient: MockYTMusicClient
 
     init() {
-        // Use the shared singleton (init is private)
-        self.manager = SongLikeStatusManager.shared
+        // A manager of this suite's own: the process-wide one is shared with the app's services and with
+        // other suites, whose calls cancel the burst task these tests are about.
+        self.manager = SongLikeStatusManager()
         self.mockClient = MockYTMusicClient()
         self.manager.clearCache()
         self.manager.setActiveAccountID(nil)

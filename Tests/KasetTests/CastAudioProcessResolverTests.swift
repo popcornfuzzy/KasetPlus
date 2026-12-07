@@ -7,7 +7,7 @@ import Testing
 /// These tests pin the layout that broke casting: WebKit renders playback audio in XPC helper
 /// services whose parent is `launchd`, so they are absent from the app's process tree and must be
 /// selected from Core Audio's process list instead.
-@Suite(.tags(.service))
+@Suite
 struct CastAudioProcessResolverTests {
     // MARK: - Selection
 

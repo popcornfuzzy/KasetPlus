@@ -4,7 +4,7 @@ import Testing
 
 // MARK: - PodcastTranscriptServiceTests
 
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct PodcastTranscriptServiceTests {
     @Test("loading publishes the episode transcript")

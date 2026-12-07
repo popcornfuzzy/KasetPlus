@@ -5,7 +5,7 @@ import Testing
 
 // MARK: - UnisonVotingTests
 
-@Suite(.tags(.service), .serialized)
+@Suite(.serialized)
 struct UnisonVotingTests {
     // MARK: - Signing
 

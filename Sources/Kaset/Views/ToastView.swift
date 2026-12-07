@@ -207,12 +207,6 @@ struct AppToastOverlay: View {
 
 // MARK: - AccessibilityID.Toast
 
-extension AccessibilityID {
-    enum Toast {
-        static let container = "toast.container"
-    }
-}
-
 // MARK: - Preview
 
 @available(macOS 26.0, *)
