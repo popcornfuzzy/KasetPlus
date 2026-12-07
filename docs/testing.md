@@ -118,10 +118,11 @@ Tests/KasetTests/
 │   ├── MockURLProtocol.swift    # Network mocking
 │   ├── MockYTMusicClient.swift  # API client mock
 │   └── TestFixtures.swift       # Fixture loading utilities
-├── SwiftTestingHelpers/
-│   └── Tags.swift               # Custom test tags (.api, .parser, etc.)
 ├── Fixtures/
-│   ├── home_response.json       # Sample API responses
+│   ├── artist_lofi_girl.json             # Artist-page snapshots the parser is held to
+│   ├── artist_lofi_girl_episodes_more.json
+│   ├── artist_nirvana_discography.json
+│   ├── home_response.json                # Smaller sample responses
 │   ├── search_response.json
 │   └── playlist_detail.json
 ├── *Tests.swift                 # Unit test files (Swift Testing)
@@ -147,7 +148,7 @@ New code in `Sources/Kaset/` (Services, Models, ViewModels, Utilities) must incl
 import Testing
 @testable import Kaset
 
-@Suite("MyService", .serialized, .tags(.service))
+@Suite("MyService", .serialized)
 @MainActor
 struct MyServiceTests {
     let sut: MyService
@@ -190,7 +191,7 @@ struct MyServiceTests {
 For tests of `@MainActor` classes (most services), use `.serialized`:
 
 ```swift
-@Suite("PlayerService", .serialized, .tags(.service))
+@Suite("PlayerService", .serialized)
 @MainActor
 struct PlayerServiceTests {
     let sut: PlayerService
@@ -239,7 +240,7 @@ A sleep is still the right tool for asserting that something *did not* happen �
 Apply tags to categorize tests for filtering:
 
 ```swift
-@Suite("HomeViewModel", .tags(.viewModel), .timeLimit(.minutes(1)))
+@Suite("HomeViewModel", .timeLimit(.minutes(1)))
 ```
 
 Available tags: `.api`, `.parser`, `.viewModel`, `.service`, `.model`, `.slow`, `.integration`
@@ -262,7 +263,7 @@ xcodebuild test -scheme Kaset -only-testing:KasetTests --test-iterations 1 -skip
 Add `.timeLimit()` to async tests to prevent hangs:
 
 ```swift
-@Suite("SearchViewModel", .serialized, .tags(.viewModel), .timeLimit(.minutes(1)))
+@Suite("SearchViewModel", .serialized, .timeLimit(.minutes(1)))
 ```
 
 ## Environment Isolation
