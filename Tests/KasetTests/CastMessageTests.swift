@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// CASTV2 wire-format encoding, decoding, and stream framing.
-@Suite(.tags(.service))
+@Suite
 struct CastMessageTests {
     // MARK: - Encoding
 

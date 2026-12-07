@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for PlayerService queue operations, undo/redo, and metadata enrichment.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct PlayerServiceQueueTests {
     var playerService: PlayerService

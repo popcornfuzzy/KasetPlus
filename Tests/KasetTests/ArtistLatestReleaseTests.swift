@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for the artist page's latest-release lookup.
-@Suite("ArtistLatestRelease", .tags(.model))
+@Suite("ArtistLatestRelease")
 struct ArtistLatestReleaseTests {
     private let artist = Artist(id: "UC-test", name: "Test Artist")
 

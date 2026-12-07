@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for SearchResponse and SearchResultItem.
-@Suite(.tags(.model))
+@Suite
 struct SearchResponseTests {
     // MARK: - SearchResultItem ID Tests
 

@@ -13,7 +13,7 @@ private let realWorldArtistIdMismatchCases = [
 // MARK: - SongActionsHelperTests
 
 /// Tests for SongActionsHelper library mutation flows.
-@Suite(.serialized, .tags(.viewModel), .timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct SongActionsHelperTests {
     var mockClient: MockYTMusicClient

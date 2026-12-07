@@ -10,7 +10,7 @@ import Testing
 /// content change. The view may only drop the image it is showing when the *identity* of the artwork
 /// changes — and it has to record the identity it is loading for before the download starts, because
 /// a re-reported URL can arrive while that download is still in flight.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct CachedAsyncImageTests {
     @Test("Displayed artwork is kept when the identity is unchanged")

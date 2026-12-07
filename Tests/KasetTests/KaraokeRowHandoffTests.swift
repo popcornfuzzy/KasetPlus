@@ -17,7 +17,7 @@ import Testing
 /// and counts how many times the row was handed a position to draw — which is what drawing a row
 /// means here — and records the position it was handed.
 @MainActor
-@Suite(.tags(.model), .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
+@Suite(.enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct KaraokeRowHandoffTests {
     /// Every position the row has been asked to draw, and every identity its content has reported.
     @MainActor

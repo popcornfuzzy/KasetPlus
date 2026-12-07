@@ -12,7 +12,7 @@ import Testing
 /// measurement the cache exists to keep off the clock. Keying by line *and* size is the fix,
 /// and these hold it in place.
 @MainActor
-@Suite(.tags(.model))
+@Suite
 struct KaraokeLayoutCacheTests {
     private static func line(background: Bool) -> SyncedLyricLine {
         let words = ["alpha", " bravo", " charlie"].enumerated().map { index, text in

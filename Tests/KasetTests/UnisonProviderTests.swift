@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Kaset
 
-@Suite(.tags(.service), .serialized)
+@Suite(.serialized)
 struct UnisonProviderTests {
     // MARK: - Video lookup
 

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Kaset
 
-@Suite(.serialized, .tags(.viewModel), .timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct NewReleasesViewModelTests {
     var mockClient: MockYTMusicClient
@@ -161,7 +161,7 @@ struct NewReleasesViewModelTests {
 
 /// The page belongs to the account it was requested for: a load already in flight when the account
 /// changes must not paint the previous channel's feed.
-@Suite(.serialized, .tags(.viewModel), .timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct NewReleasesViewModelAccountSwitchTests {
     @Test("Activate discards a feed requested for the previous account")

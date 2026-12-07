@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Web queue sync, next/previous stack, repeat-one, metadata drift, and radio-related PlayerService tests.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct PlayerServiceWebQueueSyncTests {
     var playerService: PlayerService

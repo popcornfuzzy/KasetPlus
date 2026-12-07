@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for SongLikeStatusManager.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct SongLikeStatusManagerTests {
     var manager: SongLikeStatusManager

@@ -1,7 +1,7 @@
 import Testing
 @testable import Kaset
 
-@Suite(.tags(.service))
+@Suite
 struct LyricsArtistNormalizerTests {
     @Test("normalizes localized conjunctions")
     func normalizesLocalizedConjunctions() {
@@ -55,7 +55,7 @@ struct LyricsArtistNormalizerTests {
     }
 }
 
-@Suite(.tags(.service))
+@Suite
 struct LRCLibProviderSelectionTests {
     @Test("prefers better artist match over slightly closer duration")
     func prefersArtistMatchBeforeDurationTieBreaker() {

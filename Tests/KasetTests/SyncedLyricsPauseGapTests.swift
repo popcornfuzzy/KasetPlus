@@ -16,7 +16,7 @@ import Testing
 /// its interludes out anyway does not get two rows for one silence, and that the rows leave
 /// the sheet's indices — the ones the highlight, the scroll target and the row statuses all
 /// read — consistent.
-@Suite(.tags(.model))
+@Suite
 struct SyncedLyricsPauseGapTests {
     // MARK: - Synthesis
 

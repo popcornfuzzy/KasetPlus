@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Kaset
 
-@Suite(.tags(.model))
+@Suite
 struct SyncedLyricsPauseInterludeTests {
     @Test("Pause line is recognized as interlude")
     func pauseInterludeRecognized() {

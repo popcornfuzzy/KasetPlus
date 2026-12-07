@@ -4,7 +4,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for YTMusicClient.
-@Suite(.tags(.api))
+@Suite
 struct YTMusicClientTests {
     @Test("SAPISIDHASH format is correct")
     func sapisidhashFormat() {

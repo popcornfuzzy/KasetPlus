@@ -8,7 +8,7 @@ import Testing
 /// A device found over Bonjour has to be dialled through its service record. Its instance name is
 /// not a hostname, so dialling it as one makes the connection wait on a name that can never resolve
 /// until the attempt times out.
-@Suite(.tags(.service))
+@Suite
 struct CastControlEndpointTests {
     private static let serviceIdentity = CastServiceIdentity(
         name: "Chromecast-Ultra-1234",

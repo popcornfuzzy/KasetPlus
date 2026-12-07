@@ -4,7 +4,7 @@ import Testing
 
 /// Tests for deciding whether an artist wordmark should keep its colours or be tinted, and for cropping
 /// the padding Apple leaves around it.
-@Suite("ArtistLogoRendering", .tags(.service))
+@Suite("ArtistLogoRendering")
 struct ArtistLogoRenderingTests {
     /// Device colours rather than the named palette: a named colour has no components a bitmap can encode,
     /// and `setColor` logs a colour-space error for it instead of writing ink.

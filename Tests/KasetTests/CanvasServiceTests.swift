@@ -4,7 +4,7 @@ import Testing
 
 // MARK: - CanvasServiceTests
 
-@Suite(.serialized, .tags(.service), .timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct CanvasServiceTests {
     // MARK: - Lookup orchestration
@@ -359,7 +359,7 @@ private actor CanvasSearchGate {
 
 // MARK: - CanvasVideoFileCacheTests
 
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 struct CanvasVideoFileCacheTests {
     /// AVFoundation cannot open an extension-less local media file (it fails
     /// with "Cannot Open"), so the cache key must always carry an extension.

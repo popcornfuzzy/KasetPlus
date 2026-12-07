@@ -5,7 +5,7 @@ import Testing
 
 // MARK: - LyricsCacheStoreTests
 
-@Suite(.tags(.service))
+@Suite
 struct LyricsCacheStoreTests {
     @Test("save writes one file per song and load round-trips")
     func saveAndLoadRoundTrip() throws {
@@ -221,7 +221,7 @@ struct LyricsCacheStoreTests {
 
 // MARK: - SyncedLyricsServicePersistenceTests
 
-@Suite(.tags(.service))
+@Suite
 @MainActor
 struct SyncedLyricsServicePersistenceTests {
     @Test("fetchLyrics writes to disk and a new instance reads from disk")

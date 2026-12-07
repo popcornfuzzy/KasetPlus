@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Cast payload construction and status decoding.
-@Suite(.tags(.service))
+@Suite
 struct CastProtocolTests {
     // MARK: - Payload Builders
 

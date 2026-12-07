@@ -8,7 +8,7 @@ import Testing
 /// The receiver decodes what these tests produce, so besides "audio came out" they check the byte
 /// structure: every frame must carry a 7-byte ADTS header whose length field agrees with the payload
 /// that follows, and the frames must tile the buffer exactly with no trailing bytes.
-@Suite(.tags(.service))
+@Suite
 struct AACStreamEncoderTests {
     // MARK: - Encoding
 

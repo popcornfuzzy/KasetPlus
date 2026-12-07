@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Kaset
 
-@Suite(.tags(.service))
+@Suite
 struct TrackAlbumResolverTests {
     // MARK: - When an album is corrected
 

@@ -20,7 +20,6 @@ import Testing
 /// been read.
 @Suite(
     .serialized,
-    .tags(.integration, .slow),
     .enabled(if: IntegrationTestGate.isEnabled, IntegrationTestGate.requirement),
     .timeLimit(.minutes(2))
 )

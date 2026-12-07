@@ -12,7 +12,7 @@ import Testing
 /// second destination on the same stack re-enters layout and freezes the app.
 ///
 /// A hosted test does not reproduce it (ADR-0023), so these read the source.
-@Suite(.tags(.model))
+@Suite
 struct PodcastShowNavigationTests {
     private static let viewsURL: URL = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent() // the file

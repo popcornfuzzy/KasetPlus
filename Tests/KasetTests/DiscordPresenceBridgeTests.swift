@@ -5,7 +5,7 @@ import Testing
 /// The only part of the helper worth testing without launching anything is where Kaset looks for it.
 /// `swift test` runs without Kaset.app, so a build with no helper must report none rather than
 /// offering to start something that is not there.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 struct DiscordPresenceBridgeTests {
     @Test("A build without a helper reports none, so the settings row can say it is unavailable")
     func reportsMissingHelper() throws {

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Kaset
 
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct DiscordPresenceCoordinatorTests {
     /// This suite's own settings: it turns presence on and off, and the app's settings are shared with

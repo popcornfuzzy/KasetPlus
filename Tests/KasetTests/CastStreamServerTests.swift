@@ -7,7 +7,7 @@ import Testing
 /// These drive a real HTTP client against the server instead of its value types, because the contract
 /// that decides whether casting plays is the bytes a receiver receives: an endless chunked
 /// `audio/aac` body that starts with the audio captured before it connected.
-@Suite(.tags(.service, .integration))
+@Suite
 struct CastStreamServerTests {
     @Test("Streams audio to a connected receiver")
     @MainActor

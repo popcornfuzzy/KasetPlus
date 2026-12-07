@@ -9,7 +9,7 @@ import Testing
 /// These assert on what the harness reports rather than on a screenshot. The PNG it can draw is
 /// evidence for a failure to read — "why is this clipped" — not the pass/fail signal, which would
 /// make a machine's judgement the test.
-@Suite("Offscreen app harness", .serialized, .tags(.viewModel), .timeLimit(.minutes(1)))
+@Suite("Offscreen app harness", .serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct KasetHarnessTests {
     private func mounted() -> KasetHarness {

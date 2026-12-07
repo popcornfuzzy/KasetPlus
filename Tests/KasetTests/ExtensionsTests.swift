@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for utility extensions.
-@Suite(.tags(.model))
+@Suite
 struct ExtensionsTests {
     // MARK: - Collection Safe Subscript Tests
 

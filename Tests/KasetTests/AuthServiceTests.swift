@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for AuthService.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct AuthServiceTests {
     var authService: AuthService

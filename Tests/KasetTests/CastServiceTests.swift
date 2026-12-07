@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Cast service state handling and menu text.
-@Suite(.tags(.service))
+@Suite
 @MainActor
 struct CastServiceTests {
     // MARK: - Initial State

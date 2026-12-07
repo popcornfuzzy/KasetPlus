@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Coverage for the snapshot Home's collection view applies.
-@Suite(.serialized, .tags(.viewModel))
+@Suite(.serialized)
 @MainActor
 struct HomeFeedSnapshotTests {
     @Test("A shelf becomes a title section and a row section")

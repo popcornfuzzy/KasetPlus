@@ -5,7 +5,7 @@ import Testing
 // MARK: - AIErrorTests
 
 /// Tests for AIError enum and its properties.
-@Suite(.tags(.api))
+@Suite
 struct AIErrorTests {
     // MARK: - Error Description Tests
 
@@ -152,7 +152,7 @@ struct AIErrorTests {
 // MARK: - AIErrorHandlerTests
 
 /// Tests for AIErrorHandler utility methods.
-@Suite(.tags(.api))
+@Suite
 struct AIErrorHandlerTests {
     // MARK: - handle() Tests
 

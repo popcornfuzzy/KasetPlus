@@ -2,7 +2,7 @@ import DiscordBridge
 import Foundation
 import Testing
 
-@Suite(.tags(.service))
+@Suite
 struct BridgePortTests {
     @Test("The two sides agree on a stable, distinct run of ports inside the fixed range")
     func portsAreStableAndDistinct() {

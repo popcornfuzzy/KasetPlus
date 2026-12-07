@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Kaset
 
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct ScrobbleQueueTests {
     /// Creates a temporary directory for queue file storage during tests.

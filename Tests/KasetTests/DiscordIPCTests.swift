@@ -5,7 +5,7 @@ import Testing
 
 // MARK: - DiscordIPCTests
 
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 struct DiscordIPCTests {
     // MARK: - Framing
 

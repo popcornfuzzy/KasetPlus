@@ -13,7 +13,7 @@ import Testing
 /// player is not possible, with `Escape` or with the button". The window numbers are passed in rather
 /// than a window, so both halves can be pinned without an app.
 @MainActor
-@Suite(.tags(.model), .enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
+@Suite(.enabled(if: WindowTestGate.isEnabled, WindowTestGate.requirement))
 struct FullscreenKeyRoutingTests {
     @Test("A key from the player's own window is the player's")
     func hostWindowKeyIsOwned() {

@@ -4,7 +4,7 @@ import Testing
 
 // MARK: - PodcastTranscriptParserTests
 
-@Suite(.tags(.service))
+@Suite
 @MainActor
 struct PodcastTranscriptParserTests {
     // MARK: - Caption tracks
@@ -315,7 +315,7 @@ struct PodcastTranscriptParserTests {
 
 // MARK: - PodcastTranscriptSectionTests
 
-@Suite(.tags(.service))
+@Suite
 struct PodcastTranscriptSectionTests {
     @Test("a chapter owns the paragraphs until the next chapter starts")
     func chaptersOwnTheirParagraphs() {

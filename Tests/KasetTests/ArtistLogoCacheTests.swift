@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for the on-disk wordmark cache: it stores only found logos, and forgets them after a month.
-@Suite("ArtistLogoCache", .tags(.service))
+@Suite("ArtistLogoCache")
 struct ArtistLogoCacheTests {
     /// A clock the test moves by hand, so "a month later" costs nothing.
     private final class MutableClock: @unchecked Sendable {

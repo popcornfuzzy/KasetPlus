@@ -12,7 +12,7 @@ import Testing
 /// the menu item is performed. If AppKit ever stops doing that, the monitor needs an explicit case
 /// for it rather than a silent regression.
 @MainActor
-@Suite(.tags(.model))
+@Suite
 struct MenuKeyEquivalentRoutingTests {
     @MainActor
     private final class Recorder: NSObject {

@@ -8,7 +8,7 @@ import Testing
 /// timing model cannot see — the fill actually landing where the clock says, word
 /// gaps, the soft leading edge, and wrapping — are covered without running the app.
 @MainActor
-@Suite(.tags(.model))
+@Suite
 struct KaraokeLyricsRenderTests {
     /// Alpha a glyph carries before it has been sung: the dim base layer.
     private static let dimAlpha: Double = 0.32 * 255

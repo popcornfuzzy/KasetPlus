@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for the SearchResponseParser.
-@Suite(.tags(.parser))
+@Suite
 struct SearchResponseParserTests {
     @Test("Parse empty response returns empty results")
     func parseEmptyResponse() {

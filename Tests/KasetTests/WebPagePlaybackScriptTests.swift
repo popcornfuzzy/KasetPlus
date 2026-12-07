@@ -9,7 +9,7 @@ import Testing
 /// open document, and every answer it can give is mapped to a decision Kaset already knows how to make.
 /// Nothing here installs a queue or advances the page's own queue — that is the page's state, and
 /// rewriting it is what left its player bar describing a different song.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct WebPagePlaybackScriptTests {
     @Test("A page already playing the track is not asked to load it again")

@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for HistoryViewModel using mock client.
-@Suite(.serialized, .tags(.viewModel), .timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct HistoryViewModelTests {
     var mockClient: MockYTMusicClient

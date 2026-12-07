@@ -40,7 +40,7 @@ import Testing
 ///
 /// These tests are source guards because the failures above are invisible to the in-process tests this
 /// project can run without launching the app.
-@Suite(.tags(.model))
+@Suite
 struct ArtistCreditTests {
     /// `PlaylistDetailView`'s source, from the test file's own location.
     private static let playlistDetailViewSource: URL = URL(fileURLWithPath: #filePath)

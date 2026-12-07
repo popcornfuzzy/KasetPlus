@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Kaset
 
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct DiscordActivityTests {
     // MARK: - Fixtures

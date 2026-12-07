@@ -7,7 +7,7 @@ import Testing
 ///
 /// The guarantee being pinned is the one the 500 ms polls could not give: nothing is scheduled unless
 /// the player actually changed, and a feature that is switched off has no timer at all.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct PlayerTransitionStreamTests {
     /// Collects everything the stream yields, so a test can assert both that a change arrived and that
@@ -119,7 +119,7 @@ struct PlayerTransitionStreamTests {
 }
 
 /// The scrobbler's play-time tick, which is the only timer left in the three observers.
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 @MainActor
 struct ScrobblingTickTests {
     private func makeCoordinator(

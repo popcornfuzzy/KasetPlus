@@ -2,7 +2,7 @@ import Testing
 @testable import Kaset
 
 /// Unit tests for HapticService.
-@Suite(.tags(.service))
+@Suite
 struct HapticServiceTests {
     // MARK: - FeedbackType Pattern Mapping Tests
 

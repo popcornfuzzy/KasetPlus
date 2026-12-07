@@ -3,7 +3,7 @@ import Testing
 @testable import Kaset
 
 /// Tests for `SearchResultRanker`.
-@Suite(.tags(.model))
+@Suite
 @MainActor
 struct SearchResultRankerTests {
     private func makeSong(

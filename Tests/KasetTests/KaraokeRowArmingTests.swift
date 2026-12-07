@@ -10,7 +10,7 @@ import Testing
 /// it redrew a heavy row thirty times a second to produce nothing. On a sheet of word-synced
 /// lines with backing vocals under most of them that is a third of the animation's cost spent on
 /// identical frames, which is what this pins shut.
-@Suite(.tags(.model))
+@Suite
 struct KaraokeRowArmingTests {
     private static func line(startMs: Int, durationMs: Int, wordCount: Int, backingFrom: Int? = nil) -> SyncedLyricLine {
         let words = (0 ..< wordCount).map { index in

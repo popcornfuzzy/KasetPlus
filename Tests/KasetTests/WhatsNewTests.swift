@@ -4,7 +4,7 @@ import Testing
 
 // MARK: - WhatsNewVersionTests
 
-@Suite(.tags(.model))
+@Suite
 struct WhatsNewVersionTests {
     @Test("Parses full semver string")
     func parsesFullSemver() {
@@ -104,7 +104,7 @@ struct WhatsNewVersionTests {
 
 // MARK: - WhatsNewVersionStoreTests
 
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 struct WhatsNewVersionStoreTests {
     private let defaults = UserDefaults(suiteName: "com.kaset.test.WhatsNewVersionStore")!
 
@@ -169,7 +169,7 @@ struct WhatsNewVersionStoreTests {
 
 // MARK: - WhatsNewProviderTests
 
-@Suite(.serialized, .tags(.service))
+@Suite(.serialized)
 struct WhatsNewProviderTests {
     private let defaults = UserDefaults(suiteName: "com.kaset.test.WhatsNewProvider")!
 
