@@ -27,8 +27,6 @@ struct FullscreenNowPlayingView: View {
     /// wide window; past this the sheet would put a handful of words on a very long line.
     private static let maxLyricsWidth: CGFloat = 720
 
-    @State private var lastLoadedIdentity: String?
-    @State private var lastLoadedSignature: String?
     @State private var loadTask: Task<Void, Never>?
     @State private var isLoadingFallback = false
     @State private var seekValue: Double = 0
@@ -583,6 +581,41 @@ struct FullscreenNowPlayingView: View {
 
     private var lyricsFadeMask: some View { LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: 0.92), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
 
+    // MARK: - Lyrics Loading
+
+    /// The search state lives in `SyncedLyricsService` (`LyricsSearchCoordinator`), so this surface and
+    /// the other two ask the same question — has this entry been searched, with these words? — and get
+    /// the same answer. The task is still this surface's: leaving the player cancels this search and no
+    /// one else's.
+    private func startLyricsLoad(for videoId: String?, forceRefresh: Bool = false) {
+        guard let task = self.syncedLyricsService.search.searchTask(
+            for: videoId,
+            player: self.playerService,
+            forceRefresh: forceRefresh
+        ) else {
+            // Nothing to search: drop the task still waiting for the previous track.
+            if videoId == nil {
+                self.loadTask?.cancel()
+                self.loadTask = nil
+            }
+            return
+        }
+        self.loadTask?.cancel()
+        self.loadTask = task
+    }
+
+    private func retryLyricsLoadIfMetadataImproved() {
+        guard let task = self.syncedLyricsService.search.retryTaskIfMetadataImproved(
+            player: self.playerService
+        ) else { return }
+        self.loadTask?.cancel()
+        self.loadTask = task
+    }
+
+    private func loadLyricsWhenReady(for videoId: String) async {
+        await self.syncedLyricsService.search.loadWhenReady(for: videoId, player: self.playerService)
+    }
+
     private func emptyLyricsState(icon: String, title: String, message: String) -> some View {
         VStack(spacing: 10) { Image(systemName: icon).font(.system(size: 34)).foregroundStyle(.white.opacity(0.7)); Text(title).font(.headline).foregroundStyle(.white.opacity(0.9)); Text(message).font(.subheadline).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center).padding(.horizontal, 20) }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -745,73 +778,6 @@ struct FullscreenNowPlayingView: View {
         }
     }
 
-    /// Starts (or restarts) the lyric lookup for a track, cancelling any lookup still waiting for the
-    /// previous track's metadata so a stale result can never land in the panel.
-    @MainActor
-    private func startLyricsLoad(for videoId: String?, forceRefresh: Bool = false) {
-        guard let videoId else {
-            self.loadTask?.cancel()
-            self.loadTask = nil
-            return
-        }
-        // A new song, a refined metadata signature, or an explicit refresh all warrant a rerun; the
-        // song that is already singing its lyrics does not — including when the page switches between
-        // the song and its video, which changes the title and duration but not the song (see
-        // `LyricsLoadDecision`). Deciding that *before* cancelling matters: these callers are
-        // `onChange`s that fire while a search is still in flight (playback starting, the title
-        // settling), and cancelling one of those left the track with no search at all until a refresh.
-        let identity = self.playerService.lyricsEntryId(for: videoId)
-        guard LyricsLoadDecision.shouldSearch(
-            videoId: identity,
-            lastSearchedVideoId: self.lastLoadedIdentity,
-            signature: self.lyricsSignature(for: videoId),
-            lastSearchedSignature: self.lastLoadedSignature,
-            hasDisplayedLyrics: self.hasDisplayedLyrics(for: identity),
-            isSearching: self.syncedLyricsService.isLoading && self.lastLoadedIdentity == identity,
-            forceRefresh: forceRefresh
-        ) else { return }
-
-        self.loadTask?.cancel()
-        self.loadTask = Task { await self.loadLyricsWhenReady(for: videoId, forceRefresh: forceRefresh) }
-    }
-
-    /// Re-runs a search that already ran for this track when the metadata it used has
-    /// since been refined — the failure mode where the pane searched before the WebView
-    /// reported the new song and then stayed on "No Lyrics Available". A result already
-    /// on screen is never re-searched on a metadata tweak.
-    @MainActor
-    private func retryLyricsLoadIfMetadataImproved() {
-        guard let videoId = self.playerService.currentTrack?.videoId,
-              self.playerService.hasObservedWebMetadata(for: videoId)
-        else { return }
-        let identity = self.playerService.lyricsEntryId(for: videoId)
-        guard self.lyricsSignature(for: videoId) != self.lastLoadedSignature,
-              !self.hasDisplayedLyrics(for: identity)
-        else { return }
-        self.startLyricsLoad(for: videoId, forceRefresh: self.lastLoadedIdentity == identity)
-    }
-
-    /// Whether a found sheet for the queue entry is on screen — whichever page of it is playing.
-    private func hasDisplayedLyrics(for identity: String) -> Bool {
-        guard let loadedVideoId = self.syncedLyricsService.currentLyricsVideoId else { return false }
-        return self.playerService.lyricsEntryId(for: loadedVideoId) == identity
-            && self.syncedLyricsService.currentLyrics.isAvailable
-    }
-
-    /// Identity of the metadata a search would run with. It changes when the WebView
-    /// refines the title/artist or the duration settles, which is exactly when a search
-    /// that ran against incomplete metadata should be retried.
-    private func lyricsSignature(for videoId: String) -> String? {
-        guard let metadata = self.playerService.lyricsSearchMetadata(for: videoId) else { return nil }
-        let duration = self.playerService.duration > 0 ? self.playerService.duration : (self.playerService.currentTrack?.duration ?? 0)
-        return LyricsSearchSignature.make(
-            videoId: videoId,
-            title: metadata.title,
-            artist: metadata.artist,
-            duration: duration
-        )
-    }
-
     private func installKeyMonitorIfNeeded() {
         guard self.keyMonitor == nil else { return }
         self.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
@@ -904,49 +870,6 @@ struct FullscreenNowPlayingView: View {
         }
     }
 
-    @MainActor
-    private func loadLyricsWhenReady(for videoId: String, forceRefresh: Bool = false) async {
-        for _ in 0 ..< 40 {
-            guard !Task.isCancelled,
-                  self.playerService.currentTrack?.videoId == videoId
-            else { return }
-            // Wait for the WebView's observed metadata before searching: it is the
-            // authoritative, normalized title/artist. Searching on the queue entry or the
-            // "Loading..." placeholder makes the providers match the wrong song (or
-            // nothing) and can leave the wrong lyrics on screen.
-            if self.playerService.hasObservedWebMetadata(for: videoId),
-               self.playerService.lyricsSearchMetadata(for: videoId) != nil
-            {
-                await self.loadLyrics(for: videoId, forceRefresh: forceRefresh)
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(250))
-        }
-
-        // The WebView never reported metadata in time: fall back to the current track's
-        // metadata rather than leaving the pane empty forever.
-        if self.playerService.lyricsSearchMetadata(for: videoId) != nil {
-            await self.loadLyrics(for: videoId, forceRefresh: forceRefresh)
-        }
-    }
-
-    @MainActor
-    private func loadLyrics(for videoId: String, forceRefresh: Bool = false) async {
-        self.isLoadingFallback = false
-        guard let track = self.playerService.currentTrack, track.videoId == videoId else { return }
-        // Search with the WebView's observed, normalized metadata when it has arrived: a
-        // queue entry can carry a title/artist YouTube has since refined, which makes the
-        // providers match the wrong song (or nothing) and caches the miss.
-        guard let metadata = self.playerService.lyricsSearchMetadata(for: videoId) else { return }
-        self.lastLoadedIdentity = self.playerService.lyricsEntryId(for: videoId)
-        self.lastLoadedSignature = self.lyricsSignature(for: videoId)
-        let info = LyricsSearchInfo(title: metadata.title, artist: metadata.artist, album: track.album?.title, duration: self.playerService.duration > 0 ? self.playerService.duration : track.duration, videoId: videoId)
-        if SettingsManager.shared.syncedLyricsEnabled { await self.syncedLyricsService.fetchLyrics(for: info, forceRefresh: forceRefresh) } else { self.syncedLyricsService.currentLyrics = .unavailable; self.syncedLyricsService.activeProvider = nil; self.syncedLyricsService.currentLyricsVideoId = videoId }
-        guard self.lastLoadedIdentity == self.playerService.lyricsEntryId(for: videoId),
-              self.playerService.currentTrack?.videoId == videoId
-        else { return }
-        if case .unavailable = self.syncedLyricsService.currentLyrics { self.isLoadingFallback = false; return }
-    }
 }
 
 // MARK: - FullscreenArtworkGeometry

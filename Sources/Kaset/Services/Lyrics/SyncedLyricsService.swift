@@ -51,6 +51,9 @@ final class SyncedLyricsService {
     /// The search a provider reload restarted, awaitable by tests.
     private(set) var providerReloadTask: Task<Void, Never>?
 
+    /// The search state every lyric surface shares (see ``LyricsSearchCoordinator``).
+    @ObservationIgnored private(set) var search: LyricsSearchCoordinator!
+
     /// The title and byline each result was searched with.
     ///
     /// A result is only as good as the words it was found with: a search that ran against a card's or
@@ -63,6 +66,7 @@ final class SyncedLyricsService {
         self.providers = providers ?? Self.providersForCurrentSettings()
         self.usesInjectedProviders = providers != nil
         self.cacheStore = cacheStore
+        self.search = LyricsSearchCoordinator(service: self)
     }
 
     private static func providersForCurrentSettings() -> [LyricsProvider] {
