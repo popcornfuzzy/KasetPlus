@@ -95,20 +95,6 @@ struct AccountSwitcherPopover: View {
     }
 }
 
-// MARK: - AccessibilityID.AccountSwitcher
-
-extension AccessibilityID {
-    enum AccountSwitcher {
-        static let container = "accountSwitcher"
-        static let header = "accountSwitcher.header"
-        static let accountsList = "accountSwitcher.accountsList"
-
-        static func accountRow(index: Int) -> String {
-            "accountSwitcher.account.\(index)"
-        }
-    }
-}
-
 // MARK: - Preview
 
 @available(macOS 26.0, *)

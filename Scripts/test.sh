@@ -13,6 +13,14 @@ set -uo pipefail
 SKIP="KasetUITests|MusicIntentIntegrationTests|CanvasVideoViewTests|KaraokeLyricsPerformanceTests"
 ATTEMPTS="${KASET_TEST_ATTEMPTS:-2}"
 
+# The UI tests launch a separately built app bundle and so cannot import the app's module; they use a
+# generated copy of AccessibilityID. Check it before the suite, because a stale copy is a UI test that
+# looks up an identifier the app no longer sets (Tests/KasetUITests is not part of this package).
+if ! Scripts/generate-ui-test-identifiers.sh --check; then
+  echo "::error::Tests/KasetUITests/TestAccessibilityIdentifiers.swift is out of date."
+  exit 1
+fi
+
 for attempt in $(seq 1 "$ATTEMPTS"); do
   echo "::group::swift test (attempt $attempt of $ATTEMPTS)"
   # The suite shares @MainActor singletons and waits on fixed timings, so it must
