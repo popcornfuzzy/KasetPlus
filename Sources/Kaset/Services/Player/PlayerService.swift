@@ -522,8 +522,12 @@ final class PlayerService: NSObject {
     /// UserDefaults key for persisting repeat mode.
     static let repeatModeKey = "playerRepeatMode"
 
-    /// Task handle for the background queue metadata enrichment service.
-    var enrichmentTask: Task<Void, Never>?
+    /// The pass a queue change started, so a burst of changes becomes one pass instead of several.
+    var enrichmentPass: Task<Void, Never>?
+
+    /// Video IDs already asked about, so a row whose metadata stays incomplete after a fetch is not
+    /// asked for again on the next change.
+    var enrichedVideoIds: Set<String> = []
 
     // MARK: - Initialization
 
@@ -592,8 +596,8 @@ final class PlayerService: NSObject {
         // Load mock state for UI tests
         self.loadMockStateIfNeeded()
 
-        // Start queue metadata enrichment service
-        self.startQueueEnrichmentService()
+        // Enrich whatever the queue is missing, from the queue's own changes.
+        self.observeQueueEnrichment()
     }
 
     /// Returns true if the given song is the current track.
