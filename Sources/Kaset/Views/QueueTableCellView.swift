@@ -480,15 +480,37 @@ class WaveformView: NSView {
     private var bars: [CALayer] = []
 
     /// The key the playing-row bars' animation is added under, so it can be found again.
-    private static let animationKey = "waveform"
+    static let animationKey = "waveform"
 
-    /// How each bar rises and falls, in points, and how long one round trip takes.
-    ///
-    /// Three different rates, which is what makes the row read as a waveform rather than as three
-    /// bars pulsing together.
-    private static let peakHeights: [CGFloat] = [12, 14, 10]
-    private static let floorHeight: CGFloat = 4
-    private static let roundTripDurations: [CFTimeInterval] = [1.6, 2.1, 1.25]
+    /// Everything the indicator draws, as data: the queue's row and any other host of this view draw
+    /// the same thing because they read the same numbers, and a test can pin them (ADR: the two
+    /// "now playing" indicators were one SwiftUI equaliser and this, and they drifted).
+    struct Rendering: Equatable {
+        let barCount: Int
+        let barWidth: CGFloat
+        let barSpacing: CGFloat
+        let cornerRadius: CGFloat
+        /// How tall each bar gets at its peak, in points.
+        let peakHeights: [CGFloat]
+        /// The shortest a bar gets while playing.
+        let floorHeight: CGFloat
+        /// The height of a bar at rest: the row's indicator when the track is not playing.
+        let restHeight: CGFloat
+        /// How long one rise-and-fall takes, per bar. Three different rates, which is what makes the
+        /// row read as a waveform rather than as three bars pulsing together.
+        let roundTripDurations: [CFTimeInterval]
+    }
+
+    static let rendering = Rendering(
+        barCount: 3,
+        barWidth: 3,
+        barSpacing: 2,
+        cornerRadius: 1,
+        peakHeights: [12, 14, 10],
+        floorHeight: 4,
+        restHeight: 8,
+        roundTripDurations: [1.6, 2.1, 1.25]
+    )
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -504,25 +526,42 @@ class WaveformView: NSView {
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
 
-        // Create 3 bars for the waveform
-        let barWidth: CGFloat = 3
-        let barSpacing: CGFloat = 2
-        let totalWidth = CGFloat(3) * barWidth + CGFloat(2) * barSpacing
-        let startX = (bounds.width - totalWidth) / 2
-
-        for i in 0 ..< 3 {
+        for _ in 0 ..< Self.rendering.barCount {
             let bar = CALayer()
             bar.backgroundColor = self.tintColor.cgColor
-            bar.cornerRadius = 1
-            bar.frame = NSRect(
-                x: startX + CGFloat(i) * (barWidth + barSpacing),
-                y: bounds.height / 2 - 4,
-                width: barWidth,
-                height: 8
-            )
+            bar.cornerRadius = Self.rendering.cornerRadius
             layer?.addSublayer(bar)
             self.bars.append(bar)
         }
+        self.centreBars()
+    }
+
+    /// Puts the bars back in the middle of whatever width and height the host gave the view.
+    ///
+    /// The queue's row holds this at 24 × 16, where this is the position the bars have always had;
+    /// a playlist row hosts the same view in its own, narrower indicator column, and the bars have to
+    /// centre there rather than stay where the queue's slot put them.
+    private func centreBars() {
+        let rendering = Self.rendering
+        let totalWidth = CGFloat(rendering.barCount) * rendering.barWidth
+            + CGFloat(rendering.barCount - 1) * rendering.barSpacing
+        let startX = (bounds.width - totalWidth) / 2
+        let height = min(rendering.restHeight, bounds.height)
+        let y = (bounds.height - height) / 2
+
+        for (index, bar) in self.bars.enumerated() {
+            bar.frame = NSRect(
+                x: startX + CGFloat(index) * (rendering.barWidth + rendering.barSpacing),
+                y: y,
+                width: rendering.barWidth,
+                height: height
+            )
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        self.centreBars()
     }
 
     private func updateAnimation() {
@@ -531,10 +570,7 @@ class WaveformView: NSView {
         } else {
             self.stopAnimation()
             // Reset to static middle position
-            for bar in self.bars {
-                bar.frame.size.height = 8
-                bar.frame.origin.y = (bounds.height - 8) / 2
-            }
+            self.centreBars()
         }
     }
 
@@ -548,13 +584,14 @@ class WaveformView: NSView {
     private func startAnimation() {
         guard self.bars.allSatisfy({ $0.animation(forKey: Self.animationKey) == nil }) else { return }
 
-        let floor = Swift.min(Self.floorHeight, self.bounds.height)
+        let rendering = Self.rendering
+        let floor = Swift.min(rendering.floorHeight, self.bounds.height)
         for (index, bar) in self.bars.enumerated() {
-            let peak = Swift.min(Self.peakHeights[index], self.bounds.height)
+            let peak = Swift.min(rendering.peakHeights[index], self.bounds.height)
             let animation = CAKeyframeAnimation(keyPath: "bounds.size.height")
             animation.values = [floor, peak, floor]
             animation.keyTimes = [0, 0.5, 1]
-            animation.duration = Self.roundTripDurations[index]
+            animation.duration = rendering.roundTripDurations[index]
             animation.repeatCount = .infinity
             animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             animation.isRemovedOnCompletion = false
