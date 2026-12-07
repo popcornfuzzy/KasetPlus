@@ -369,6 +369,7 @@ final class WindowShellController: NSSplitViewController {
     /// A title view AppKit left in the row is being worked around (see `checkTitleSlot`).
     private var pendingTitleSlotRepair: Task<Void, Never>?
 
+    #if DEBUG
     // MARK: - Diagnostics state
 
     /// Throttling for the layout log: one entry per meaningful width change, not one per layout pass.
@@ -379,6 +380,7 @@ final class WindowShellController: NSSplitViewController {
     private var hasLoggedSidebarSurface = false
     private var sidebarSurfaceProbeAttempts = 0
     private var sidebarSurfaceSettledProbe: Task<Void, Never>?
+    #endif
 
     /// Whether the app has already placed the Now Playing divider at its first-run width. After that
     /// AppKit's autosave owns the position, so the app must never touch it again.
@@ -436,8 +438,10 @@ final class WindowShellController: NSSplitViewController {
         // re-asserted every pass, alongside the minimum the window itself is held to.
         self.applyPaneLimits()
         self.applyWindowMinimumSize()
+        #if DEBUG
         self.logLayoutIfNeeded()
         self.logSidebarSurfaceIfNeeded()
+        #endif
         self.installToolbar()
         if let window = self.view.window {
             self.barBackdrop.install(in: window, contentPane: self.contentController.view)
@@ -801,6 +805,7 @@ final class WindowShellController: NSSplitViewController {
         self.onInspectorCollapsedChange?(collapsed)
     }
 
+    #if DEBUG
     // MARK: - Diagnostics
 
     /// Writes the window's state on every meaningful resize, which is where a collapsing column is
@@ -1255,6 +1260,8 @@ final class WindowShellController: NSSplitViewController {
         }
         return false
     }
+
+    #endif
 
     /// Places the Now Playing divider at the width the app opens it at, once.
     ///

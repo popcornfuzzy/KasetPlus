@@ -59,7 +59,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Focus and click tracing. A control that does nothing and a sidebar that looks inactive have
         // one shared set of causes — whether the window is actually key, and whether the click reaches
         // the app at all — and neither is visible from a view's own state.
+        #if DEBUG
         self.installUITrace()
+        #endif
 
         // Measures a main thread that stops answering, from a thread that is still running — the one
         // thing the app cannot log about itself. See `MainThreadStallReporter`.
@@ -110,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    #if DEBUG
     // MARK: - Focus & click tracing
 
     /// The monitor that reports every click the app receives, so a control that "does nothing" can be
@@ -171,6 +174,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             + "appActive=\(NSApp.isActive) windowIsKey=\(window?.isKeyWindow ?? false)"
         DiagnosticsLogger.ui.info("\(message, privacy: .public)")
     }
+
+    #endif
 
     // MARK: - Main Window
 

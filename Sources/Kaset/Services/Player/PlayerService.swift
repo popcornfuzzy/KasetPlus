@@ -89,11 +89,13 @@ final class PlayerService: NSObject {
             DiagnosticsLogger.player.notice(
                 "NOWPLAYING '\(previous?.title ?? "nil", privacy: .public)' (\(previous?.videoId ?? "-", privacy: .public)) -> '\(self.currentTrack?.title ?? "nil", privacy: .public)' (\(self.currentTrack?.videoId ?? "-", privacy: .public))"
             )
-            let frames = Thread.callStackSymbols.dropFirst().prefix(8).map { frame -> String in
-                let parts = frame.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: true)
-                return parts.count == 4 ? String(parts[3]) : String(frame)
-            }.joined(separator: " <- ")
-            DiagnosticsLogger.player.debug("NOWPLAYING writer: \(frames, privacy: .public)")
+            #if DEBUG
+                let frames = Thread.callStackSymbols.dropFirst().prefix(8).map { frame -> String in
+                    let parts = frame.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: true)
+                    return parts.count == 4 ? String(parts[3]) : String(frame)
+                }.joined(separator: " <- ")
+                DiagnosticsLogger.player.debug("NOWPLAYING writer: \(frames, privacy: .public)")
+            #endif
         }
     }
 
