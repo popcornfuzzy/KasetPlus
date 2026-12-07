@@ -92,11 +92,12 @@ struct KasetApp: App {
 
         // Use mock client in UI test mode, real client otherwise
         let realClient = YTMusicClient(authService: auth, webKitManager: webkit)
-        let client: YTMusicClientProtocol = if UITestConfig.isUITestMode {
-            MockUITestYTMusicClient()
-        } else {
-            realClient
-        }
+        #if DEBUG
+        // The UI suites launch the Debug product, which is the only build that carries the fake.
+        let client: YTMusicClientProtocol = UITestConfig.isUITestMode ? MockUITestYTMusicClient() : realClient
+        #else
+        let client: YTMusicClientProtocol = realClient
+        #endif
 
         // Wire up dependencies
         player.setYTMusicClient(client)

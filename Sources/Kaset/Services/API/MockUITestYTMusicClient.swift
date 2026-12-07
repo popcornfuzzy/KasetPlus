@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 
 /// A mock implementation of YTMusicClientProtocol for UI testing.
@@ -756,3 +757,4 @@ final class MockUITestYTMusicClient: YTMusicClientProtocol {
         }
     }
 }
+#endif

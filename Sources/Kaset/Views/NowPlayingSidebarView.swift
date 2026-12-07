@@ -1557,6 +1557,7 @@ struct NowPlayingSidebarView: View {
     }
 }
 
+#if DEBUG
 @available(macOS 26.0, *)
 #Preview {
     NowPlayingSidebarView()
@@ -1566,3 +1567,4 @@ struct NowPlayingSidebarView: View {
         .environment(CanvasService())
         .frame(width: 380, height: 760)
 }
+#endif
