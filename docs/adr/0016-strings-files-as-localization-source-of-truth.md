@@ -4,7 +4,7 @@
 
 Accepted
 
-Supersedes [ADR-0012: Localization Strategy (String Catalogs)](0012-localization-strategy.md).
+Supersedes [ADR-0061: Localization Strategy (String Catalogs)](0061-localization-strategy.md).
 
 ## Context
 
@@ -38,7 +38,7 @@ updated afterwards — it lacks the entire History feature's strings
 closed`, …) that the `.lproj` files already contain. Its only unique content was
 a single dormant entry, `"Home" -> "Beranda"` (`id`).
 
-[ADR-0012 (localization strategy)](0012-localization-strategy.md) declared the
+[ADR-0061 (localization strategy)](0061-localization-strategy.md) declared the
 catalog the single source of truth, and `Scripts/build-app.sh` compiled it with
 `xcrun xcstringstool`. That ADR was never indexed (the ADR index maps 0012 to
 *Synced Lyrics Provider Architecture*), carries a duplicated number, and is
@@ -53,7 +53,7 @@ That validation has now failed: a catalog cannot share a target's resources with
 translations. `Sources/Kaset/Resources/Localizable.xcstrings` was deleted, and no
 string catalog may be added back alongside the `.lproj` files.
 
-The string-wrapping API surface from ADR-0012 is unaffected and still applies —
+The string-wrapping API surface from ADR-0061 is unaffected and still applies —
 only the storage format changed:
 
 | Context | Pattern |

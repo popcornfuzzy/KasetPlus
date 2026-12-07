@@ -1,4 +1,4 @@
-# ADR-0056: The app as an offscreen value (`KasetHarness` and `--probe`)
+# ADR-0066: The app as an offscreen value (`KasetHarness` and `--probe`)
 
 **Status:** Accepted
 **Date:** 2026-12-05

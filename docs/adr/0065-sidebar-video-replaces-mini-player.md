@@ -1,4 +1,4 @@
-# ADR-0032: Sidebar Video Replaces the Mini Player
+# ADR-0065: Sidebar Video Replaces the Mini Player
 
 - Status: Accepted
 - Date: 2026-10-17

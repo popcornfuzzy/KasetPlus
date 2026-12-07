@@ -477,9 +477,18 @@ class WaveformView: NSView {
         }
     }
 
-    private var timer: Timer?
     private var bars: [CALayer] = []
-    private var startTime: CFTimeInterval = 0
+
+    /// The key the playing-row bars' animation is added under, so it can be found again.
+    private static let animationKey = "waveform"
+
+    /// How each bar rises and falls, in points, and how long one round trip takes.
+    ///
+    /// Three different rates, which is what makes the row read as a waveform rather than as three
+    /// bars pulsing together.
+    private static let peakHeights: [CGFloat] = [12, 14, 10]
+    private static let floorHeight: CGFloat = 4
+    private static let roundTripDurations: [CFTimeInterval] = [1.6, 2.1, 1.25]
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -529,49 +538,34 @@ class WaveformView: NSView {
         }
     }
 
+    /// Animates the bars on the render server.
+    ///
+    /// This used to be a 30 Hz `Timer` that resized three layers from the main thread, which meant a
+    /// wake-up and a `CATransaction` per frame for a row that only has to look like it is playing. A
+    /// keyframe animation is handed to Core Animation once; the layer tree animates it without the
+    /// app being scheduled at all. The bars' anchor points keep them centred while their height
+    /// changes, which is the recentring the timer used to do by hand.
     private func startAnimation() {
-        guard timer == nil else { return }
+        guard self.bars.allSatisfy({ $0.animation(forKey: Self.animationKey) == nil }) else { return }
 
-        self.startTime = CACurrentMediaTime()
-
-        // Use Timer for 30fps animation - simpler and safer than CVDisplayLink
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.updateBars()
-            }
-        }
-        // Add to common run loop modes to ensure it runs during tracking/dragging
-        if let timer {
-            RunLoop.current.add(timer, forMode: .common)
+        let floor = Swift.min(Self.floorHeight, self.bounds.height)
+        for (index, bar) in self.bars.enumerated() {
+            let peak = Swift.min(Self.peakHeights[index], self.bounds.height)
+            let animation = CAKeyframeAnimation(keyPath: "bounds.size.height")
+            animation.values = [floor, peak, floor]
+            animation.keyTimes = [0, 0.5, 1]
+            animation.duration = Self.roundTripDurations[index]
+            animation.repeatCount = .infinity
+            animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            animation.isRemovedOnCompletion = false
+            bar.add(animation, forKey: Self.animationKey)
         }
     }
 
     private func stopAnimation() {
-        self.timer?.invalidate()
-        self.timer = nil
-    }
-
-    private func updateBars() {
-        guard self.isAnimating else { return }
-
-        let elapsed = CACurrentMediaTime() - self.startTime
-        let barHeights: [CGFloat] = [
-            4 + 8 * CGFloat(abs(sin(elapsed * 4))),
-            4 + 10 * CGFloat(abs(sin(elapsed * 3 + 1))),
-            4 + 6 * CGFloat(abs(sin(elapsed * 5 + 2))),
-        ]
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true) // Disable implicit animations
-        for (i, bar) in self.bars.enumerated() {
-            let height = min(barHeights[i], bounds.height)
-            bar.frame.size.height = height
-            bar.frame.origin.y = (bounds.height - height) / 2
+        for bar in self.bars {
+            bar.removeAnimation(forKey: Self.animationKey)
         }
-        CATransaction.commit()
     }
 
-    deinit {
-        self.stopAnimation()
-    }
 }

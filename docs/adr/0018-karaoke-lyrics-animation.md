@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-Word-synced lyrics arrived with ADR-0013, and `SyncedLyricsDisplayView` rendered them by rebuilding an
+Word-synced lyrics arrived with ADR-0062, and `SyncedLyricsDisplayView` rendered them by rebuilding an
 `AttributedString` on every playback sample: each word got a binary colour (`progress > 0 ? 1 : 0.30`)
 with an 80 ms linear animation attached to `currentTimeMs`.
 

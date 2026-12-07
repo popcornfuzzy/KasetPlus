@@ -1,4 +1,4 @@
-# ADR-0013: Album Canvas in Fullscreen Now Playing
+# ADR-0063: Album Canvas in Fullscreen Now Playing
 
 ## Status
 

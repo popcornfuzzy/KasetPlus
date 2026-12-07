@@ -69,4 +69,4 @@ when nothing proves a better one. A wrong album is worse than the one YouTube Mu
   its credits, so the ranked query is what keeps it behind the real album.
 - Album resolution does not feed the canvas lookup: the canvas is keyed by `videoId` and resolved from
   YouTube's reported album, and the Apple Music provider already discovers the album from Apple's song
-  record (ADR-0013). A canvas that arrives before the album is resolved does not need to be redone.
+  record (ADR-0063). A canvas that arrives before the album is resolved does not need to be redone.

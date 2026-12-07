@@ -6,7 +6,7 @@ This document covers testing strategies, commands, and best practices for Kaset.
 
 ### Unit Tests
 
-The full unit suite is held to **two minutes**. Measured on a 10-core Mac: **~105s** for 2097 tests,
+The full unit suite is held to **two minutes**. Measured on a 10-core Mac: **~57s** for 2418 tests,
 serial, with the three opt-in environment suites skipped. Past that, the problem is a test waiting on
 something it should have been told, not the machine. There is one rule behind the budget: **a test whose
 result depends on the machine is opt-in.**
@@ -51,7 +51,7 @@ cold one is minutes.
 `swift test` mounts the app's **real window** through `KasetHarness`: the root view `KasetApp` hands
 to its window, the real services, the real pages. The window is transparent, ordered in beyond the
 display, never key, in a `.prohibited` process — nothing appears and nothing takes focus. See
-[ADR-0056](adr/0056-offscreen-app-harness.md).
+[ADR-0066](adr/0066-offscreen-app-harness.md).
 
 ```bash
 # structural + rendering facts about the app, in-process

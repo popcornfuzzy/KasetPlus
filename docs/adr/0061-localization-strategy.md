@@ -1,4 +1,4 @@
-# ADR-0012: Localization Strategy (String Catalogs)
+# ADR-0061: Localization Strategy (String Catalogs)
 
 > **Superseded by [ADR-0016](0016-strings-files-as-localization-source-of-truth.md).**
 > String Catalogs were dropped: a `Localizable.xcstrings` catalog cannot share a

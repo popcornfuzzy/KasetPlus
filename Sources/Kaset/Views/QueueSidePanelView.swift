@@ -448,6 +448,8 @@ struct QueueListControllerRepresentable: NSViewControllerRepresentable {
         var isDragging = false
         /// Whether the rows above are out of date with the queue the view last handed down.
         private(set) var needsReload = false
+        /// Table rows whose content changed while the list stayed the same, so only they are redrawn.
+        private(set) var pendingRowReloads = IndexSet()
         private var hasPerformedInitialScroll = false
         private var previousCurrentIndex: Int?
         private var isUserScrolling = false
@@ -599,10 +601,30 @@ struct QueueListControllerRepresentable: NSViewControllerRepresentable {
         /// reloading for it would rebuild every visible row right after the drop — the whole-queue
         /// flicker a drop ended with. So a state that matches what is already shown is a no-op.
         func apply(queue: [Song], currentIndex: Int, manualQueueCount: Int) {
-            let changed = queue != self.queue
-                || currentIndex != self.currentIndex
-                || manualQueueCount != self.manualQueueCount
-            guard changed else { return }
+            let previousQueue = self.queue
+            let previousCurrentIndex = self.currentIndex
+            let previousManualQueueCount = self.manualQueueCount
+
+            // Which songs differ, position by position. Positions only line up while the queue keeps
+            // its length, and that is the common case: a track change, a title filling in on one row,
+            // a like landing on another.
+            var changedSongs = IndexSet()
+            let sameShape = queue.count == previousQueue.count
+                && manualQueueCount == previousManualQueueCount
+            if sameShape {
+                for index in queue.indices where queue[index] != previousQueue[index]
+                    || Self.showsDifferentContent(queue[index], previousQueue[index])
+                {
+                    changedSongs.insert(index)
+                }
+            }
+
+            guard !changedSongs.isEmpty
+                || queue.count != previousQueue.count
+                || currentIndex != previousCurrentIndex
+                || manualQueueCount != previousManualQueueCount
+            else { return }
+
             // One rebuild for the three properties: each `didSet` would otherwise rebuild the rows for
             // itself, which is three walks of the queue on every update.
             self.isInstallingState = true
@@ -610,8 +632,32 @@ struct QueueListControllerRepresentable: NSViewControllerRepresentable {
             self.currentIndex = currentIndex
             self.manualQueueCount = manualQueueCount
             self.isInstallingState = false
+            let previousRows = self.rows
             self.rebuildRows()
-            self.needsReload = true
+
+            // A row whose song changed, and the two the playhead moved between, are the only rows
+            // whose content is now wrong. Redrawing just those leaves the rest of the table — its row
+            // views, its selection and a scroll the reader is in the middle of — alone. A caption
+            // appearing or the queue changing length is a different list, and is reloaded whole.
+            guard sameShape, previousRows.count == self.rows.count else {
+                self.needsReload = true
+                return
+            }
+
+            var rowIndexes = IndexSet()
+            for index in changedSongs {
+                if let row = self.tableRow(forQueueIndex: index) {
+                    rowIndexes.insert(row)
+                }
+            }
+            if currentIndex != previousCurrentIndex {
+                for index in [previousCurrentIndex, currentIndex] {
+                    if let row = self.tableRow(forQueueIndex: index) {
+                        rowIndexes.insert(row)
+                    }
+                }
+            }
+            self.pendingRowReloads.formUnion(rowIndexes)
         }
 
         /// Rebuilds the table when its rows are out of date, unless a row is being dragged.
@@ -622,9 +668,20 @@ struct QueueListControllerRepresentable: NSViewControllerRepresentable {
         func reloadIfNeeded(in tableView: NSTableView?) {
             guard let tableView, !self.isDragging else { return }
             // The count check is the first display: the table starts empty whatever state it is given.
-            guard self.needsReload || tableView.numberOfRows != self.rows.count else { return }
-            self.needsReload = false
-            tableView.reloadData()
+            if self.needsReload || tableView.numberOfRows != self.rows.count {
+                self.needsReload = false
+                self.pendingRowReloads.removeAll()
+                tableView.reloadData()
+                return
+            }
+
+            guard !self.pendingRowReloads.isEmpty else { return }
+            let rows = self.pendingRowReloads
+            self.pendingRowReloads.removeAll()
+            tableView.reloadData(
+                forRowIndexes: rows,
+                columnIndexes: IndexSet(integersIn: 0 ..< max(tableView.numberOfColumns, 1))
+            )
         }
 
         /// The hand-queued rows the reader added, directly below the playing row.
@@ -672,6 +729,19 @@ struct QueueListControllerRepresentable: NSViewControllerRepresentable {
             }
             self.rowByQueueIndex = lookup
             self.rows = rows
+        }
+
+        /// Whether the two are the same track drawn differently: a title that arrived after the queue
+        /// was built, an artist list that filled in, a duration or artwork that replaced a placeholder.
+        ///
+        /// `Song`'s own equality is identity — the video ID — because that is what selection, drags and
+        /// deduplication are about, and it makes a row that was enriched look unchanged. A row that has
+        /// to show the new text needs the fields the cell draws compared as well.
+        private static func showsDifferentContent(_ lhs: Song, _ rhs: Song) -> Bool {
+            lhs.title != rhs.title
+                || lhs.artists.map(\.name) != rhs.artists.map(\.name)
+                || lhs.duration != rhs.duration
+                || lhs.thumbnailURL != rhs.thumbnailURL
         }
 
         /// The queue index of a table row, or `nil` for a caption row.
