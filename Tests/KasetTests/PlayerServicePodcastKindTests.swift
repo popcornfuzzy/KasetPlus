@@ -144,6 +144,60 @@ struct PlayerServicePodcastKindTests {
         #expect(!self.playerService.isCurrentTrackPodcast)
     }
 
+    /// A row that came from search, a saved playlist or a link names the show as a channel credit and
+    /// carries no `"podcast"` marker: the recorded type is the only thing that says it is an episode.
+    @Test("An episode is a podcast from its recorded type, with no artist marker")
+    func episodeIsClassifiedByItsRecordedType() async {
+        let episode = Song(
+            id: "typed-episode",
+            title: "Episode 1",
+            artists: [Artist(id: "UCshow123", name: "The Test Show")],
+            album: nil,
+            duration: 3600,
+            thumbnailURL: nil,
+            videoId: "typed-episode",
+            musicVideoType: .podcastEpisode
+        )
+
+        await self.playerService.playQueue([episode], startingAt: 0)
+
+        #expect(self.playerService.isCurrentTrackPodcast)
+        // The episode's page draws a picture, so the video does not wait for a DOM measurement.
+        #expect(self.playerService.hasVideoSurface)
+        #expect(self.playerService.isSidebarVideoEnabled)
+    }
+
+    /// A `"Loading..."`-free row with no type at all — a saved queue written before the type was
+    /// carried — is identified through its record, and the record's type is what classifies it.
+    @Test("A row with no type still plays as an episode once its record is read")
+    func untypedEpisodeIsClassifiedFromItsRecord() async {
+        let row = Song(
+            id: "untyped-episode",
+            title: "Episode 1",
+            artists: [Artist(id: "UCshow123", name: "The Test Show")],
+            album: nil,
+            duration: 3600,
+            thumbnailURL: nil,
+            videoId: "untyped-episode"
+        )
+        self.mockClient.songResponses[row.videoId] = Song(
+            id: row.videoId,
+            title: row.title,
+            artists: [Artist(id: "UCshow123", name: "The Test Show")],
+            album: nil,
+            duration: 3600,
+            thumbnailURL: nil,
+            videoId: row.videoId,
+            musicVideoType: .podcastEpisode
+        )
+
+        await self.playerService.playQueue([row], startingAt: 0)
+
+        #expect(self.mockClient.getSongVideoIds.contains(row.videoId))
+        #expect(self.playerService.isCurrentTrackPodcast)
+        #expect(self.playerService.hasVideoSurface)
+    }
+
     @Test("An artist-page episode keeps currentEpisode set but is not a podcast")
     func artistPageEpisodeIsNotClassifiedAsPodcast() async {
         let episode = ArtistEpisode(videoId: "live-video", title: "24/7 Live Radio", isLive: true)

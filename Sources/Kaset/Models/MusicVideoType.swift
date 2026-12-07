@@ -26,9 +26,26 @@ enum MusicVideoType: String, Codable {
     case podcastEpisode = "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
 
     /// Whether this video type has actual video content worth showing.
-    /// Only Official Music Videos have meaningful video.
+    /// Only Official Music Videos have meaningful video. For "is there a picture to show", see
+    /// ``hasPicture``.
     var hasVideoContent: Bool {
         self == .omv
+    }
+
+    /// Whether this type is a podcast episode.
+    ///
+    /// YouTube reports every episode with this type. The `"podcast"` artist marker a queue row
+    /// carries is only a hint, and rows from search, a playlist or history have no marker at all.
+    var isPodcastEpisode: Bool {
+        self == .podcastEpisode
+    }
+
+    /// Whether the page for this type has a picture to show.
+    ///
+    /// An episode is one: it is the video the podcast experience draws, even though it is not a
+    /// music video and has no song to pair with.
+    var hasPicture: Bool {
+        self.hasVideoContent || self.isPodcastEpisode
     }
 
     /// Human-readable description of the video type.

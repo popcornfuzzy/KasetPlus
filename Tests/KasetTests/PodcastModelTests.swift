@@ -131,6 +131,19 @@ struct PodcastModelTests {
             #expect(episode.id == "ep123")
         }
 
+        /// The row has to say what it is: a show page can list an episode with no show name, and the
+        /// player recognises an episode by its recorded type when there is no `"podcast"` marker.
+        @Test("An episode plays as a podcast episode even when the show is unnamed")
+        func playbackSongStatesTheEpisodeType() {
+            let song = Self.makeEpisode(id: "ep-typed").playbackSong
+
+            #expect(song.musicVideoType?.isPodcastEpisode == true)
+            #expect(song.musicVideoType?.hasPicture == true)
+            // It is not a music video with a song version to pair with.
+            #expect(song.musicVideoType?.hasVideoContent == false)
+            #expect(song.artists.isEmpty)
+        }
+
         private static func makeEpisode(
             id: String = "ep1",
             durationSeconds: Int? = nil,

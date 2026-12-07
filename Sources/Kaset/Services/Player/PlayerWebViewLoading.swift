@@ -156,6 +156,15 @@ enum PlayerWebViewPage: Equatable {
     }
 }
 
+/// What to do about a preload hold Kaset has asked to lift (see
+/// ``PlayerWebViewPreload/holdRelease(isPageLoading:)``).
+enum PreloadHoldRelease: Equatable {
+    /// The document that carries the hold is up: lift it.
+    case applyNow
+    /// The document that carries the hold is still arriving: lift it there, once it is up.
+    case waitForPageLoad
+}
+
 // MARK: - PlayerWebViewPreload
 
 /// What the app does with the shared WebView before anything is played.
@@ -217,6 +226,24 @@ enum PlayerWebViewPreload {
     /// change what is on screen.
     static func canLoadPreload(currentVideoId: String?, page: PlayerWebViewPage) -> Bool {
         currentVideoId == nil && (page == .empty || page == .shell)
+    }
+
+    /// Whether a silent page may be handed over to whatever surface is drawing it.
+    ///
+    /// A restored session's page is loaded ahead of a play that has not happened yet: handing it over
+    /// started the episode on launch, before anything was pressed. Its hold falls when Kaset drives
+    /// playback, which is the reader asking for it.
+    static func canHandOverToUser(isPageSilent: Bool, isPendingRestoredLoadDeferred: Bool) -> Bool {
+        isPageSilent && !isPendingRestoredLoadDeferred
+    }
+
+    /// What to do about a preload hold Kaset has asked to lift.
+    ///
+    /// The hold is code the *document* installs for itself, from the `kaset_preload` flag in the
+    /// page's URL, so a release only reaches a document that is up: one asked for while the page is
+    /// loading runs against the document being replaced, and the arriving page keeps its own hold.
+    static func holdRelease(isPageLoading: Bool) -> PreloadHoldRelease {
+        isPageLoading ? .waitForPageLoad : .applyNow
     }
 
     /// Whether a host (`PersistentPlayerView`) may deliver the page for a track.

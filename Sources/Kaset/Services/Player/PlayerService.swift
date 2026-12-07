@@ -668,8 +668,14 @@ final class PlayerService: NSObject {
         self.switchPlaybackVariant(toVideo: enabled)
     }
 
+    /// Whether a track is a podcast episode.
+    ///
+    /// A row carries one or the other: the recorded type is what YouTube says the video is, and the
+    /// `"podcast"` artist marker is what `PodcastEpisode.playbackSong` says. Reading the marker alone
+    /// made every row that came from search, a playlist, history or a link a music track.
     func isPodcastTrack(_ song: Song?) -> Bool {
         guard let song else { return false }
+        if song.musicVideoType?.isPodcastEpisode == true { return true }
         return song.artists.contains(where: { $0.id == "podcast" })
     }
 
@@ -1100,6 +1106,10 @@ final class PlayerService: NSObject {
         self.currentTrack = song
         // A paired music video is a video surface for the sidebar toggle even though the song plays.
         self.currentTrackHasVideo = self.currentTrackVideoVariant != nil
+        // An episode's page draws a picture, so its video can be placed while it starts.
+        if song.musicVideoType?.hasPicture == true {
+            self.currentTrackHasVideo = true
+        }
 
         // Kaset-driven track changes (`next()`, `previous()`, `playFromQueue`) don't produce a
         // WebView metadata change, so `updateTrackMetadata`'s `trackChanged` reconciliation never
@@ -1413,6 +1423,9 @@ final class PlayerService: NSObject {
 
         if self.isPendingRestoredLoadDeferred {
             self.state = .paused
+            // A page sounding anyway must be silenced: YouTube Music starts itself when it can, and a
+            // pause that only moved the transport left the audio running with no way to stop it.
+            SingletonPlayerWebView.shared.pause()
             return
         }
 

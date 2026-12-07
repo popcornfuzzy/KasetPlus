@@ -16,8 +16,8 @@ struct Song: Identifiable, Codable, Hashable {
     /// Whether this track has a music video available.
     var hasVideo: Bool?
 
-    /// The type of music video (OMV, ATV, UGC, etc.).
-    /// Use `musicVideoType?.hasVideoContent` to check if video is worth displaying.
+    /// The type of music video (OMV, ATV, UGC, episode, etc.).
+    /// Use `musicVideoType?.hasPicture` for whether there is a picture to show.
     var musicVideoType: MusicVideoType?
 
     /// The track's total plays as the artist page reports them ("1.6M plays"), or `nil` where the

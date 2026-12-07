@@ -55,6 +55,8 @@ struct PodcastEpisode: Identifiable, Hashable {
     /// Episodes have no album and no artist page, so the show's name is carried as the artist — the same
     /// shape the episode rows and the fullscreen player use. One mapping for every caller, so a page
     /// cannot play an episode as a differently shaped song than the row beside it.
+    ///
+    /// The type travels with it, so the row says it is an episode without waiting for its record.
     var playbackSong: Song {
         Song(
             id: self.id,
@@ -63,7 +65,8 @@ struct PodcastEpisode: Identifiable, Hashable {
             album: nil,
             duration: self.durationSeconds.map { TimeInterval($0) },
             thumbnailURL: self.thumbnailURL,
-            videoId: self.id
+            videoId: self.id,
+            musicVideoType: .podcastEpisode
         )
     }
 }

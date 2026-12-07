@@ -403,7 +403,7 @@ extension PlayerService {
                 let hasVideoVariant = self.currentTrackVideoVariant != nil
                     || (songData.counterpart?.isVideoVariant ?? false)
                 if let videoType = songData.musicVideoType {
-                    let hasVideo = videoType.hasVideoContent || hasVideoVariant
+                    let hasVideo = videoType.hasPicture || hasVideoVariant
                     self.updateVideoAvailabilityFromAPI(hasVideo: hasVideo, videoId: videoId)
                     self.logger.debug("Video availability from API: \(videoType.rawValue) -> hasVideo=\(hasVideo)")
                 } else if hasVideoVariant {

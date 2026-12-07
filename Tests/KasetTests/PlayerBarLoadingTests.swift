@@ -644,6 +644,29 @@ struct PlayerBarLoadingTests {
         #expect(self.playerService.shouldLoadPendingVideoBeforePlayback)
     }
 
+    // MARK: - Releasing a preload hold
+
+    /// A restored session that has not been played is held, not handed over: handing it over let the
+    /// page start the episode on launch (YouTube Music's own autoplay does not ask) while the
+    /// transport said paused.
+    @Test("A restored session's silent page is not handed over before it is played")
+    func deferredSessionPageStaysHeld() {
+        #expect(PlayerWebViewPreload.canHandOverToUser(isPageSilent: true, isPendingRestoredLoadDeferred: true) == false)
+        #expect(PlayerWebViewPreload.canHandOverToUser(isPageSilent: true, isPendingRestoredLoadDeferred: false))
+        // Nothing to hand over once the page is not silent (it is already being played from).
+        #expect(PlayerWebViewPreload.canHandOverToUser(isPageSilent: false, isPendingRestoredLoadDeferred: false) == false)
+    }
+
+    /// The hold is installed by the document, from the flag its URL carries, so a release that runs
+    /// while the page is still loading lifts nothing: the document that arrives keeps its own hold and
+    /// the app has already stopped treating the page as a placeholder (a still frame, and a transport
+    /// waiting forever). It waits for that document instead.
+    @Test("A preload hold is only released into the document that carries it")
+    func preloadHoldReleaseWaitsForItsDocument() {
+        #expect(PlayerWebViewPreload.holdRelease(isPageLoading: false) == .applyNow)
+        #expect(PlayerWebViewPreload.holdRelease(isPageLoading: true) == .waitForPageLoad)
+    }
+
     // MARK: - A restored session's position
 
     @Test("A deferred session reports the position to preload from")

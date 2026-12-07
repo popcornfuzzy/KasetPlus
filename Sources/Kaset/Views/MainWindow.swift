@@ -424,6 +424,9 @@ struct MainWindow: View {
         let placesVideo = hasSlot && hasVideo
         let showsVideo = placesVideo && self.podcastVideoPreferences.isVideoEnabled
 
+        // A hidden host still has to sit *inside* the window: this layer is the only host while the
+        // podcast experience is up, and WebKit suspends a page whose view leaves the window (a frozen
+        // frame, no audio). The opacity hides it.
         PersistentPlayerView(
             videoId: videoId,
             isExpanded: true,
@@ -431,7 +434,7 @@ struct MainWindow: View {
         )
         .frame(width: placesVideo ? slot.width : 1, height: placesVideo ? slot.height : 1)
         .clipShape(RoundedRectangle(cornerRadius: 16))
-        .position(x: placesVideo ? slot.midX : -100, y: placesVideo ? slot.midY : -100)
+        .position(x: placesVideo ? slot.midX : 0, y: placesVideo ? slot.midY : 0)
         .opacity(showsVideo ? 1 : 0)
         .allowsHitTesting(false)
         .animation(.easeInOut(duration: 0.22), value: showsVideo)

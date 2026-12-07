@@ -35,6 +35,9 @@ final class SingletonPlayerWebView {
     /// Progress observation for the page load in flight, replaced with each WebView.
     private var estimatedProgressObservation: NSKeyValueObservation?
 
+    /// A preload hold whose release was asked for before the document carrying it had arrived.
+    private var isPreloadStandDownPending = false
+
     /// The YouTube Music shell: the cheapest page that warms the app, and one that carries no track.
     /// It is held silent like a preloaded track — a shell left to itself could play something the app
     /// is not tracking.
@@ -316,10 +319,34 @@ final class SingletonPlayerWebView {
         guard self.page == .preloaded else { return }
         self.page = .playback
         self.logger.info("Releasing the preload hold")
-        self.webView?.evaluateJavaScript(
-            "window.__kasetPreloadStandDown && window.__kasetPreloadStandDown();",
-            completionHandler: nil
-        )
+        self.standDownPreloadHoldInCurrentDocument()
+    }
+
+    /// Runs the page's stand-down script in the document that is up now.
+    ///
+    /// A release fired at a page that is still loading reaches the document being replaced, and the
+    /// arriving one keeps its own hold for good — a still frame and a `play()` that is always
+    /// swallowed. The release waits for the document instead (`didFinish`).
+    private func standDownPreloadHoldInCurrentDocument() {
+        guard let webView else { return }
+
+        switch PlayerWebViewPreload.holdRelease(isPageLoading: webView.isLoading) {
+        case .waitForPageLoad:
+            self.isPreloadStandDownPending = true
+            self.logger.info("Preload hold release waiting for the page to finish loading")
+        case .applyNow:
+            self.isPreloadStandDownPending = false
+            webView.evaluateJavaScript(
+                "window.__kasetPreloadStandDown && window.__kasetPreloadStandDown();",
+                completionHandler: nil
+            )
+        }
+    }
+
+    /// Lifts a hold whose release was asked for before its document existed.
+    func standDownDeferredPreloadHoldIfNeeded() {
+        guard self.isPreloadStandDownPending else { return }
+        self.standDownPreloadHoldInCurrentDocument()
     }
 
     /// Hands a page the user can now see back to them.
@@ -328,7 +355,17 @@ final class SingletonPlayerWebView {
     /// no longer held: whatever it plays, the user asked for it there and the app tracks it like any
     /// other page. Nothing else makes a silent page authoritative.
     func handOverToUser() {
-        guard self.page.isSilent else { return }
+        let isDeferred = self.coordinator?.playerService.isPendingRestoredLoadDeferred ?? false
+        guard PlayerWebViewPreload.canHandOverToUser(
+            isPageSilent: self.page.isSilent,
+            isPendingRestoredLoadDeferred: isDeferred
+        ) else {
+            if self.page.isSilent, isDeferred {
+                self.logger.info("Keeping the restored page held until playback is asked for")
+            }
+            return
+        }
+
         self.logger.info("Handing the visible page over to the user")
         self.releasePreloadHold()
         self.page = .playback
@@ -1434,6 +1471,10 @@ final class SingletonPlayerWebView {
             NowPlayingManager.shared.refreshNowPlayingMetadata()
 
             SingletonPlayerWebView.shared.reapplyMiniPlayerPresentationIfNeeded()
+
+            // A hold whose release was asked for while this document was still arriving belongs to
+            // it: lift it now that the page carrying it is up.
+            SingletonPlayerWebView.shared.standDownDeferredPreloadHoldIfNeeded()
 
             // Apply the current volume when page finishes loading
             // This is critical because YouTube may set its own default volume
