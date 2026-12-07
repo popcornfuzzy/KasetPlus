@@ -65,7 +65,7 @@ KASET_INTEGRATION_TESTS=1 swift test --skip KasetUITests --filter CanvasVideoVie
 KASET_INTEGRATION_TESTS=1 swift test --skip KasetUITests --filter KaraokeLyricsPerformanceTests
 ```
 
-**The full unit suite must finish within two minutes** (~105s for 2097 tests on a 10-core Mac, the three
+**The full unit suite must finish within two minutes** (~57s for 2428 tests on a 10-core Mac, the three
 opt-in machine suites skipped). Past that, a run is a test waiting on something it should have been told —
 a persisted setting, a real-world readiness timeout — not a slow machine. See
 [docs/testing.md](docs/testing.md#unit-tests). Run the affected suites while iterating; run the full
