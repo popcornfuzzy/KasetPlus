@@ -5,6 +5,15 @@ import Testing
 @Suite(.serialized, .tags(.service))
 @MainActor
 struct DiscordPresenceCoordinatorTests {
+    /// This suite's own settings: it turns presence on and off, and the app's settings are shared with
+    /// every suite running beside it.
+    let settings: SettingsManager
+
+    init() {
+        let defaults = UserDefaults(suiteName: "DiscordPresenceCoordinatorTests-\(UUID().uuidString)") ?? .standard
+        self.settings = SettingsManager(defaults: defaults)
+    }
+
     // MARK: - Fake Publisher
 
     /// Records what the coordinator asked Discord to show.
@@ -50,9 +59,9 @@ struct DiscordPresenceCoordinatorTests {
 
     /// Enables presence for the duration of a test, restoring the previous value afterwards.
     private func withPresenceEnabled<T>(_ body: () async throws -> T) async rethrows -> T {
-        let previous = SettingsManager.shared.discordRichPresenceEnabled
-        SettingsManager.shared.discordRichPresenceEnabled = true
-        defer { SettingsManager.shared.discordRichPresenceEnabled = previous }
+        let previous = self.settings.discordRichPresenceEnabled
+        self.settings.discordRichPresenceEnabled = true
+        defer { self.settings.discordRichPresenceEnabled = previous }
         return try await body()
     }
 
@@ -61,7 +70,12 @@ struct DiscordPresenceCoordinatorTests {
         presence: FakePresence
     ) -> DiscordPresenceCoordinator {
         // No update throttle, so a test can drive several polls without waiting.
-        DiscordPresenceCoordinator(playerService: player, presence: presence, minimumUpdateInterval: 0)
+        DiscordPresenceCoordinator(
+            playerService: player,
+            settings: self.settings,
+            presence: presence,
+            minimumUpdateInterval: 0
+        )
     }
 
     // MARK: - Polling
@@ -153,9 +167,9 @@ struct DiscordPresenceCoordinatorTests {
 
     @Test("Switching presence off clears the card and stops connecting")
     func disabledClearsAndDoesNotPublish() async throws {
-        let previous = SettingsManager.shared.discordRichPresenceEnabled
-        SettingsManager.shared.discordRichPresenceEnabled = false
-        defer { SettingsManager.shared.discordRichPresenceEnabled = previous }
+        let previous = self.settings.discordRichPresenceEnabled
+        self.settings.discordRichPresenceEnabled = false
+        defer { self.settings.discordRichPresenceEnabled = previous }
 
         let player = PlayerService()
         let presence = FakePresence()
@@ -179,8 +193,8 @@ struct DiscordPresenceCoordinatorTests {
         #expect(!coordinator.isMaintenanceRunning)
         coordinator.stopMonitoring()
 
-        SettingsManager.shared.discordRichPresenceEnabled = true
-        defer { SettingsManager.shared.discordRichPresenceEnabled = false }
+        self.settings.discordRichPresenceEnabled = true
+        defer { self.settings.discordRichPresenceEnabled = false }
         coordinator.startMonitoring()
         #expect(coordinator.isMaintenanceRunning)
         coordinator.stopMonitoring()
@@ -212,9 +226,9 @@ struct DiscordPresenceCoordinatorTests {
 
     @Test("A feature that is switched off starts no polling")
     func disabledDoesNotPoll() async throws {
-        let previous = SettingsManager.shared.discordRichPresenceEnabled
-        SettingsManager.shared.discordRichPresenceEnabled = false
-        defer { SettingsManager.shared.discordRichPresenceEnabled = previous }
+        let previous = self.settings.discordRichPresenceEnabled
+        self.settings.discordRichPresenceEnabled = false
+        defer { self.settings.discordRichPresenceEnabled = previous }
 
         let player = PlayerService()
         let presence = FakePresence()
