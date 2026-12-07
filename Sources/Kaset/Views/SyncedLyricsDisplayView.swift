@@ -12,7 +12,7 @@ import SwiftUI
 ///
 /// So the numbers are the parameter. A palette cannot change when a row changes, only how it looks.
 @MainActor
-struct LyricsSheetPalette {
+struct LyricsSheetPalette: Equatable {
     /// The line being read, and its backing vocal.
     var leadColor: Color = .primary
     var backgroundVocalColor: Color = .secondary
@@ -21,10 +21,15 @@ struct LyricsSheetPalette {
     /// The submitter credit at the foot of the sheet.
     var creditColor: Color = .secondary
 
+    /// The size a line is drawn at, when the surface does not override it. The panel draws at reading
+    /// size and the player at twice that; the Now Playing column's lyric page passes its own
+    /// (`NowPlayingSidebarLayout.lyricsPageLineFontSize`), which is a size rather than a look.
+    var lineFontSize: CGFloat = SyncedLyricsDisplayView.defaultLineFontSize
     /// The size the backing vocal is drawn at, from its line's own size: the panel keeps a fixed
-    /// couple of points under it, the player draws it at a fraction so a large line's backing reads
-    /// as accompaniment rather than as a second line.
-    var backgroundFontSize: (CGFloat) -> CGFloat = { $0 - 2 }
+    /// couple of points under it (`scale` 1, `inset` -2), the player draws it at a fraction so a large
+    /// line's backing reads as accompaniment rather than as a second line (0.62, 0).
+    var backgroundFontScale: CGFloat = 1
+    var backgroundFontInset: CGFloat = -2
     /// Wrapped text inside one line, and the gap between a line and its backing vocal.
     var lineSpacing: CGFloat = 2
     var stackingSpacing: CGFloat = 2
@@ -49,6 +54,14 @@ struct LyricsSheetPalette {
     var dotLift: CGFloat = 2.8
     var dotsVerticalPadding: CGFloat = 7
 
+    /// How a row's content is aligned inside its own row: whether the backing vocal line sits on the
+    /// singer's edge with the lead (the player), or always starts at the leading edge (the panel, which
+    /// has done so since before the two sheets shared a row).
+    var alignsContentToSingerEdge: Bool = false
+    /// Whether a line is fixed to its measured height. The panel's sheet fixes it so a wrapped line
+    /// cannot be vertically squeezed; the player never did, and its rows are free to compress.
+    var fixesLineSize: Bool = true
+
     /// How strongly a row away from the highlight recedes out of focus.
     var surfaceBlur: CGFloat = 0
     /// Whether pointing at a row lifts it a step back towards the highlight. The player has the room
@@ -68,7 +81,9 @@ struct LyricsSheetPalette {
         backgroundVocalColor: .white.opacity(0.55),
         dotColor: .white,
         creditColor: .white.opacity(0.55),
-        backgroundFontSize: { $0 * 0.62 },
+        lineFontSize: 36,
+        backgroundFontScale: 0.62,
+        backgroundFontInset: 0,
         lineSpacing: 2,
         stackingSpacing: 6,
         rowSpacing: 18,
@@ -82,6 +97,8 @@ struct LyricsSheetPalette {
         dotSpacing: 9,
         dotLift: 5.2,
         dotsVerticalPadding: 13,
+        alignsContentToSingerEdge: true,
+        fixesLineSize: false,
         surfaceBlur: 1.3,
         highlightsHoveredRows: true,
         startsLyricsPollOnAppear: false
@@ -117,12 +134,12 @@ struct SyncedLyricsDisplayView: View {
     /// sheet is still driven programmatically (it keeps centering the current line), it just cannot
     /// be dragged by the reader.
     var allowsScrolling: Bool = true
-    /// The size the sheet's lines are drawn at.
+    /// A line size this surface draws at instead of its palette's.
     ///
-    /// The panel and the fullscreen player use the sheet's own size. The Now Playing sidebar's lyric
-    /// page draws them a little larger: the column is the only thing on screen while it is open, and
-    /// its lines have the width for it.
-    var lineFontSize: CGFloat = SyncedLyricsDisplayView.defaultLineFontSize
+    /// The palette carries the size for the panel (reading size) and the player (twice that). The Now
+    /// Playing column's lyric page draws them a little larger than the panel: the column is the only
+    /// thing on screen while it is open, and its lines have the width for it.
+    var lineFontSize: CGFloat?
     /// The inset inside the sheet, around its rows.
     ///
     /// A caller that already insets the sheet itself — the sidebar's lyric page does, with
@@ -228,7 +245,7 @@ struct SyncedLyricsDisplayView: View {
         isCovered: Bool = false,
         allowsScrolling: Bool = true,
         animationStyle: LyricsAnimationStyle? = nil,
-        lineFontSize: CGFloat = SyncedLyricsDisplayView.defaultLineFontSize,
+        lineFontSize: CGFloat? = nil,
         horizontalPadding: CGFloat = 16,
         palette: LyricsSheetPalette = .panel,
         onSeek: @escaping (Int) -> Void
@@ -435,7 +452,7 @@ struct SyncedLyricsDisplayView: View {
             emphasis: self.karaokeEmphasis,
             style: self.animationStyle ?? self.settings.lyricsAnimationStyle,
             richTiming: self.richTiming,
-                                            fontSize: self.lineFontSize,
+                                            fontSize: self.lineFontSize ?? self.palette.lineFontSize,
             palette: self.palette,
             onTap: seek
         )
@@ -985,7 +1002,7 @@ struct SyncedLineView: View {
         let layout = self.layoutCache.layout(for: self.line, fontSize: self.fontSize)
         let backgroundLayout = self.layoutCache.backgroundLayout(
             for: self.line,
-            fontSize: self.palette.backgroundFontSize(self.fontSize)
+            fontSize: (self.fontSize * self.palette.backgroundFontScale) + self.palette.backgroundFontInset
         )
 
         return KaraokeTimeSource(
@@ -1033,9 +1050,12 @@ struct SyncedLineView: View {
                 .font(.system(size: self.fontSize, weight: .bold))
                 .lineSpacing(self.palette.gapLineSpacing)
                 .foregroundStyle(self.palette.leadColor)
-                .fixedSize(horizontal: false, vertical: true)
+                .fixedSize(horizontal: false, vertical: self.palette.fixesLineSize)
         } else {
-            VStack(alignment: self.isTrailingAligned ? .trailing : .leading, spacing: self.palette.stackingSpacing) {
+            VStack(
+                alignment: self.palette.alignsContentToSingerEdge && self.isTrailingAligned ? .trailing : .leading,
+                spacing: self.palette.stackingSpacing
+            ) {
                 if hasLead {
                     KaraokeLyricsLineView(
                         layout: layout,
@@ -1048,7 +1068,7 @@ struct SyncedLineView: View {
                         richTiming: self.richTiming,
                         isTrailingAligned: self.isTrailingAligned
                     )
-                    .fixedSize(horizontal: false, vertical: true)
+                    .fixedSize(horizontal: false, vertical: self.palette.fixesLineSize)
                 }
                 if let backgroundLayout {
                     // The backing vocal is driven by the same display clock position as the
@@ -1067,7 +1087,7 @@ struct SyncedLineView: View {
                         richTiming: self.richTiming,
                         isTrailingAligned: self.isTrailingAligned
                     )
-                    .fixedSize(horizontal: false, vertical: true)
+                    .fixedSize(horizontal: false, vertical: self.palette.fixesLineSize)
                 }
             }
         }
