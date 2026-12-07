@@ -147,8 +147,13 @@ struct PodcastsViewModelTests {
 
         await self.viewModel.load()
 
-        // Wait for background loading to complete (300ms delay + processing)
-        try? await Task.sleep(for: .milliseconds(600))
+        // Wait for background loading to complete (300ms delay + processing). Poll instead of
+        // sleeping a fixed 600ms: under the full suite a loaded machine can miss that window, and
+        // a missed window is a failing test for a page that is working.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while self.viewModel.sections.count < 2, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
 
         #expect(self.viewModel.sections.count == 2)
         #expect(self.viewModel.sections[1].title == "Continuation")
