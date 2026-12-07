@@ -141,3 +141,40 @@ jobs:
       # nightly on an idle runner, where an absolute budget means something.
       - name: Run karaoke frame budget
         run: 'KASET_INTEGRATION_TESTS=1 swift test -q --filter "KaraokeLyricsPerformanceTests"'
+
+  # The window-hosting suites put a real window on screen, so they are never part of a
+  # merge gate: nightly and on demand only. See docs/testing.md.
+  #
+  # KASET_WINDOW_TESTS is what asks for them (WindowTestGate); with it set, the ordinary
+  # run picks every gated suite up, so a suite added later cannot be forgotten here.
+  macos_window_tests:
+    name: macOS Window Tests
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # A suite that hangs on a window that never appears would otherwise occupy a runner.
+    timeout-minutes: 30
+    runs-on: macos-26
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4
+
+      - name: Select Xcode version
+        run: sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+
+      - name: Show Swift version
+        run: swift --version
+
+      - name: Cache SwiftPM build products
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: ${{ runner.os }}-xcode26.2-spm-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode26.2-spm-
+
+      - name: Clear SPM artifacts cache
+        run: rm -rf ~/Library/Caches/org.swift.swiftpm/artifacts
+
+      - name: Run window suites
+        env:
+          KASET_WINDOW_TESTS: "1"
+        run: Scripts/test.sh

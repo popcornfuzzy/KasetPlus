@@ -92,6 +92,16 @@ Anything that has to run on every change belongs in `KasetHarnessTests` (invisib
 than in one of these. `--probe` reaches the same window from a shell when a reader is reporting what
 they see.
 
+**In CI they run in `macos_window_tests`**, which sets `KASET_WINDOW_TESTS=1` and runs `Scripts/test.sh`
+on a macOS runner. It is `workflow_dispatch` and the nightly `schedule` only — never `push`, never
+`pull_request` — and it is not part of branch protection: a red window run is a signal, not a blocked
+merge. It has its own job name so it cannot block `macos_tests`, and a 30-minute timeout because a
+suite waiting on a window that never appears would otherwise occupy the runner for the full job limit.
+
+To run them locally, ask for them: `KASET_WINDOW_TESTS=1 Scripts/test.sh` for all of them, or the
+filtered form below for the two suites a change touches. They open windows on your screen; that is
+expected.
+
 ### Build Only
 
 ```bash
@@ -501,6 +511,12 @@ Non-deterministic or environment-dependent tests never gate a pull request or a 
 swift test -q --no-parallel --skip "KasetUITests|MusicIntentIntegrationTests|CanvasVideoViewTests|KaraokeLyricsPerformanceTests"
 ```
 
+The window-hosting suites run in `macos_window_tests`, also nightly and on `workflow_dispatch` only. They are gated the same way, so the job sets the variable and the ordinary run picks every gated suite up — a suite added later cannot be forgotten by the job:
+
+```bash
+KASET_WINDOW_TESTS=1 Scripts/test.sh
+```
+
 The Apple Intelligence suite runs in the scheduled `macos_integration_tests` job (nightly and on `workflow_dispatch`), where a failure is a signal to investigate rather than a blocked merge. The job sets the gate, since the suite is opt-in:
 
 ```bash
@@ -718,6 +734,12 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - run: swift test -q --no-parallel --filter "MusicIntentIntegrationTests"
+
+  macos_window_tests:               # nightly and on demand only; never a merge gate
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 30
+    steps:
+      - run: Scripts/test.sh         # KASET_WINDOW_TESTS=1
 ```
 
 ### Update Installation (Sparkle)
