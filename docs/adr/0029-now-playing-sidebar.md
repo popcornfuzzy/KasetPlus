@@ -313,12 +313,16 @@ The column's chrome is deliberately the album art, not a panel:
   unhide belongs to the drag session, and a session that never began never ends), so every row offers a
   drag and a release puts back any row a press left hidden
   (`DraggableTableView.restoreRowsAfterFailedDrag`, `QueueRowDragStrandTests`).
-- The queue's rows draw their greys — the artist, the track number, the duration and the waveform at rest —
-  in **literal colours picked by appearance**, not in `secondaryLabelColor`/`tertiaryLabelColor`: the
-  sidebar's vibrant appearance re-resolves those to lower-alpha ones (black @ 0.50 and @ 0.30 under
-  `VibrantLight`), which over the material left the row's secondary text at near-background greys. It is
-  the same escape `Sidebar.rowForeground(for:)` takes, and the waveform's bars are layers, so they are
-  re-resolved when the appearance changes (`QueueRowTextColor`, `QueueRowTextColorTests`).
+- The queue's rows draw their greys — the artist, the track number and the duration — in **literal colours
+  picked by appearance**, not in `secondaryLabelColor`/`tertiaryLabelColor`: the sidebar's vibrant
+  appearance re-resolves those to lower-alpha ones (black @ 0.50 and @ 0.30 under `VibrantLight`), which
+  over the material left the row's secondary text at near-background greys. It is the same escape
+  `Sidebar.rowForeground(for:)` takes, and the row's tint is a layer colour, so it is re-resolved when the
+  appearance changes (`QueueRowTextColor`, `QueueRowTextColorTests`).
+- The queue's playing row draws the app's **one now-playing indicator** — the playlist rows' SwiftUI
+  equaliser — hosted in the AppKit cell (`IndicatorHostingView`), in the column the track number holds.
+  Only the playing row has one, and a row that stops playing drops its host, so a table hosts one
+  equaliser however long the queue is.
 - The queue's rows carry their **right-click menu** (`DraggableTableView.menu(for:)`), which is the only
   place AppKit asks a table for a row's menu. It was built in a method named `menuForRow` that AppKit
   never calls — there is no such delegate hook — so the menu was dead code in the classic panel too, and

@@ -17,9 +17,8 @@ struct PlaylistTrackRow: View, Equatable {
     /// it keeps the cache from decoding a 320×320 bitmap for a 40×40 slot.
     static let thumbnailSize = CGSize(width: 40, height: 40)
 
-    /// The indicator's slot in the index column: the size the row's now-playing indicator has always
-    /// occupied, now filled by the queue's waveform.
-    static let nowPlayingIndicatorSize = CGSize(width: 14, height: 14)
+    /// The side of the square the shared now-playing indicator is drawn at in this column.
+    static let nowPlayingIndicatorSize: CGFloat = 14
 
     /// Horizontal inset applied to the row's *content*. The row itself and its highlight span the
     /// full width of the list — see `body`.
@@ -200,19 +199,9 @@ struct PlaylistTrackRow: View, Equatable {
             // Now playing indicator or index
             Group {
                 if self.isCurrentTrack {
-                    // The queue row's indicator, not a second animation of its own: same bars, same
-                    // rates, same Core Animation — hosted at the size this column has always had.
-                    WaveformIndicator(
-                        isAnimating: self.isPlaying,
-                        tint: self.isPlaying
-                            ? WaveformIndicator.playingTint
-                            : WaveformIndicator.restingTint,
-                        size: Self.nowPlayingIndicatorSize
-                    )
-                    .frame(
-                        width: Self.nowPlayingIndicatorSize.width,
-                        height: Self.nowPlayingIndicatorSize.height
-                    )
+                    // The app's one now-playing indicator — the queue row draws this same view, at
+                    // its own slot's size — in the size this column has always had.
+                    NowPlayingIndicator(isPlaying: self.isPlaying, size: Self.nowPlayingIndicatorSize)
                 } else if self.showsIndex {
                     Text("\(self.index + 1)")
                         .font(.system(size: 14))

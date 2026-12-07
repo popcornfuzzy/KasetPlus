@@ -60,10 +60,10 @@ struct QueueRowTextColorTests {
         self.textFields(in: view).first { $0.stringValue == text }
     }
 
-    private func waveform(in view: NSView) -> WaveformView? {
-        if let wave = view as? WaveformView { return wave }
+    private func indicatorHost(in view: NSView) -> IndicatorHostingView? {
+        if let host = view as? IndicatorHostingView { return host }
         for subview in view.subviews {
-            if let found = self.waveform(in: subview) { return found }
+            if let found = self.indicatorHost(in: subview) { return found }
         }
         return nil
     }
@@ -148,7 +148,7 @@ struct QueueRowTextColorTests {
             let appearance = try #require(NSAppearance(named: name))
             let background = appearance.isDark ? Self.darkMaterial : Self.lightMaterial
 
-            // A row that is not playing: the number is drawn where the waveform would be.
+            // A row that is not playing: the number is drawn in the indicator column.
             let cell = self.configuredCell(appearance: appearance, index: 4)
             let artist = try #require(self.field("Artist", in: cell))
             let duration = try #require(self.field("3:00", in: cell))
@@ -171,55 +171,40 @@ struct QueueRowTextColorTests {
         }
     }
 
-    @Test("The paused waveform is drawn in the same grey as the number it replaces")
-    func theRestingWaveformUsesTheDetailGrey() throws {
-        for name in [NSAppearance.Name.aqua, .darkAqua] {
-            let appearance = try #require(NSAppearance(named: name))
-            let background = appearance.isDark ? Self.darkMaterial : Self.lightMaterial
+    @Test("The playing row draws the shared indicator in place of its number")
+    func theCurrentRowShowsTheSharedIndicator() throws {
+        let appearance = try #require(NSAppearance(named: .darkAqua))
+        let cell = self.configuredCell(appearance: appearance, isCurrentTrack: true, isPlaying: true)
 
-            let cell = self.configuredCell(appearance: appearance, isCurrentTrack: true, isPlaying: false)
-            let wave = try #require(self.waveform(in: cell))
-            let mine = self.painted(QueueRowTextColor.detail, over: background, in: appearance)
-
-            #expect(
-                self.sameShade(self.painted(wave.tintColor, over: background, in: appearance), mine),
-                "\(name.rawValue): the waveform's tint is not the queue's grey"
-            )
-
-            // The bars are layers, which hold a *resolved* colour: this is the one the reader sees.
-            let bar = try #require(wave.layer?.sublayers?.first?.backgroundColor)
-            let barColor = try #require(NSColor(cgColor: bar))
-            #expect(
-                self.sameShade(self.painted(barColor, over: background, in: appearance), mine),
-                "\(name.rawValue): the waveform's bars are not the queue's grey"
-            )
-        }
+        let host = try #require(self.indicatorHost(in: cell))
+        #expect(type(of: host.rootView) == NowPlayingIndicator.self)
+        #expect(host.rootView.isPlaying)
+        // The number it replaces is not drawn beside it.
+        #expect(self.field("1", in: cell)?.isHidden ?? true)
     }
 
-    @Test("Switching the appearance repaints the bars, which hold a resolved colour")
-    func appearanceSwitchRepaintsTheBars() throws {
+    @Test("Switching the appearance repaints the row's tint, which holds a resolved colour")
+    func appearanceSwitchRepaintsTheRowTint() throws {
         let light = try #require(NSAppearance(named: .aqua))
         let dark = try #require(NSAppearance(named: .darkAqua))
         let cell = self.configuredCell(appearance: light, isCurrentTrack: true, isPlaying: false)
-        let wave = try #require(self.waveform(in: cell))
-        let bar = try #require(wave.layer?.sublayers?.first)
-
-        let lightBar = try #require(bar.backgroundColor)
-        let inLight = try #require(NSColor(cgColor: lightBar))
+        let inLight = try #require(cell.layer?.backgroundColor)
         cell.appearance = dark
-        let darkBar = try #require(bar.backgroundColor)
-        let inDark = try #require(NSColor(cgColor: darkBar))
+        let inDark = try #require(cell.layer?.backgroundColor)
 
-        // The dark row's bars are no longer the light row's grey, and they are the dark one's own.
-        let lightWhite = try #require(inLight.usingColorSpace(.genericGray)).whiteComponent
-        let darkWhite = try #require(inDark.usingColorSpace(.genericGray)).whiteComponent
-        #expect(abs(lightWhite - darkWhite) > 0.1, "the bars kept the light appearance's colour")
-        #expect(
-            self.sameShade(
-                self.painted(inDark, over: Self.darkMaterial, in: dark),
-                self.painted(QueueRowTextColor.detail, over: Self.darkMaterial, in: dark)
-            ),
-            "the repainted bars are not the dark appearance's grey"
+        #expect(inLight != inDark, "the row kept the light appearance's tint")
+
+        // And the dark row's tint is the red wash resolved in the dark appearance, not the light one's.
+        var expected: CGColor?
+        dark.performAsCurrentDrawingAppearance {
+            expected = NSColor.systemRed.withAlphaComponent(0.1).cgColor
+        }
+        let expectedComponents = try #require(expected.flatMap { NSColor(cgColor: $0) })
+            .usingColorSpace(.sRGB)
+        let actualComponents = try #require(NSColor(cgColor: inDark)).usingColorSpace(.sRGB)
+        let drift = abs(
+            (expectedComponents?.redComponent ?? 0) - (actualComponents?.redComponent ?? 1)
         )
+        #expect(drift < 0.02, "the repainted tint is not the appearance's own red wash")
     }
 }
