@@ -71,8 +71,13 @@ struct LyricsSheetPalette: Equatable {
     /// fullscreen player manages the poll with the rest of its surfaces.
     var startsLyricsPollOnAppear: Bool = true
 
-    /// The app's own sheet: the panel, and the column's lyric page.
+    /// The app's own sheet: the panel.
     static let panel = LyricsSheetPalette()
+
+    /// The Now Playing column's lyric page: the panel's look, with no inset of its own. The page
+    /// insets the sheet itself (`NowPlayingSidebarLayout.lyricsPagePadding`), and a second inset here
+    /// padded every line twice.
+    static let lyricsPage = LyricsSheetPalette(horizontalPadding: 0)
 
     /// The fullscreen player's sheet: white over artwork, at twice the size, with the rows receding
     /// out of focus away from the line being sung.
@@ -140,11 +145,6 @@ struct SyncedLyricsDisplayView: View {
     /// Playing column's lyric page draws them a little larger than the panel: the column is the only
     /// thing on screen while it is open, and its lines have the width for it.
     var lineFontSize: CGFloat?
-    /// The inset inside the sheet, around its rows.
-    ///
-    /// A caller that already insets the sheet itself — the sidebar's lyric page does, with
-    /// `NowPlayingSidebarLayout.lyricsPagePadding` — hands this `0` rather than padding the text twice.
-    var horizontalPadding: CGFloat = 16
     /// The colours and metrics every part of the sheet is drawn with (see ``LyricsSheetPalette``).
     var palette: LyricsSheetPalette = .panel
     let onSeek: (Int) -> Void
@@ -246,7 +246,6 @@ struct SyncedLyricsDisplayView: View {
         allowsScrolling: Bool = true,
         animationStyle: LyricsAnimationStyle? = nil,
         lineFontSize: CGFloat? = nil,
-        horizontalPadding: CGFloat = 16,
         palette: LyricsSheetPalette = .panel,
         onSeek: @escaping (Int) -> Void
     ) {
@@ -258,7 +257,6 @@ struct SyncedLyricsDisplayView: View {
         self.isCovered = isCovered
         self.allowsScrolling = allowsScrolling
         self.lineFontSize = lineFontSize
-        self.horizontalPadding = horizontalPadding
         self.palette = palette
         self.onSeek = onSeek
 

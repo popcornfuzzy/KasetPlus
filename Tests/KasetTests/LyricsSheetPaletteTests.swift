@@ -166,4 +166,28 @@ struct LyricsSurfaceSizeTests {
         // The page still uses the panel's look; only the size is its own.
         #expect(SyncedLyricsDisplayView.defaultLineFontSize == LyricsSheetPalette.panel.lineFontSize)
     }
+
+    /// The page insets the sheet itself (`lyricsPagePadding`), so its palette carries no inset. It used
+    /// to take the panel's 16 through a `horizontalPadding:` argument the sheet never read, and padded
+    /// every line a second time inside the page's own 18.
+    @Test("the column's lyric page takes the page's inset and adds none of its own")
+    func lyricsPageHasNoInsetOfItsOwn() {
+        let page = LyricsSheetPalette.lyricsPage
+
+        #expect(page.horizontalPadding == 0)
+        #expect(page.trailingPadding == 0)
+        #expect(NowPlayingSidebarLayout.lyricsPagePadding == 18)
+
+        // Only the inset is the page's own: everything else is the panel's sheet.
+        #expect(page.lineFontSize == LyricsSheetPalette.panel.lineFontSize)
+        #expect(page.rowVerticalPadding == LyricsSheetPalette.panel.rowVerticalPadding)
+        #expect(page.topSpacer == LyricsSheetPalette.panel.topSpacer)
+        #expect(page.bottomSpacer == LyricsSheetPalette.panel.bottomSpacer)
+
+        // The three surfaces' insets side by side, so one that drifts to a neighbour is named here.
+        #expect(LyricsSheetPalette.panel.horizontalPadding == 16)
+        #expect(LyricsSheetPalette.panel.trailingPadding == 0)
+        #expect(LyricsSheetPalette.fullscreen.horizontalPadding == 0)
+        #expect(LyricsSheetPalette.fullscreen.trailingPadding == 16)
+    }
 }

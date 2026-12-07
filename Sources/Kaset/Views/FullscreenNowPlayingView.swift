@@ -951,7 +951,6 @@ private struct FullscreenSyncedLyricsView: View {
             // The full glow; the panel carries a little less of it.
             emphasis: 1,
             isCovered: self.isCovered,
-            horizontalPadding: 0,
             palette: .fullscreen,
             onSeek: self.onSeek
         )

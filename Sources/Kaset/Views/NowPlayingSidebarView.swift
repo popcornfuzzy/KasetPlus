@@ -1010,11 +1010,11 @@ struct NowPlayingSidebarView: View {
                             isPlaying: isPlaying,
                             // Covered while the fullscreen player is up: no frames at all.
                             isCovered: isFullscreenPresented,
-                            // The page below already insets this sheet, at a tighter margin than the
-                            // panel's own: the sheet adds no second inset, so the lines run to the
+                            // The page below insets this sheet itself (`lyricsPagePadding`), which
+                            // is why its palette carries no inset of its own: the lines run to the
                             // page's edges and wrap later.
                             lineFontSize: NowPlayingSidebarLayout.lyricsPageLineFontSize,
-                            horizontalPadding: 0,
+                            palette: .lyricsPage,
                             onSeek: { timeMs in
                                 Task { await self.playerService.seek(to: Double(timeMs) / 1000.0) }
                             }
