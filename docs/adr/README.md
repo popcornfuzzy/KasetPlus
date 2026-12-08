@@ -98,3 +98,4 @@ What becomes easier or more difficult because of this change?
 | [0064](0064-player-webview-preload-and-loading-strip.md) | Player WebView Preload and the Player Bar Loading Strip | Accepted |
 | [0065](0065-sidebar-video-replaces-mini-player.md) | Sidebar Video Replaces the Mini Player | Accepted |
 | [0066](0066-offscreen-app-harness.md) | The App as an Offscreen Value (`KasetHarness` and `--probe`) | Accepted |
+| [0068](0068-comments-in-the-now-playing-sidebar.md) | Comments Belong to the Video, and the Column Reads Them Lazily | Accepted |

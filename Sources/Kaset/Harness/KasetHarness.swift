@@ -64,6 +64,8 @@ final class KasetHarness {
             discordPresenceService: DiscordPresenceService(),
             syncedLyricsService: SyncedLyricsService(cacheStore: LyricsCacheStore()),
             podcastTranscriptService: PodcastTranscriptService(client: client),
+            // The harness reaches nothing: comments stay empty rather than asking the web host.
+            commentsService: CommentsService(client: CommentsClientStub()),
             canvasService: CanvasService(),
             castService: nil,
             updaterService: nil,

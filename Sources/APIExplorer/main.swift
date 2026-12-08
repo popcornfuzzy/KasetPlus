@@ -18,6 +18,7 @@
 //    albumqueue <albumId>          - Show the song each album music video stands for
 //    transcript <videoId>          - Explore the transcript (caption) flow for a video
 //    chapters <videoId>            - Explore where a video's chapters live in the payloads
+//    comments <videoId>            - Explore where a video's or episode's comments live
 //    list                          - List all known endpoints
 //    auth                          - Check authentication status
 //    help                          - Show this help message
@@ -2201,6 +2202,392 @@ private func printTranscriptCues(_ data: [String: Any]) {
     }
 }
 
+// MARK: - Comments Exploration
+
+/// Collects every payload node whose key mentions comments, with its path.
+func commentNodes(in value: Any, path: String = "") -> [(path: String, node: [String: Any])] {
+    var results: [(path: String, node: [String: Any])] = []
+
+    if let dictionary = value as? [String: Any] {
+        for (key, child) in dictionary {
+            let childPath = path.isEmpty ? key : "\(path).\(key)"
+            if key.lowercased().contains("comment"), let node = child as? [String: Any] {
+                results.append((childPath, node))
+            }
+            results.append(contentsOf: commentNodes(in: child, path: childPath))
+        }
+    } else if let array = value as? [Any] {
+        for (index, child) in array.enumerated() where index < 60 {
+            results.append(contentsOf: commentNodes(in: child, path: "\(path)[\(index)]"))
+        }
+    }
+
+    return results
+}
+
+/// Collects the page sections that declare themselves the comment section.
+///
+/// A watch page's comments arrive as an `itemSectionRenderer` whose `sectionIdentifier` is
+/// `comment-item-section`, so the section key says nothing about comments even though the token
+/// inside it is the one that pages them.
+func commentSections(in value: Any, path: String = "") -> [(path: String, node: [String: Any])] {
+    var results: [(path: String, node: [String: Any])] = []
+
+    if let dictionary = value as? [String: Any] {
+        if let identifier = dictionary["sectionIdentifier"] as? String,
+           identifier.lowercased().contains("comment")
+        {
+            results.append((path.isEmpty ? "(root)" : path, dictionary))
+        }
+        for (key, child) in dictionary {
+            let childPath = path.isEmpty ? key : "\(path).\(key)"
+            results.append(contentsOf: commentSections(in: child, path: childPath))
+        }
+    } else if let array = value as? [Any] {
+        for (index, child) in array.enumerated() where index < 80 {
+            results.append(contentsOf: commentSections(in: child, path: "\(path)[\(index)]"))
+        }
+    }
+
+    return results
+}
+
+/// The web client's Innertube key, read from the watch page it ships in.
+///
+/// The `www.youtube.com` host needs a key of its own; the page embeds it, so the explorer can
+/// probe the host without a credential being written into this file.
+private func fetchWebInnertubeKey(videoId: String) async throws -> (key: String, visitorData: String?) {
+    guard let url = URL(string: "https://www.youtube.com/watch?v=\(videoId)") else {
+        throw NSError(domain: "APIExplorer", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid video ID"])
+    }
+
+    var request = URLRequest(url: url)
+    request.setValue(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+        forHTTPHeaderField: "User-Agent"
+    )
+    request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
+
+    let (data, _) = try await URLSession.shared.data(for: request)
+    let html = String(decoding: data, as: UTF8.self)
+
+    guard let key = firstRegexMatch(in: html, pattern: "\"INNERTUBE_API_KEY\":\"(AIza[^\"]+)\"") else {
+        throw NSError(
+            domain: "APIExplorer",
+            code: -1,
+            userInfo: [NSLocalizedDescriptionKey: "The watch page named no INNERTUBE_API_KEY"]
+        )
+    }
+
+    return (key, firstRegexMatch(in: html, pattern: "\"visitorData\":\"([^\"]+)\""))
+}
+
+/// Every continuation token inside a payload node, in payload order.
+func continuationTokens(in value: Any, into tokens: inout [String]) {
+    if let dictionary = value as? [String: Any] {
+        if let command = dictionary["continuationCommand"] as? [String: Any],
+           let token = command["token"] as? String,
+           !token.isEmpty
+        {
+            tokens.append(token)
+        }
+        for child in dictionary.values {
+            continuationTokens(in: child, into: &tokens)
+        }
+    } else if let array = value as? [Any] {
+        for child in array {
+            continuationTokens(in: child, into: &tokens)
+        }
+    }
+}
+
+/// Every renderer dictionary for `key` in a response.
+func renderers(named key: String, in value: Any, into found: inout [[String: Any]]) {
+    if let dictionary = value as? [String: Any] {
+        if let renderer = dictionary[key] as? [String: Any] {
+            found.append(renderer)
+        }
+        for child in dictionary.values {
+            renderers(named: key, in: child, into: &found)
+        }
+    } else if let array = value as? [Any] {
+        for child in array {
+            renderers(named: key, in: child, into: &found)
+        }
+    }
+}
+
+/// Text of a renderer text node (`simpleText` or `runs`).
+func textNode(_ value: Any?) -> String? {
+    guard let dictionary = value as? [String: Any] else { return nil }
+    if let simple = dictionary["simpleText"] as? String, !simple.isEmpty { return simple }
+    return joinedRunsText(dictionary)
+}
+
+/// Reports the comment-shaped keys a payload carries, and the tokens that follow them.
+@discardableResult
+func printCommentCandidates(from data: [String: Any], label: String, verbose: Bool = false) -> [String] {
+    let nodes = commentNodes(in: data) + commentSections(in: data)
+    guard !nodes.isEmpty else {
+        print("   no comment-shaped keys or comment section in \(label)")
+        return []
+    }
+
+    var tokens: [String] = []
+    print("   comment-shaped keys (\(nodes.count)):")
+    for node in nodes.prefix(20) {
+        print("   • \(node.path) \(summarizeJSONValue(node.node))")
+
+        let count = textNode(node.node["commentCount"]) ?? textNode(node.node["countText"])
+        if let count {
+            print("      count: \(count)")
+        }
+
+        var nodeTokens: [String] = []
+        continuationTokens(in: node.node, into: &nodeTokens)
+        for token in nodeTokens where !tokens.contains(token) {
+            tokens.append(token)
+        }
+        if !nodeTokens.isEmpty {
+            print("      continuation token(s): \(nodeTokens.count)")
+        }
+
+        if verbose {
+            let pretty = (try? JSONSerialization.data(withJSONObject: node.node, options: .prettyPrinted))
+                .flatMap { String(data: $0, encoding: .utf8) } ?? "<unprintable>"
+            print(pretty)
+        }
+    }
+
+    return tokens
+}
+
+/// Prints one page of comment threads and returns the token that pages further.
+///
+/// A comment page carries `commentThreadRenderer` items whose text lives in `frameworkUpdates`'
+/// `commentEntityPayload` entities, keyed by the view model's `commentKey`; the older inline
+/// `commentRenderer` shape is read too.
+@discardableResult
+func printCommentThreads(from data: [String: Any], label: String, limit: Int = 8) -> String? {
+    var items: [[String: Any]] = []
+    for endpoint in data["onResponseReceivedEndpoints"] as? [[String: Any]] ?? [] {
+        if let command = endpoint["reloadContinuationItemsCommand"] as? [String: Any],
+           let page = command["continuationItems"] as? [[String: Any]]
+        {
+            items.append(contentsOf: page)
+        }
+        if let action = endpoint["appendContinuationItemsAction"] as? [String: Any],
+           let page = action["continuationItems"] as? [[String: Any]]
+        {
+            items.append(contentsOf: page)
+        }
+    }
+
+    for item in items {
+        guard let header = item["commentsHeaderRenderer"] as? [String: Any] else { continue }
+        if let count = textNode(header["commentsCount"]) ?? textNode(header["countText"]) {
+            print("   total comments: \(count)")
+        }
+
+        if let sortMenu = (header["sortMenu"] as? [String: Any])?["sortFilterSubMenuRenderer"] as? [String: Any],
+           let entries = sortMenu["subMenuItems"] as? [[String: Any]]
+        {
+            let titles = entries.compactMap { $0["title"] as? String }
+            print("   sort orders: \(titles.joined(separator: ", "))")
+        }
+    }
+
+    var entities: [String: [String: Any]] = [:]
+    if let updates = data["frameworkUpdates"] as? [String: Any],
+       let batch = updates["entityBatchUpdate"] as? [String: Any],
+       let mutations = batch["mutations"] as? [[String: Any]]
+    {
+        for mutation in mutations {
+            guard let payload = mutation["payload"] as? [String: Any],
+                  let entity = payload["commentEntityPayload"] as? [String: Any],
+                  let key = entity["key"] as? String
+            else { continue }
+            entities[key] = entity
+        }
+    }
+
+    var threads = items.compactMap { $0["commentThreadRenderer"] as? [String: Any] }
+    if threads.isEmpty {
+        renderers(named: "commentThreadRenderer", in: data, into: &threads)
+    }
+
+    print("\n   \(label): \(threads.count) comment thread(s), \(entities.count) comment entities")
+
+    for (index, thread) in threads.prefix(limit).enumerated() {
+        let viewModel = (thread["commentViewModel"] as? [String: Any])?["commentViewModel"] as? [String: Any]
+        let legacy = (thread["comment"] as? [String: Any])?["commentRenderer"] as? [String: Any]
+        let entity = (viewModel?["commentKey"] as? String).flatMap { entities[$0] }
+        let properties = entity?["properties"] as? [String: Any]
+        let toolbar = entity?["toolbar"] as? [String: Any]
+
+        let author = (entity?["author"] as? [String: Any])?["displayName"] as? String
+            ?? textNode(legacy?["authorText"])
+            ?? "?"
+        let content = (properties?["content"] as? [String: Any])?["content"] as? String
+            ?? textNode(legacy?["contentText"])
+            ?? "(no text)"
+        let published = properties?["publishedTime"] as? String ?? textNode(legacy?["publishedTimeText"]) ?? "?"
+        let likes = toolbar?["likeCountNotliked"] as? String ?? textNode(legacy?["voteCount"]) ?? "-"
+        let replies = toolbar?["replyCount"] as? String ?? (legacy?["replyCount"] as? Int).map(String.init) ?? "0"
+        let replyToken = (thread["replies"] as? [String: Any])?["commentRepliesRenderer"] != nil
+
+        print("   [\(index)] \(author) · \(published) · \(likes) likes · \(replies) replies\(replyToken ? " (replies paged separately)" : "")")
+        print("      \(content.prefix(140).replacingOccurrences(of: "\n", with: " "))")
+    }
+
+    if threads.isEmpty {
+        print("   ⚠️ No comment thread in \(label); keys: \(data.keys.sorted().joined(separator: ", "))")
+    }
+
+    guard let last = items.last,
+          let continuation = last["continuationItemRenderer"] as? [String: Any]
+    else {
+        return nil
+    }
+
+    return ((continuation["continuationEndpoint"] as? [String: Any])?["continuationCommand"] as? [String: Any])?["token"] as? String
+}
+
+/// Explores where a video's or podcast episode's comments live, and how to page them.
+///
+/// YouTube Music's `next` carries the comments entry point (a count and a token the watch page
+/// turns into a comment section); the comments themselves are `next` continuation pages. The probe
+/// asks the music host first and the web host second, and follows whichever tokens it finds.
+func exploreComments(_ videoId: String, verbose: Bool = false, outputFile: String? = nil) async {
+    print("💬 Exploring comments for: \(videoId)")
+
+    var followed = 0
+
+    print()
+    print("📡 next → music.youtube.com / WEB_REMIX")
+    do {
+        let (data, statusCode) = try await makeRequest(
+            endpoint: "next",
+            body: [
+                "videoId": videoId,
+                "enablePersistentPlaylistPanel": true,
+                "isAudioOnly": true,
+            ]
+        )
+        print("   HTTP \(statusCode)")
+
+        if statusCode == 200 {
+            let tokens = printCommentCandidates(from: data, label: "next / WEB_REMIX", verbose: verbose)
+            printCommentThreads(from: data, label: "next / WEB_REMIX")
+            print("   top-level keys: \(data.keys.sorted().joined(separator: ", "))")
+
+            for token in tokens.prefix(3) {
+                followed += 1
+                print("\n📡 next continuation → music.youtube.com / WEB_REMIX (\(token.prefix(24))…)")
+                let (page, pageStatus) = try await makeRequest(
+                    endpoint: "next",
+                    body: ["continuation": token]
+                )
+                print("   HTTP \(pageStatus)")
+                if pageStatus == 200 {
+                    printCommentThreads(from: page, label: "comments page")
+                    printCommentCandidates(from: page, label: "comments page")
+                    print("   top-level keys: \(page.keys.sorted().joined(separator: ", "))")
+
+                    if let outputFile,
+                       let pretty = try? JSONSerialization.data(withJSONObject: page, options: .prettyPrinted)
+                    {
+                        try? pretty.write(to: URL(fileURLWithPath: outputFile))
+                        print("   💾 Saved comment page to: \(outputFile)")
+                    }
+                } else {
+                    let message = (page["error"] as? [String: Any])?["message"] as? String ?? "unknown error"
+                    print("   ⚠️ \(message)")
+                }
+            }
+        }
+    } catch {
+        print("   ❌ \(error.localizedDescription)")
+    }
+
+    // The comments of a music video live on the web watch page; this host needs a key of its own.
+    var webKey = youtubeWebAPIKey
+    var visitorData: String?
+    if webKey.isEmpty {
+        print("\n🔑 Reading the web host's key from the watch page…")
+        do {
+            let info = try await fetchWebInnertubeKey(videoId: videoId)
+            webKey = info.key
+            visitorData = info.visitorData
+            print("   ✅ found one (not printed)")
+        } catch {
+            print("   ❌ \(error.localizedDescription)")
+            print("   Set YOUTUBE_WEB_API_KEY to probe www.youtube.com, where video comments live.")
+            return
+        }
+    }
+
+    print("\n📡 next → www.youtube.com / WEB")
+    do {
+        let (data, statusCode) = try await makeHostRequest(
+            host: "https://www.youtube.com",
+            endpoint: "next",
+            body: ["videoId": videoId],
+            clientName: "WEB",
+            clientVersionValue: youtubeWebClientVersion,
+            key: webKey,
+            visitorData: visitorData
+        )
+        print("   HTTP \(statusCode)")
+
+        guard statusCode == 200 else { return }
+
+        let tokens = printCommentCandidates(from: data, label: "next / WEB", verbose: verbose)
+        printCommentThreads(from: data, label: "next / WEB")
+        print("   top-level keys: \(data.keys.sorted().joined(separator: ", "))")
+
+        // The comment section's own token is the first one the watch page's `next` carries.
+        var pageToken: String? = tokens.first
+        var pageNumber = 0
+        while let token = pageToken, pageNumber < 3 {
+            pageNumber += 1
+            followed += 1
+            print("\n📡 comments page \(pageNumber) → www.youtube.com / WEB (\(token.prefix(24))…)")
+            let (page, pageStatus) = try await makeHostRequest(
+                host: "https://www.youtube.com",
+                endpoint: "next",
+                body: ["continuation": token],
+                clientName: "WEB",
+                clientVersionValue: youtubeWebClientVersion,
+                key: webKey,
+                visitorData: visitorData
+            )
+            print("   HTTP \(pageStatus)")
+
+            guard pageStatus == 200 else {
+                let message = (page["error"] as? [String: Any])?["message"] as? String ?? "unknown error"
+                print("   ⚠️ \(message)")
+                break
+            }
+
+            pageToken = printCommentThreads(from: page, label: "comments page \(pageNumber)")
+
+            if let outputFile, pageNumber == 1,
+               let pretty = try? JSONSerialization.data(withJSONObject: page, options: .prettyPrinted)
+            {
+                try? pretty.write(to: URL(fileURLWithPath: outputFile))
+                print("   💾 Saved comment page to: \(outputFile)")
+            }
+        }
+    } catch {
+        print("   ❌ \(error.localizedDescription)")
+    }
+
+    if followed == 0 {
+        print("\n⚠️ No comment continuation token was found for \(videoId)")
+    }
+}
+
 func listEndpoints() {
     print("""
     ╔══════════════════════════════════════════════════════════════════════════════╗
@@ -2267,6 +2654,8 @@ func listEndpoints() {
 
     next                          Track info, lyrics ID, radio queue, feedback tokens
                                   Body: {"videoId": "VIDEO_ID"}
+                                  Also carries the comments entry point and its token
+                                  (see the `comments` command)
 
     music/get_queue               Queue data for videos or full playlist tracks
                                   Body: {"videoIds": ["ID1", "ID2"]}
@@ -2373,6 +2762,7 @@ func showHelp() {
       continuation <token> [ep]      Explore a continuation (ep: 'browse' or 'next')
       transcript <videoId>           Explore the transcript (caption) flow for a video
       chapters <videoId>             Explore where a video's chapters live in the payloads
+      comments <videoId>             Explore where a video's or episode's comments live
       list                           List all known endpoints
       auth                           Check authentication status
       accounts                       Discover available accounts (via authuser)
@@ -2542,6 +2932,14 @@ func runMain() async {
             return
         }
         await exploreChapters(filteredArgs[1], verbose: verbose)
+
+    case "comments":
+        guard filteredArgs.count >= 2 else {
+            print("❌ Usage: comments <videoId>")
+            print("   Example: comments dQw4w9WgXcQ")
+            return
+        }
+        await exploreComments(filteredArgs[1], verbose: verbose, outputFile: outputFile)
 
     case "list":
         listEndpoints()

@@ -649,3 +649,48 @@ struct NowPlayingSidebarQueuePage: View {
         .accessibilityIdentifier(AccessibilityID.NowPlayingSidebar.queuePage)
     }
 }
+
+// MARK: - NowPlayingSidebarSectionHeader
+
+/// A card's label row: the section's icon and name, the count it carries at rest, and the chevron that
+/// says the card opens.
+///
+/// Shared by the column's cards so every one of them states itself the same way — the lyric window's
+/// "Lyrics", the queue's "Up Next" and the comments card under it. The *content* of a card is what
+/// opens on a click, so this stays the quiet part of the row.
+@available(macOS 26.0, *)
+struct NowPlayingSidebarSectionHeader: View {
+    let title: String
+    let systemImage: String
+    var trailing: String?
+    let expandLabel: String
+    var chevron: String = "chevron.right"
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: self.action) {
+            HStack(spacing: 6) {
+                Image(systemName: self.systemImage)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(self.title)
+                    .font(.system(size: 11, weight: .semibold))
+                if let trailing {
+                    Text(trailing)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: self.chevron)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .foregroundStyle(.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(self.expandLabel)
+        .accessibilityIdentifier(self.identifier)
+        .accessibilityHint(self.expandLabel)
+    }
+}

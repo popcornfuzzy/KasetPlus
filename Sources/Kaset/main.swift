@@ -8,6 +8,13 @@ if KasetProbe.isRequested {
         KasetProbe.runAndExit()
     }
 }
+
+// The ranked cards, on screen, when the feed is not serving a chart shelf.
+if ChartCardPreview.isRequested {
+    MainActor.assumeIsolated {
+        ChartCardPreview.run()
+    }
+}
 #endif
 
 KasetApp.main()

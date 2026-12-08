@@ -19,6 +19,7 @@ struct KasetServices {
     let discordPresenceService: DiscordPresenceService
     let syncedLyricsService: SyncedLyricsService
     let podcastTranscriptService: PodcastTranscriptService
+    let commentsService: CommentsService
     let canvasService: CanvasService
     let castService: CastService?
     let updaterService: UpdaterService?
@@ -52,6 +53,7 @@ struct KasetRootView: View {
         .environment(self.services.discordPresenceService)
         .environment(self.services.syncedLyricsService)
         .environment(self.services.podcastTranscriptService)
+        .environment(self.services.commentsService)
         .environment(self.services.canvasService)
         .environment(self.services.castService)
         .environment(self.services.updaterService)

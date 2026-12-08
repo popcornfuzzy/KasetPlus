@@ -76,6 +76,7 @@ struct KasetApp: App {
     let discordPresenceCoordinator: DiscordPresenceCoordinator
     let syncedLyricsService = SyncedLyricsService(cacheStore: LyricsCacheStore())
     let podcastTranscriptService: PodcastTranscriptService
+    let commentsService: CommentsService
     let canvasService = CanvasService()
     let castService = CastService()
 
@@ -148,6 +149,14 @@ struct KasetApp: App {
         self.discordPresenceService = discordPresence
         self.discordPresenceCoordinator = discordPresenceCoordinator
         self.podcastTranscriptService = PodcastTranscriptService(client: client)
+        #if DEBUG
+        // Comments are read from the web host, which a UI-test run must never reach.
+        self.commentsService = UITestConfig.isUITestMode
+            ? CommentsService(client: CommentsClientStub())
+            : CommentsService(client: YouTubeCommentsClient(webKitManager: webkit))
+        #else
+        self.commentsService = CommentsService(client: YouTubeCommentsClient(webKitManager: webkit))
+        #endif
 
         // Wire up PlayerService to AppDelegate immediately (not in onAppear)
         // This ensures playerService is available for lifecycle events like queue restoration
@@ -182,6 +191,7 @@ struct KasetApp: App {
             discordPresenceService: self.discordPresenceService,
             syncedLyricsService: self.syncedLyricsService,
             podcastTranscriptService: self.podcastTranscriptService,
+            commentsService: self.commentsService,
             canvasService: self.canvasService,
             castService: self.castService,
             updaterService: self.updaterService

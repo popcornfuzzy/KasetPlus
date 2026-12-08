@@ -46,7 +46,10 @@ final class YTMusicClient: YTMusicClientProtocol {
     private static let baseURL = "https://music.youtube.com/youtubei/v1"
 
     /// API key used in requests (extracted from YouTube Music web client).
-    private static let apiKey = "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30"
+    ///
+    /// Shared with the comments client: the key is the app's project key, and `www.youtube.com`
+    /// accepts it too, so reading comments needs no key of its own.
+    static let apiKey = "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30"
 
     /// Client version for WEB_REMIX.
     private static let clientVersion = "1.20231204.01.00"

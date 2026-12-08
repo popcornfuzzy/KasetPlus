@@ -87,7 +87,7 @@ enum LyricsPollHandoff {
         if isClassicPanelVisible { return true }
         switch nowPlayingSidebarPage {
         case .lyrics, .transcript, .overview: return true
-        case .queue, nil: return false
+        case .queue, .comments, nil: return false
         }
     }
 

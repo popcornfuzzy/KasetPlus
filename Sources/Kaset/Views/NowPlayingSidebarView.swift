@@ -184,6 +184,7 @@ struct NowPlayingSidebarView: View {
     @Environment(SyncedLyricsService.self) private var syncedLyricsService
     @Environment(CanvasService.self) private var canvasService
     @Environment(PodcastTranscriptService.self) private var transcriptService
+    @Environment(CommentsService.self) private var commentsService
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Width of the column this view is drawn in, supplied by the window.
@@ -433,6 +434,8 @@ struct NowPlayingSidebarView: View {
             self.transcriptPage
         case .queue:
             self.queuePage
+        case .comments:
+            self.commentsPage
         case .overview:
             self.overview
         }
@@ -504,6 +507,10 @@ struct NowPlayingSidebarView: View {
                 .padding(.horizontal, NowPlayingSidebarLayout.padding)
 
             self.upNextSection
+                .padding(.horizontal, NowPlayingSidebarLayout.padding)
+                .padding(.top, 10)
+
+            self.commentsSection
                 .padding(.horizontal, NowPlayingSidebarLayout.padding)
                 .padding(.top, 10)
                 .padding(.bottom, 12)
@@ -978,6 +985,28 @@ struct NowPlayingSidebarView: View {
         }
     }
 
+    // MARK: - Comments Section
+
+    /// The conversation about the playing track, under the queue.
+    ///
+    /// Both a song and an episode have comments: every track in the app is backed by a YouTube video,
+    /// and comments belong to the video. Nothing is fetched for the card — the count and the top comment
+    /// only appear once the page has been opened, so a queue that plays all afternoon costs no comment
+    /// requests.
+    private var commentsSection: some View {
+        NowPlayingSidebarCommentsCard(
+            countText: self.commentsService.countText(for: self.playerService.currentTrack?.videoId),
+            preview: self.commentsService.previewComment(for: self.playerService.currentTrack?.videoId),
+            action: { self.expand(to: .comments) }
+        )
+        // See `lyricsCard`: the comments page grows out of this card's rect.
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named(Self.columnSpace))
+        } action: { window in
+            self.cardWindows[.comments] = window
+        }
+    }
+
     // MARK: - Expanded Pages
 
     @ViewBuilder
@@ -1094,6 +1123,14 @@ struct NowPlayingSidebarView: View {
         }
     }
 
+    /// The conversation about the playing track.
+    ///
+    /// The page reads the track from the player rather than from the card that opened it, so the
+    /// toolbar's own back/forward and a track change while it is open both land on the right video.
+    private var commentsPage: some View {
+        NowPlayingSidebarCommentsPage(videoId: self.playerService.currentTrack?.videoId)
+    }
+
     // MARK: - Section Header
 
     /// A section's label and its expand affordance. The section's *content* is what expands on a
@@ -1107,29 +1144,15 @@ struct NowPlayingSidebarView: View {
         identifier: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 11, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                if let trailing {
-                    Text(trailing)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: chevron)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .foregroundStyle(.secondary)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(expandLabel)
-        .accessibilityIdentifier(identifier)
-        .accessibilityHint(expandLabel)
+        NowPlayingSidebarSectionHeader(
+            title: title,
+            systemImage: systemImage,
+            trailing: trailing,
+            expandLabel: expandLabel,
+            chevron: chevron,
+            identifier: identifier,
+            action: action
+        )
     }
 
     // MARK: - Model
@@ -1564,6 +1587,7 @@ struct NowPlayingSidebarView: View {
         .environment(PlayerService())
         .environment(SyncedLyricsService())
         .environment(PodcastTranscriptService(client: MockUITestYTMusicClient()))
+        .environment(CommentsService(client: CommentsClientStub()))
         .environment(CanvasService())
         .frame(width: 380, height: 760)
 }

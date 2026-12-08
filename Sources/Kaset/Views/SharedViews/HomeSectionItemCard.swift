@@ -45,11 +45,7 @@ struct HomeSectionItemCard: View, Equatable {
 
     var body: some View {
         Button(action: self.action) {
-            if let rank {
-                self.chartContent(rank: rank)
-            } else {
-                self.regularContent
-            }
+            self.content(rank: self.rank)
         }
         .buttonStyle(.interactiveCard)
         .onHover { hovering in
@@ -59,37 +55,19 @@ struct HomeSectionItemCard: View, Equatable {
         }
     }
 
-    // MARK: - Regular Card Content
+    // MARK: - Card Content
 
-    private var regularContent: some View {
+    /// Artwork, then title. A chart card's rank is drawn into the artwork itself, not beside the title.
+    private func content(rank: Int?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            self.thumbnail
+            self.thumbnail(rank: rank)
             self.titleAndSubtitle
-        }
-    }
-
-    // MARK: - Chart Card Content
-
-    private func chartContent(rank: Int) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            VStack(alignment: .leading, spacing: 8) {
-                self.thumbnail
-                self.titleAndSubtitle
-            }
-
-            // Rank badge overlay with adaptive styling
-            Text("\(rank)")
-                .font(.system(size: 32, weight: .bold, design: .rounded))
-                .foregroundStyle(.primary)
-                .shadow(color: Color(nsColor: .windowBackgroundColor).opacity(0.8), radius: 4, x: 0, y: 1)
-                .padding(.leading, 8)
-                .padding(.bottom, 60)
         }
     }
 
     // MARK: - Shared Components
 
-    private var thumbnail: some View {
+    private func thumbnail(rank: Int?) -> some View {
         ZStack {
             if let url = self.item.thumbnailURL?.highQualityThumbnailURL {
                 CachedAsyncImage(url: url, targetSize: Self.artworkSize) { image in
@@ -104,6 +82,13 @@ struct HomeSectionItemCard: View, Equatable {
             }
         }
         .frame(width: Self.cardWidth, height: Self.cardHeight)
+        // Inside the artwork's clip, so a longer numeral is cut by the picture's own corner. No inset at
+        // all: the glyph's frame is its ink, so the characters sit on the edges themselves.
+        .overlay(alignment: .bottomLeading) {
+            if let rank {
+                RankGlyph(rank: rank, colour: Color(nsColor: .windowBackgroundColor))
+            }
+        }
         .clipShape(.rect(cornerRadius: 8))
         .overlay {
             // Play overlay on hover (for songs)

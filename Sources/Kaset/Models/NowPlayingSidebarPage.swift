@@ -18,6 +18,11 @@ enum NowPlayingSidebarPage: String, CaseIterable, Hashable, Sendable {
     case transcript
     /// The next-song row opened into the full queue.
     case queue
+    /// The comments card opened into the conversation about the playing track.
+    ///
+    /// Its comments are the YouTube video's, which every track is backed by — a song's art track or
+    /// music video, or an episode's video. See ADR-0068.
+    case comments
 
     /// The page's name, as the column's toolbar header shows it, or `nil` for the overview.
     ///
@@ -29,6 +34,7 @@ enum NowPlayingSidebarPage: String, CaseIterable, Hashable, Sendable {
         case .lyrics: String(localized: "Lyrics")
         case .transcript: String(localized: "Transcript")
         case .queue: String(localized: "Up Next")
+        case .comments: String(localized: "Comments")
         }
     }
 }

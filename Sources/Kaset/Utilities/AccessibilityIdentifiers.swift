@@ -77,6 +77,9 @@ enum AccessibilityID {
         static let upNextSection = "nowPlayingSidebar.upNextSection"
         static let lyricsPage = "nowPlayingSidebar.lyricsPage"
         static let queuePage = "nowPlayingSidebar.queuePage"
+        /// The comments card under Up Next, and the conversation it opens.
+        static let commentsSection = "nowPlayingSidebar.commentsSection"
+        static let commentsPage = "nowPlayingSidebar.commentsPage"
         /// The refresh control in the expanded lyric sheet's footer (its own bottom-trailing corner).
         static let lyricsRefreshButton = "nowPlayingSidebar.lyricsRefresh"
         /// The community vote controls in the lyric sheet's footer.
