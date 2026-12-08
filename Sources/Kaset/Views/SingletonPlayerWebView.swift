@@ -474,10 +474,18 @@ final class SingletonPlayerWebView {
         self.rehomeWebViewAfterHostRemoval()
     }
 
-    /// Moves the WebView to the best surviving host, or leaves it alone when none is left
-    /// (a host mounting next puts it in the hierarchy itself).
-    private func rehomeWebViewAfterHostRemoval() {
+    /// How many turns of the main run loop a homeless WebView waits for a host to lay out.
+    ///
+    /// A host laid out in the same update as the removal takes the page at once; one that only
+    /// grows into a holdable size in the next update takes a turn or two.
+    static let rehomeRetryLimit = 8
+
+    /// Moves the WebView to the best surviving host, or waits for one to lay out.
+    private func rehomeWebViewAfterHostRemoval(attempt: Int = 0) {
         guard let webView else { return }
+
+        // A host that mounted or grew since the removal already took it.
+        guard !self.hosts.contains(where: { $0.container === webView.superview }) else { return }
 
         // A host SwiftUI has not laid out yet cannot hold the page: handing the WebView to a 0×0
         // container builds its viewport at that size — the very thing `ensureInHierarchy` waits for
@@ -497,6 +505,7 @@ final class SingletonPlayerWebView {
               let target = sized[chosen].element.container
         else {
             self.logger.info("Player host removed; no laid-out host to hand the WebView to yet")
+            self.retryRehomingWebView(attempt: attempt)
             return
         }
 
@@ -510,6 +519,26 @@ final class SingletonPlayerWebView {
             + " (expanded: \(sized[chosen].element.isExpanded), inWindow: \(target.window != nil),"
             + " size: \(Int(target.bounds.width))x\(Int(target.bounds.height)))"
         self.logger.info("\(message, privacy: .public)")
+    }
+
+    /// Waits a run-loop turn for a host to grow into a holdable size, then tries the handoff again.
+    ///
+    /// A host already mounted gets no update and does not lay out again when another host
+    /// disappears, so "the host mounting next" is not enough: the page stays out of the view
+    /// hierarchy, is never drawn, and the system suspends it — a frozen frame and no audio. The
+    /// podcast's video layer is exactly this case: it exists as a 1×1 placeholder, so it cannot take
+    /// the page until it grows, and that growth is one of the next turns.
+    private func retryRehomingWebView(attempt: Int) {
+        guard attempt < Self.rehomeRetryLimit else {
+            self.logger.error("No player host took the shared WebView; it stays out of the view hierarchy")
+            return
+        }
+
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.rehomeWebViewAfterHostRemoval(attempt: attempt + 1)
+            }
+        }
     }
 
     /// Releases DOM-presentation ownership when `container` holds it (called from the
