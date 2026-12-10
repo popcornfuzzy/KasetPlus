@@ -99,3 +99,4 @@ What becomes easier or more difficult because of this change?
 | [0065](0065-sidebar-video-replaces-mini-player.md) | Sidebar Video Replaces the Mini Player | Accepted |
 | [0066](0066-offscreen-app-harness.md) | The App as an Offscreen Value (`KasetHarness` and `--probe`) | Accepted |
 | [0068](0068-comments-in-the-now-playing-sidebar.md) | Comments Belong to the Video, and the Column Reads Them Lazily | Accepted |
+| [0069](0069-observation-read-list-crash.md) | The Observation Read-List Crash (`_AccessList.addAccess`) | Accepted |

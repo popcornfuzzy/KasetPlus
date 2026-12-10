@@ -1260,16 +1260,30 @@ final class SingletonPlayerWebView {
         }
 
         // MARK: Page loads
+        //
+        // WebKit delivers these on its own run-loop source, not in a task. An `@Observable` access
+        // made inline therefore goes through whichever observation access list the thread was last
+        // left with — and one that belongs to a scope that has returned is freed memory by then.
+        // Every method below snapshots only what WebKit states, then hands the update to
+        // `Task.detached`, the one task initialiser that inherits no access list. See ADR-0069.
 
         /// A page load started: the player bar's strip has a fraction to fill now.
         func webView(_: WKWebView, didStartProvisionalNavigation _: WKNavigation!) {
-            self.playerService.beginWebViewPageLoad()
+            self.handOff { $0.beginWebViewPageLoad() }
         }
 
         /// A page load ended without a document. Nothing measurable is left, so the strip's fraction
         /// goes away; whether the bar keeps waiting is `PlayerBarLoadingRule`'s question.
         func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError _: Error) {
-            self.playerService.finishWebViewPageLoad()
+            self.handOff { $0.finishWebViewPageLoad() }
+        }
+
+        /// Runs `update` in a task that inherits no observation access list.
+        private func handOff(_ update: @escaping @MainActor @Sendable (PlayerService) -> Void) {
+            let playerService = self.playerService
+            Task.detached { @MainActor in
+                update(playerService)
+            }
         }
 
         func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -1488,6 +1502,15 @@ final class SingletonPlayerWebView {
                 "Singleton WebView finished loading: \(webView.url?.absoluteString ?? "nil")"
             )
 
+            // This callout is WebKit's own run-loop source, so nothing below may run in it: every
+            // read and write of `@Observable` state happens in a task that inherits nothing.
+            Task.detached { @MainActor [weak self] in
+                self?.finishPageLoad()
+            }
+        }
+
+        /// The page-load half of `didFinish`, run off WebKit's run-loop source (see ADR-0069).
+        private func finishPageLoad() {
             // The document is up; anything still to wait for is the player starting, which has no
             // fraction to report.
             self.playerService.finishWebViewPageLoad()
@@ -1545,7 +1568,7 @@ final class SingletonPlayerWebView {
                     return video ? 'applied' : 'no-video-yet';
                 })();
             """
-            webView.evaluateJavaScript(applyVolumeScript) { result, error in
+            SingletonPlayerWebView.shared.webView?.evaluateJavaScript(applyVolumeScript) { result, error in
                 if let error {
                     DiagnosticsLogger.player.error(
                         "Failed to apply saved volume \(savedVolume): \(error.localizedDescription)"
@@ -1588,24 +1611,33 @@ final class SingletonPlayerWebView {
             // WebView content process crashed - attempt recovery
             DiagnosticsLogger.player.error("Singleton WebView content process terminated, attempting recovery")
 
-            // The crashed page's load is over whether or not it ever finished. What the reload shows
-            // is unchanged — the same URL comes back — so which page this is stays as it was.
-            self.playerService.finishWebViewPageLoad()
-
             // Get the current video ID before reloading
             let currentVideoId = SingletonPlayerWebView.shared.currentVideoId
 
             // Reload the WebView
             webView.reload()
 
-            // If we had a video playing, reload it after a brief delay
-            if let videoId = currentVideoId {
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(1))
-                    // Reset currentVideoId to force reload
-                    SingletonPlayerWebView.shared.currentVideoId = nil
-                    SingletonPlayerWebView.shared.loadVideo(videoId: videoId)
-                }
+            // The load bookkeeping is `@Observable` state, so it happens off this WebKit callout.
+            Task.detached { @MainActor [weak self] in
+                self?.recoverAfterContentProcessTermination(videoId: currentVideoId)
+            }
+        }
+
+        /// The app's half of a crashed page, off WebKit's callout (see ADR-0069).
+        private func recoverAfterContentProcessTermination(videoId: String?) {
+            // The crashed page's load is over whether or not it ever finished. What the reload shows
+            // is unchanged — the same URL comes back — so which page this is stays as it was.
+            self.playerService.finishWebViewPageLoad()
+
+            guard let videoId else { return }
+
+            // If we had a video playing, reload it after a brief delay. This is already off the
+            // WebKit callout, so the task it starts inherits no access list either.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                // Reset currentVideoId to force reload
+                SingletonPlayerWebView.shared.currentVideoId = nil
+                SingletonPlayerWebView.shared.loadVideo(videoId: videoId)
             }
         }
     }

@@ -5,9 +5,10 @@ import SwiftUI
 /// The comments card under Up Next: how many there are, and the top of the conversation.
 ///
 /// It previews nothing until the page has been opened once — reading a comment costs a request, and the
-/// card must not start one for every track the queue plays. Once a page is on hand it shows the count
-/// and the first comment's face, name and opening line, so the card says what is inside it rather than
-/// only that it is there.
+/// card must not start one for every track the queue plays. So until then it is its name and nothing
+/// else: no filler sentence under a heading that already says what the card is. Once a page is on hand
+/// it shows the count and the first comment's face, name and opening line, so the card says what is
+/// inside it rather than only that it is there.
 @available(macOS 26.0, *)
 struct NowPlayingSidebarCommentsCard: View {
     /// The page's own wording for the total, or `nil` before a page has loaded.
@@ -19,26 +20,50 @@ struct NowPlayingSidebarCommentsCard: View {
     var body: some View {
         NowPlayingSidebarCard(onTap: self.action) {
             VStack(alignment: .leading, spacing: 8) {
-                NowPlayingSidebarSectionHeader(
-                    title: String(localized: "Comments"),
-                    systemImage: "bubble.left.and.bubble.right",
-                    trailing: self.countText.map { String(localized: "\($0) comments") },
-                    expandLabel: String(localized: "Open the comments"),
-                    identifier: AccessibilityID.NowPlayingSidebar.commentsSection,
-                    action: self.action
-                )
+                self.header
 
                 if let preview {
                     self.previewRow(preview)
-                } else {
-                    Text(String(localized: "Read what people are saying about this track."))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.bottom, 2)
                 }
             }
         }
+    }
+
+    /// The card's own label row: the bubble, "Comments" at the size its name deserves, and the count at
+    /// the right once a page has spoken.
+    ///
+    /// Deliberately not `NowPlayingSidebarSectionHeader`. The other cards keep a quiet name beside a
+    /// chevron because their content is always there to open; this card holds nothing until its page has
+    /// been read, so its name carries it and is set as a title. The row is duplicated here on purpose: a
+    /// shared style would have made the queue's and the lyric window's names as loud.
+    private var header: some View {
+        Button(action: self.action) {
+            HStack(spacing: 7) {
+                Image(systemName: "bubble.left.and.bubble.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                Text(String(localized: "Comments"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                Spacer(minLength: 0)
+
+                if let countText = self.countText {
+                    Text(countText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        // The bare number is the card's business, but spoken on its own it is a number
+                        // about nothing.
+                        .accessibilityLabel(String(localized: "\(countText) comments"))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(String(localized: "Open the comments"))
+        .accessibilityIdentifier(AccessibilityID.NowPlayingSidebar.commentsSection)
+        .accessibilityHint(String(localized: "Open the comments"))
     }
 
     /// The top comment as a quiet two-line excerpt: a face, the name it is from, and the start of what

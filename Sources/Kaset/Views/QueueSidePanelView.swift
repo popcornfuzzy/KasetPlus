@@ -1240,17 +1240,41 @@ class DraggableTableView: NSTableView {
     private var swipeRemoveTargetRow: Int = -1
     /// When non-nil, we're showing real-time slide feedback; value is the row view's initial origin.x to restore on cancel.
     private var swipeTrackedInitialOriginX: CGFloat?
+
+    /// The one direction the current gesture may move in.
+    ///
+    /// It is decided once, from the first clear movement, and holds for the rest of the gesture: a swipe
+    /// that has gone sideways drops the small up and down wander of the finger, and a scroll that has gone
+    /// up and down never turns into a row swipe halfway through.
+    private enum SwipeAxis {
+        case undecided
+        case horizontal
+        case vertical
+    }
+
+    private var swipeAxis: SwipeAxis = .undecided
     /// Cooldown after a remove so we don't trigger again from leftover events.
     private var swipeRemoveCooldownUntil: CFAbsoluteTime = 0
     /// Minimum horizontal delta to "commit" and start moving the row (avoids vertical scroll moving a row).
     private static let swipeCommitThreshold: CGFloat = 10
-    /// Horizontal swipe distance (pt) beyond which release counts as delete. Increase for a more deliberate confirm, decrease for quicker remove.
-    private static let swipeRemoveDeltaThreshold: CGFloat = 100
+    /// Travel (pt) at which a gesture is committed to one axis, and can no longer change it.
+    ///
+    /// Below it the list scrolls as it always did, so an ordinary scroll still starts at once; past it the
+    /// gesture can only do one thing, so the small up and down wander of a sideways swipe is dropped
+    /// instead of reaching the scroll view.
+    private static let swipeAxisLockThreshold: CGFloat = 6
+    /// Horizontal swipe distance (pt) past which a release leaves the action open.
+    ///
+    /// It is deliberately under the action's width: the strip is still only part-way out when a release
+    /// carries it the rest of the way, so a drag that fills the action never snaps shut again.
+    private static let swipeRemoveDeltaThreshold: CGFloat = 60
     private static let swipeRemoveCooldown: CFAbsoluteTime = 0.5
-    /// Max horizontal drag (multiple of row width) for real-time feedback.
-    private static let swipeMaxDragFactor: CGFloat = 1.2
-    /// Width of the revealed delete action area.
-    private static let swipeRevealWidth: CGFloat = 92
+    /// Width of the revealed delete action, and the furthest a left swipe slides the row.
+    ///
+    /// The action is exactly as wide as the strip the row has slid off, so a swipe that carries on past
+    /// it pushes the row no further than there is an action to show underneath. The width comes from the
+    /// action's own content, so a fully open action shows the whole word rather than cutting it short.
+    private static let swipeRevealWidth: CGFloat = SwipeDeleteActionButton.fullWidth
     /// Edge zone used for auto-scroll while dragging rows.
     private static let dragAutoScrollEdgeZone: CGFloat = 120
     /// Minimum and maximum drag autoscroll speed in points per second.
@@ -1260,8 +1284,12 @@ class DraggableTableView: NSTableView {
     /// Currently revealed delete action state.
     private var revealedDeleteRow: Int = -1
     private var revealedDeleteDirection: CGFloat = 0
-    private var revealedDeleteInitialOriginX: CGFloat = 0
-    private weak var revealedDeleteBackgroundView: NSView?
+    /// The red action behind the row: the one a swipe is uncovering, and the one that stays open.
+    ///
+    /// It exists **while** the reader drags, not only after the finger lifts — its width is the strip the
+    /// row has slid off — so the row slides over a growing action rather than over bare panel and no
+    /// action pops into place once the gesture ends.
+    private var deleteActionButton: SwipeDeleteActionButton?
     /// Set while the remove animation is playing. Its own row is hidden and slides out, so the repair in
     /// `restoreRowsAfterFailedDrag` must leave it alone (see `handleRevealedDeleteButtonClick`).
     private var isRemovingRow = false
@@ -1347,9 +1375,9 @@ class DraggableTableView: NSTableView {
     }
 
     func revealDeleteActionForRow(_ row: Int) {
-        guard row >= 0, !self.isPlayingTableRow(row), let song = self.song(atTableRow: row) else { return }
+        guard row >= 0, !self.isPlayingTableRow(row), self.song(atTableRow: row) != nil else { return }
         if self.revealedDeleteRow == row { return }
-        self.revealDeleteAction(for: row, direction: -1, initialX: 0, song: song)
+        self.revealDeleteAction(for: row, direction: -1)
     }
 
     func isDeleteActionRevealed(for row: Int) -> Bool {
@@ -1378,6 +1406,15 @@ class DraggableTableView: NSTableView {
 
     /// Two-finger horizontal trackpad swipe: row follows finger in real time; release past threshold to remove, or return to cancel.
     override func scrollWheel(with event: NSEvent) {
+        // A scroll wheel sends no phases, and it is not a swipe: it keeps scrolling the queue as before.
+        guard event.phase != [] || event.momentumPhase != [] else {
+            if abs(event.scrollingDeltaX) > 0 || abs(event.scrollingDeltaY) > 0 {
+                self.onUserScroll?()
+            }
+            super.scrollWheel(with: Self.verticalOnly(event))
+            return
+        }
+
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY
 
@@ -1398,22 +1435,55 @@ class DraggableTableView: NSTableView {
             if self.handleSwipeEnded(event: event) { return }
         default:
             if event.momentumPhase == .ended || event.momentumPhase == .cancelled {
-                self.horizontalSwipeAccumulator = 0
-                self.verticalSwipeAccumulator = 0
-                self.swipeRemoveTargetRow = -1
-                self.swipeTrackedInitialOriginX = nil
+                self.resetSwipeGesture()
+            } else if event.momentumPhase == .began, self.swipeAxis == .undecided {
+                // Momentum on a gesture whose axis was never settled is the tail of a scroll.
+                self.swipeAxis = .vertical
             }
         }
 
-        super.scrollWheel(with: event)
+        // The queue scrolls vertically and nothing else. A sideways drag belongs to the swipe above, and
+        // the part of it that used to reach the scroll view is what let the list — and the panel it sits
+        // in — drift and rubber-band sideways under the reader's fingers. Once the gesture is a swipe, its
+        // vertical part is dropped too: it is the finger wandering, not a scroll.
+        guard self.swipeAxis != .horizontal else { return }
+        super.scrollWheel(with: Self.verticalOnly(event))
+    }
+
+    /// Clears everything a gesture accumulated, and forgets its direction.
+    private func resetSwipeGesture() {
+        self.horizontalSwipeAccumulator = 0
+        self.verticalSwipeAccumulator = 0
+        self.swipeRemoveTargetRow = -1
+        self.swipeAxis = .undecided
+        if self.swipeTrackedInitialOriginX != nil {
+            self.swipeTrackedInitialOriginX = nil
+            if self.revealedDeleteRow < 0 { self.removeDeleteActionButton() }
+        }
+    }
+
+    /// The same scroll event with its horizontal part taken out.
+    ///
+    /// An `NSScrollView` scrolls its document sideways on the horizontal delta it is handed, and passes
+    /// what it cannot use up the responder chain — which is how a two-finger swipe moved the sidebar too.
+    private static func verticalOnly(_ event: NSEvent) -> NSEvent {
+        guard let source = event.cgEvent?.copy() else { return event }
+        source.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: 0)
+        source.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: 0)
+        source.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: 0)
+        return NSEvent(cgEvent: source) ?? event
     }
 
     /// Handles the `.began` phase of a trackpad swipe gesture.
     private func handleSwipeBegan(dx: CGFloat, dy: CGFloat, event: NSEvent) {
         self.horizontalSwipeAccumulator = dx
         self.verticalSwipeAccumulator = dy
+        self.swipeAxis = .undecided
         self.swipeRemoveTargetRow = -1
         self.swipeTrackedInitialOriginX = nil
+        // A strip left open by a gesture that never ended goes away here, rather than waiting for the
+        // next one to finish.
+        if self.revealedDeleteRow < 0 { self.removeDeleteActionButton() }
         if self.coordinator != nil {
             let point = event.locationInWindow
             let localPoint = self.convert(point, from: nil)
@@ -1423,84 +1493,86 @@ class DraggableTableView: NSTableView {
         }
     }
 
-    /// Handles the `.changed` phase of a trackpad swipe gesture, sliding the row in real time.
+    /// Handles the `.changed` phase of a trackpad swipe gesture: the row follows the finger, and the
+    /// action it uncovers grows with it.
     private func handleSwipeChanged(dx: CGFloat, dy: CGFloat) {
         guard self.revealedDeleteRow < 0 else { return }
 
         self.horizontalSwipeAccumulator += dx
         self.verticalSwipeAccumulator += dy
-        // Real-time row slide: once horizontal movement passes commit threshold, move the row with the finger.
-        if swipeRemoveTargetRow >= 0,
-           !self.isPlayingTableRow(swipeRemoveTargetRow),
-           self.song(atTableRow: swipeRemoveTargetRow) != nil,
-           abs(horizontalSwipeAccumulator) > Self.swipeCommitThreshold,
-           abs(horizontalSwipeAccumulator) > abs(verticalSwipeAccumulator)
-        {
-            guard let rowView = self.rowView(atRow: swipeRemoveTargetRow, makeIfNecessary: false) else {
-                return
+
+        // One gesture moves in one direction, and the direction is settled here and then kept. Past the
+        // lock, the other axis is ignored outright: it is the finger wandering, not a scroll.
+        if self.swipeAxis == .undecided {
+            let horizontal = abs(self.horizontalSwipeAccumulator)
+            let vertical = abs(self.verticalSwipeAccumulator)
+            if horizontal >= Self.swipeAxisLockThreshold, horizontal > vertical {
+                self.swipeAxis = .horizontal
+            } else if vertical >= Self.swipeAxisLockThreshold, vertical > horizontal {
+                self.swipeAxis = .vertical
             }
-            let rowSlotFrame = self.rect(ofRow: swipeRemoveTargetRow)
-            if self.swipeTrackedInitialOriginX == nil {
-                self.swipeTrackedInitialOriginX = rowSlotFrame.origin.x
-            }
-            let initialX = self.swipeTrackedInitialOriginX!
-            let maxDrag = rowView.bounds.width * Self.swipeMaxDragFactor
-            // Left-swipe only: never move row to the right.
-            let clamped = max(-maxDrag, min(0, self.horizontalSwipeAccumulator))
-            var f = rowView.frame
-            f.origin.x = initialX + clamped
-            rowView.frame = f
         }
+
+        guard self.swipeAxis == .horizontal else { return }
+
+        let row = self.swipeRemoveTargetRow
+        guard row >= 0,
+              !self.isPlayingTableRow(row),
+              self.song(atTableRow: row) != nil,
+              self.horizontalSwipeAccumulator < 0,
+              abs(self.horizontalSwipeAccumulator) > Self.swipeCommitThreshold,
+              let rowView = self.rowView(atRow: row, makeIfNecessary: false)
+        else { return }
+
+        let rowSlotFrame = self.rect(ofRow: row)
+        if self.swipeTrackedInitialOriginX == nil {
+            self.swipeTrackedInitialOriginX = rowSlotFrame.origin.x
+            self.installDeleteAction(forRow: row)
+        }
+        // The slide starts from zero rather than from the threshold, so the row does not jump the moment
+        // the gesture is recognised, and it stops where the action is as wide as it gets.
+        let uncovered = -(self.horizontalSwipeAccumulator + Self.swipeCommitThreshold)
+        let width = min(Self.swipeRevealWidth, max(0, uncovered))
+        var frame = rowView.frame
+        frame.origin.x = rowSlotFrame.origin.x - width
+        rowView.frame = frame
+        self.layoutDeleteAction(width: width, forRow: row)
     }
 
     /// Handles the `.ended` / `.cancelled` phase of a trackpad swipe gesture. Returns `true` if the event was fully consumed.
     private func handleSwipeEnded(event: NSEvent) -> Bool {
         let accH = self.horizontalSwipeAccumulator
-        let accV = self.verticalSwipeAccumulator
         let rowAtEnd = self.row(at: self.convert(event.locationInWindow, from: nil))
         self.horizontalSwipeAccumulator = 0
         self.verticalSwipeAccumulator = 0
 
-        if let initialX = swipeTrackedInitialOriginX {
+        if self.swipeTrackedInitialOriginX != nil {
             self.swipeTrackedInitialOriginX = nil
-            guard swipeRemoveTargetRow >= 0,
-                  let song = self.song(atTableRow: swipeRemoveTargetRow)
-            else {
-                self.swipeRemoveTargetRow = -1
-                return false
-            }
             let row = self.swipeRemoveTargetRow
             self.swipeRemoveTargetRow = -1
-            guard let rowView = self.rowView(atRow: row, makeIfNecessary: false) else {
+            guard row >= 0,
+                  let rowView = self.rowView(atRow: row, makeIfNecessary: false)
+            else {
+                self.retractSwipe(rowView: nil, row: row)
                 return false
             }
 
             let passed = CFAbsoluteTimeGetCurrent() >= self.swipeRemoveCooldownUntil
                 && abs(accH) >= Self.swipeRemoveDeltaThreshold
-                && abs(accH) > abs(accV)
                 && accH < 0
                 && !self.isPlayingTableRow(row)
 
             if passed {
-                self.revealDeleteAction(for: row, direction: -1, initialX: initialX, song: song)
-                return true
+                self.revealDeleteAction(for: row, direction: -1)
             } else {
-                // Cancel: animate row back to initial position.
-                let rowSlotFrame = self.rect(ofRow: row)
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.2
-                    context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                    var f = rowView.frame
-                    f.origin.x = rowSlotFrame.origin.x
-                    rowView.animator().frame = f
-                } completionHandler: {}
-                return true
+                self.retractSwipe(rowView: rowView, row: row)
             }
+            return true
         }
 
         if CFAbsoluteTimeGetCurrent() < self.swipeRemoveCooldownUntil { return false }
-        guard abs(accH) >= Self.swipeRemoveDeltaThreshold,
-              abs(accH) > abs(accV),
+        guard self.swipeAxis == .horizontal,
+              abs(accH) >= Self.swipeRemoveDeltaThreshold,
               accH < 0
         else { return false }
         guard self.coordinator != nil else { return false }
@@ -1508,9 +1580,32 @@ class DraggableTableView: NSTableView {
         self.swipeRemoveTargetRow = -1
         if row < 0 { return false }
         if self.isPlayingTableRow(row) { return false }
-        guard let song = self.song(atTableRow: row) else { return false }
-        self.revealDeleteAction(for: row, direction: -1, initialX: 0, song: song)
+        guard self.song(atTableRow: row) != nil else { return false }
+        self.revealDeleteAction(for: row, direction: -1)
         return true
+    }
+
+    /// Puts a row back after a swipe that did not commit, and closes the action it uncovered.
+    private func retractSwipe(rowView: NSView?, row: Int) {
+        let button = self.deleteActionButton
+        self.deleteActionButton = nil
+        guard let rowView, row >= 0 else {
+            button?.removeFromSuperview()
+            return
+        }
+        let rowSlotFrame = self.rect(ofRow: row)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            var frame = rowView.frame
+            frame.origin.x = rowSlotFrame.origin.x
+            rowView.animator().frame = frame
+            button?.animator().alphaValue = 0
+        } completionHandler: {
+            Task { @MainActor in
+                button?.removeFromSuperview()
+            }
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -1551,66 +1646,41 @@ class DraggableTableView: NSTableView {
         }
     }
 
-    private func revealDeleteAction(for row: Int, direction: CGFloat, initialX _: CGFloat, song _: Song) {
-        guard let rowView = self.rowView(atRow: row, makeIfNecessary: false),
-              self.song(atTableRow: row) != nil
+    /// Opens the delete action a swipe uncovered, or opens one for a row that was not dragged.
+    ///
+    /// A committed swipe already has the action on screen, its width following the finger; this carries
+    /// it the rest of the way out. The reveal is recorded either way, so the release that follows leaves
+    /// the row where it is.
+    private func revealDeleteAction(for row: Int, direction: CGFloat) {
+        guard self.song(atTableRow: row) != nil,
+              let rowView = self.rowView(atRow: row, makeIfNecessary: false)
         else { return }
 
         if self.revealedDeleteRow >= 0 {
             self.clearRevealedDeleteAction(animated: false)
         }
 
-        let deleteButton = NSButton(title: "Remove", target: self, action: #selector(self.handleRevealedDeleteButtonClick(_:)))
-        deleteButton.bezelStyle = .regularSquare
-        deleteButton.isBordered = false
-        deleteButton.setButtonType(.momentaryPushIn)
-        deleteButton.title = ""
-        deleteButton.tag = row
-        deleteButton.wantsLayer = true
-        deleteButton.layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.9).cgColor
-        deleteButton.layer?.cornerRadius = 8
-        deleteButton.layer?.masksToBounds = true
-        deleteButton.alphaValue = 0
-
-        let buttonContent = NSStackView()
-        buttonContent.orientation = .horizontal
-        buttonContent.alignment = .centerY
-        buttonContent.spacing = 6
-        buttonContent.translatesAutoresizingMaskIntoConstraints = false
-
-        let iconView = NSImageView()
-        iconView.image = NSImage(systemSymbolName: "trash", accessibilityDescription: "Remove from Queue")
-        iconView.contentTintColor = .white
-        iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.widthAnchor.constraint(equalToConstant: 12).isActive = true
-        iconView.heightAnchor.constraint(equalToConstant: 12).isActive = true
-
-        let label = NSTextField(labelWithString: "Remove")
-        label.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        label.textColor = .white
-
-        buttonContent.addArrangedSubview(iconView)
-        buttonContent.addArrangedSubview(label)
-        deleteButton.addSubview(buttonContent)
-        NSLayoutConstraint.activate([
-            buttonContent.centerXAnchor.constraint(equalTo: deleteButton.centerXAnchor),
-            buttonContent.centerYAnchor.constraint(equalTo: deleteButton.centerYAnchor),
-        ])
+        if self.deleteActionButton == nil || self.deleteActionButton?.tag != row {
+            self.installDeleteAction(forRow: row)
+        }
+        guard let deleteButton = self.deleteActionButton else { return }
 
         let revealWidth = Self.swipeRevealWidth
         let rowSlotFrame = self.rect(ofRow: row)
-        let actionX = direction < 0
-            ? rowSlotFrame.maxX - revealWidth
-            : rowSlotFrame.minX
-        deleteButton.frame = NSRect(x: actionX, y: rowSlotFrame.minY + 4, width: revealWidth, height: max(0, rowSlotFrame.height - 8))
-
-        self.addSubview(deleteButton, positioned: .below, relativeTo: rowView)
+        // The action may already be wider than the resting width when the drag carried it further, and
+        // it is never narrower than the strip the row has slid off.
+        let width = max(revealWidth, rowSlotFrame.maxX - min(deleteButton.frame.minX, rowSlotFrame.maxX))
+        deleteButton.frame = NSRect(
+            x: rowSlotFrame.maxX - width,
+            y: rowSlotFrame.minY,
+            width: width,
+            height: rowSlotFrame.height
+        )
+        deleteButton.alphaValue = 1
+        deleteButton.layoutSubtreeIfNeeded()
 
         self.revealedDeleteRow = row
         self.revealedDeleteDirection = direction
-        self.revealedDeleteInitialOriginX = rowSlotFrame.origin.x
-        self.revealedDeleteBackgroundView = deleteButton
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.22
@@ -1618,8 +1688,51 @@ class DraggableTableView: NSTableView {
             var frame = rowView.frame
             frame.origin.x = rowSlotFrame.origin.x + (direction < 0 ? -revealWidth : revealWidth)
             rowView.animator().frame = frame
-            deleteButton.animator().alphaValue = 1
+            deleteButton.animator().frame = NSRect(
+                x: direction < 0 ? rowSlotFrame.maxX - revealWidth : rowSlotFrame.minX,
+                y: rowSlotFrame.minY,
+                width: revealWidth,
+                height: rowSlotFrame.height
+            )
         }
+    }
+
+    /// Puts the delete action behind a row, zero width, ready for a drag to uncover it.
+    private func installDeleteAction(forRow row: Int) {
+        self.removeDeleteActionButton()
+        guard let rowView = self.rowView(atRow: row, makeIfNecessary: false) else { return }
+        let button = SwipeDeleteActionButton()
+        button.tag = row
+        button.target = self
+        button.action = #selector(self.handleRevealedDeleteButtonClick(_:))
+        let rowSlotFrame = self.rect(ofRow: row)
+        button.frame = NSRect(
+            x: rowSlotFrame.maxX,
+            y: rowSlotFrame.minY,
+            width: 0,
+            height: rowSlotFrame.height
+        )
+        self.addSubview(button, positioned: .below, relativeTo: rowView)
+        self.deleteActionButton = button
+    }
+
+    /// Sizes the action to the strip the row has slid off.
+    private func layoutDeleteAction(width: CGFloat, forRow row: Int) {
+        guard let button = self.deleteActionButton else { return }
+        let rowSlotFrame = self.rect(ofRow: row)
+        let clamped = min(max(0, width), rowSlotFrame.width)
+        button.frame = NSRect(
+            x: rowSlotFrame.maxX - clamped,
+            y: rowSlotFrame.minY,
+            width: clamped,
+            height: rowSlotFrame.height
+        )
+        button.layoutSubtreeIfNeeded()
+    }
+
+    private func removeDeleteActionButton() {
+        self.deleteActionButton?.removeFromSuperview()
+        self.deleteActionButton = nil
     }
 
     @objc private func handleRevealedDeleteButtonClick(_ sender: NSButton) {
@@ -1642,7 +1755,7 @@ class DraggableTableView: NSTableView {
         let rowSlotFrame = self.rect(ofRow: row)
         let initialX = rowSlotFrame.origin.x
         let targetX = initialX + direction * (rowView.bounds.width + 56)
-        let actionView = self.revealedDeleteBackgroundView
+        let actionView = self.deleteActionButton
 
         var rowsToShift: [(NSView, CGFloat)] = []
         if row + 1 < self.numberOfRows,
@@ -1683,11 +1796,9 @@ class DraggableTableView: NSTableView {
                 rowView.isHidden = false
                 self.isRemovingRow = false
                 swipeSnapshot.removeFromSuperview()
-                actionView?.removeFromSuperview()
-                self.revealedDeleteBackgroundView = nil
+                self.removeDeleteActionButton()
                 self.revealedDeleteRow = -1
                 self.revealedDeleteDirection = 0
-                self.revealedDeleteInitialOriginX = 0
                 self.coordinator?.onRemove(song.videoId)
             }
         }
@@ -1716,17 +1827,13 @@ class DraggableTableView: NSTableView {
         guard self.revealedDeleteRow >= 0,
               let rowView = self.rowView(atRow: self.revealedDeleteRow, makeIfNecessary: false)
         else {
-            self.revealedDeleteBackgroundView?.removeFromSuperview()
-            self.revealedDeleteBackgroundView = nil
-            self.revealedDeleteRow = -1
-            self.revealedDeleteDirection = 0
-            self.revealedDeleteInitialOriginX = 0
+            self.resetRevealedDeleteState()
             return
         }
 
         let rowSlotFrame = self.rect(ofRow: self.revealedDeleteRow)
         let initialX = rowSlotFrame.origin.x
-        let actionView = self.revealedDeleteBackgroundView
+        let actionView = self.deleteActionButton
 
         if animated {
             NSAnimationContext.runAnimationGroup { context in
@@ -1738,23 +1845,131 @@ class DraggableTableView: NSTableView {
                 actionView?.animator().alphaValue = 0
             } completionHandler: {
                 Task { @MainActor in
-                    self.resetRevealedDeleteState(actionView: actionView)
+                    self.resetRevealedDeleteState()
                 }
             }
         } else {
             var frame = rowView.frame
             frame.origin.x = initialX
             rowView.frame = frame
-            self.resetRevealedDeleteState(actionView: actionView)
+            self.resetRevealedDeleteState()
         }
     }
 
-    private func resetRevealedDeleteState(actionView: NSView?) {
-        actionView?.removeFromSuperview()
-        self.revealedDeleteBackgroundView = nil
+    private func resetRevealedDeleteState() {
+        self.removeDeleteActionButton()
         self.revealedDeleteRow = -1
         self.revealedDeleteDirection = 0
-        self.revealedDeleteInitialOriginX = 0
+    }
+}
+
+// MARK: - SwipeDeleteActionButton
+
+/// The red action a queue row's left swipe uncovers.
+///
+/// Its width is the strip the row has slid off, so the action is drawn **while** the finger moves and
+/// the row never slides over bare panel. That is why its content is laid out by hand rather than in a
+/// stack view: the trash symbol stays a fixed distance from the trailing edge the row left behind, and
+/// "Remove" appears once the strip is wide enough to hold it. A stack view would squeeze both into
+/// whatever width the drag happened to give it.
+@available(macOS 26.0, *)
+final class SwipeDeleteActionButton: NSButton {
+    private let symbolView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+
+    private static let inset: CGFloat = 16
+    private static let symbolSize: CGFloat = 13
+    private static let symbolGap: CGFloat = 6
+    private static let titleFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    /// Slack (pt) added to the word's measured width.
+    ///
+    /// A text field lays its text out inside a cell that takes a little of the width for itself, so a frame
+    /// of exactly the measured width clips the last letter. The extra width is added on the left, where the
+    /// strip's own edge hides it.
+    private static let titleSlack: CGFloat = 6
+
+    /// The strip width that holds the symbol and the whole word, measured rather than fixed.
+    ///
+    /// The swipe stops at this width, so the end of a drag never cuts the word short with an ellipsis,
+    /// and a translated word takes the room it needs.
+    static let fullWidth: CGFloat = {
+        let attributes: [NSAttributedString.Key: Any] = [.font: titleFont]
+        let titleWidth = ceil((String(localized: "Remove") as NSString).size(withAttributes: attributes).width)
+        return ceil(inset + titleWidth + titleSlack + symbolGap + symbolSize + inset)
+    }()
+
+    /// The strip width that holds the symbol alone, which is where the word starts to appear.
+    private static var symbolOnlyWidth: CGFloat {
+        self.inset + self.symbolSize + self.inset
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        self.setupView()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        self.setupView()
+    }
+
+    private func setupView() {
+        self.title = ""
+        self.isBordered = false
+        self.bezelStyle = .regularSquare
+        self.setButtonType(.momentaryPushIn)
+        self.wantsLayer = true
+        self.layer?.cornerRadius = 8
+        self.layer?.masksToBounds = true
+        self.effectiveAppearance.performAsCurrentDrawingAppearance {
+            self.layer?.backgroundColor = NSColor.systemRed.cgColor
+        }
+
+        self.symbolView.image = NSImage(
+            systemSymbolName: "trash",
+            accessibilityDescription: String(localized: "Remove from Queue")
+        )
+        self.symbolView.contentTintColor = .white
+        self.symbolView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        self.addSubview(self.symbolView)
+
+        self.titleLabel.stringValue = String(localized: "Remove")
+        self.titleLabel.font = Self.titleFont
+        self.titleLabel.textColor = .white
+        self.titleLabel.alignment = .left
+        // The word keeps its full width and is clipped by the strip's edge, so a half-open action shows
+        // the end of the word sliding in rather than "Rem…".
+        self.titleLabel.lineBreakMode = .byClipping
+        self.addSubview(self.titleLabel)
+
+        self.setAccessibilityLabel(String(localized: "Remove from Queue"))
+    }
+
+    override func layout() {
+        super.layout()
+        let symbol = NSRect(
+            x: self.bounds.maxX - Self.inset - Self.symbolSize,
+            y: (self.bounds.height - Self.symbolSize) / 2,
+            width: Self.symbolSize,
+            height: Self.symbolSize
+        )
+        self.symbolView.frame = symbol
+
+        // The word is laid out at its full width, hard against the symbol, and left hanging over the
+        // strip's leading edge — the button's own clipping is what reveals it, from the trailing edge on,
+        // as the row slides away. No ellipsis can appear at any width.
+        let titleSize = self.titleLabel.intrinsicContentSize
+        let titleWidth = ceil(titleSize.width) + Self.titleSlack
+        self.titleLabel.frame = NSRect(
+            x: symbol.minX - Self.symbolGap - titleWidth,
+            y: (self.bounds.height - titleSize.height) / 2,
+            width: titleWidth,
+            height: titleSize.height
+        )
+        // It fades in as the strip opens, so a narrow peek shows the symbol alone.
+        let span = max(1, Self.fullWidth - Self.symbolOnlyWidth)
+        let fade = (self.bounds.width - Self.symbolOnlyWidth) / span
+        self.titleLabel.alphaValue = min(1, max(0, fade))
     }
 }
 

@@ -58,6 +58,13 @@ has loaded, the count and the top comment as a face, a name and two lines. It st
 queue plays track after track, and each preview would be a request per track. The count and the preview
 appear because the page was opened, and the session cache keeps them for a track played again.
 
+Before its page is opened the card is its name and nothing else: no filler sentence under a heading
+that already says what the card is. That leaves the name to carry the card, so it is set at 13 pt
+semibold in the label colour and the row drops the chevron the shared header wears — the bubble stays
+quiet beside it, the count is the bare number at the right, and the accent colour is not used. The row
+is written in the card rather than given to `NowPlayingSidebarSectionHeader`, so the queue and lyric
+window keep their quieter names.
+
 **The page is a page, not a sheet.** Like the column's other pages, its name and back control are the
 window toolbar's, so the conversation gets the column's full height. Sort orders are two chips, shown
 only when the payload offers more than one; replies open inside their comment behind a rule and an
