@@ -285,6 +285,65 @@ struct PlayerBarLoadingTests {
         )
     }
 
+    @Test("The page-load delegates hand their work to a task that inherits nothing")
+    func pageLoadDelegatesNeverTouchObservableStateInline() throws {
+        let source = try String(contentsOf: Self.playerWebViewSource, encoding: .utf8)
+
+        // `didStartProvisionalNavigation` and `didFailProvisionalNavigation`: the two methods below
+        // the page-load MARK, up to the message handler.
+        let pageLoads = try #require(source.range(of: "// MARK: Page loads"))
+        let messageHandler = try #require(source.range(
+            of: "func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage)",
+            range: pageLoads.upperBound ..< source.endIndex
+        ))
+        let briefDelegates = source[pageLoads.upperBound ..< messageHandler.lowerBound]
+        #expect(
+            briefDelegates.contains("self.handOff {"),
+            """
+            The page-load delegates must hand their work to `handOff`. WebKit delivers them from its \
+            own run-loop source, where an inline `@Observable` access goes through the observation \
+            access list the thread was last left with — a dead one if its scope has returned. \
+            See ADR-0069.
+            """
+        )
+        #expect(
+            !briefDelegates.contains("playerService."),
+            "A delegate must not read or write the player service inline; `handOff` does it instead."
+        )
+
+        // `didFinish`: its body must hand off, and end before `finishPageLoad` starts.
+        let didFinish = try #require(source.range(
+            of: "func webView(_ webView: WKWebView, didFinish _: WKNavigation!)"
+        ))
+        let finishPageLoad = try #require(source.range(
+            of: "private func finishPageLoad()",
+            range: didFinish.upperBound ..< source.endIndex
+        ))
+        let finishCallout = source[didFinish.upperBound ..< finishPageLoad.lowerBound]
+        #expect(
+            finishCallout.contains("Task.detached { @MainActor [weak self] in"),
+            """
+            `didFinish` must hand the whole update to `Task.detached`. A `Task {}` here inherits the \
+            observation access list of the callout that created it, and that list does not outlive \
+            the callout — the `_AccessList.addAccess` crash (ADR-0069).
+            """
+        )
+        #expect(
+            !finishCallout.contains("playerService."),
+            "`didFinish` must not touch `@Observable` state inline; `finishPageLoad` does it."
+        )
+
+        // A crashed content process: same rule.
+        let terminated = try #require(source.range(of: "func webViewWebContentProcessDidTerminate"))
+        let recovery = try #require(source.range(
+            of: "private func recoverAfterContentProcessTermination",
+            range: terminated.upperBound ..< source.endIndex
+        ))
+        let terminationCallout = source[terminated.upperBound ..< recovery.lowerBound]
+        #expect(terminationCallout.contains("Task.detached { @MainActor [weak self] in"))
+        #expect(!terminationCallout.contains("playerService."))
+    }
+
     // MARK: - When the player layer is hosted, and when the shell is loaded
 
     @Test("A signed-in session hosts the player layer so the shell has somewhere to load")
