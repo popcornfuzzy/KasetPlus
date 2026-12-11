@@ -338,14 +338,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if self.wasPlayingBeforeSleep {
             DiagnosticsLogger.player.info("System going to sleep, pausing playback")
             SingletonPlayerWebView.shared.pause()
+            return
         }
+        // A paused transport is not the page's to resume: the WebView sleeps with the machine and is
+        // handed back to a page that may restart its own player (see `holdPauseAcrossSleep`).
+        self.playerService?.holdPauseAcrossSleep()
     }
 
     @objc private func systemDidWake(_: Notification) {
-        // Optionally resume playback after wake if it was playing before sleep
-        // Note: We don't auto-resume by default as it could be surprising
-        // Just log the wake event for now
+        // We don't auto-resume after sleep, because a wake is not a press of play. What must not
+        // happen either is the page starting the paused track by itself, so the pause is stated
+        // again for the page that came back (see `holdPauseAcrossSleep`).
         DiagnosticsLogger.player.info("System woke from sleep, wasPlayingBeforeSleep: \(self.wasPlayingBeforeSleep)")
+        guard !self.wasPlayingBeforeSleep else { return }
+        self.playerService?.holdPauseAcrossSleep()
     }
 
     func applicationDidBecomeActive(_: Notification) {

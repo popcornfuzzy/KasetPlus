@@ -694,4 +694,44 @@ struct PlayerServiceTests {
         #expect(self.playerService.queue.first?.videoId == "v2")
         #expect(self.playerService.currentIndex == 0)
     }
+
+    // MARK: - Sleep and Wake
+
+    @Test("A page that starts the track after the machine wakes is paused again")
+    func wakePausesAPageThatStartsItself() {
+        self.playerService.pauseAcrossSleepWindow = .seconds(60)
+        self.playerService.holdPauseAcrossSleep()
+
+        #expect(self.playerService.pauseWhenPageReady)
+
+        // WebKit hands the page back and its player restarts what it believed was playing.
+        self.playerService.updatePlaybackState(isPlaying: true, progress: 42, duration: 180)
+
+        #expect(self.playerService.state == .paused)
+        #expect(self.playerService.isPlaying == false)
+        #expect(self.playerService.progress == 42)
+    }
+
+    @Test("The pause held across a wake ends by itself")
+    func wakePauseHoldEnds() async {
+        self.playerService.pauseAcrossSleepWindow = .milliseconds(50)
+        self.playerService.holdPauseAcrossSleep()
+        #expect(self.playerService.pauseWhenPageReady)
+
+        for _ in 0 ..< 200 where self.playerService.pauseWhenPageReady {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+
+        #expect(self.playerService.pauseWhenPageReady == false)
+    }
+
+    @Test("Asking for playback replaces the pause held across a wake")
+    func playbackReplacesWakePauseHold() {
+        self.playerService.pauseAcrossSleepWindow = .seconds(60)
+        self.playerService.holdPauseAcrossSleep()
+
+        self.playerService.cancelPendingPauseIntent()
+
+        #expect(self.playerService.pauseWhenPageReady == false)
+    }
 }

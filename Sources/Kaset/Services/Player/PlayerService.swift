@@ -621,6 +621,17 @@ final class PlayerService: NSObject {
     /// page can take it (see `SingletonPlayerWebView.pauseWhenReady()`), and cleared by any play.
     @ObservationIgnored var pauseWhenPageReady = false
 
+    /// The end of the window a pause held across the machine sleeping is given (see
+    /// ``holdPauseAcrossSleep()``).
+    @ObservationIgnored var pauseAcrossSleepDeadline: Task<Void, Never>?
+
+    /// How long a pause is held after the machine sleeps and wakes. Exposed for tests.
+    ///
+    /// Long enough for the page WebKit hands back — a document whose content process went away is
+    /// reloaded, and its player restarts the media it believed was playing — and short enough that
+    /// the page's own controls are not fought once the wake is over.
+    @ObservationIgnored var pauseAcrossSleepWindow: Duration = .seconds(30)
+
     /// The newest playback request. A request that had to wait for metadata before it could start
     /// (a video whose song variant is being looked up) must not start if another request replaced it
     /// meanwhile: the older, slower request used to set `currentTrack` and load its page after the
@@ -1448,6 +1459,34 @@ final class PlayerService: NSObject {
             SingletonPlayerWebView.shared.pause()
         } else {
             await self.evaluatePlayerCommand("pause")
+        }
+    }
+
+    /// Keeps a paused transport paused while the machine sleeps and wakes.
+    ///
+    /// Sleep suspends the shared WebView with the machine, and wake gives it back to a page that may
+    /// not honour the pause: WebKit reloads a document whose content process went away, YouTube Music
+    /// restarts the media it believed was playing, and the page's own autoplay does not ask first.
+    /// None of that is the listener asking for a song — the pause they chose is still their answer —
+    /// so the pause is re-stated here, as the page-ready intent: a page that starts anyway is paused
+    /// again, and the transport keeps saying paused while it is. Any command that asks for playback
+    /// replaces the intent (`cancelPendingPauseIntent`).
+    ///
+    /// The hold is bounded by ``pauseAcrossSleepWindow``: past the wake it would fight the page's own
+    /// controls, which a visible page owns (see `handOverToUser`).
+    func holdPauseAcrossSleep() {
+        self.pauseWhenPageReady = true
+        SingletonPlayerWebView.shared.pauseWhenReady()
+        self.logger.info("Holding the pause across sleep and wake")
+
+        self.pauseAcrossSleepDeadline?.cancel()
+        self.pauseAcrossSleepDeadline = Task { [weak self] in
+            guard let window = self?.pauseAcrossSleepWindow else { return }
+            try? await Task.sleep(for: window)
+            guard !Task.isCancelled else { return }
+            guard let self, self.pauseWhenPageReady else { return }
+            self.cancelPendingPauseIntent()
+            self.logger.info("The pause held across the wake is over; the page's controls are its own again")
         }
     }
 
