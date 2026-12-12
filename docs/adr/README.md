@@ -102,3 +102,4 @@ What becomes easier or more difficult because of this change?
 | [0069](0069-observation-read-list-crash.md) | The Observation Read-List Crash (`_AccessList.addAccess`) | Accepted |
 | [0071](0071-player-page-always-has-a-host.md) | The Player Page Always Has a Host | Accepted |
 | [0072](0072-fullscreen-player-in-the-window.md) | The Fullscreen Player Is a View in the Window, Under Its Titlebar | Accepted |
+| [0073](0073-a-hidden-window-is-still-the-players-window.md) | A Hidden Window Is Still the Player's Window | Accepted |

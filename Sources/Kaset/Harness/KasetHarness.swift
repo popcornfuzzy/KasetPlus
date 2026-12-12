@@ -203,6 +203,101 @@ final class KasetHarness {
         ]
     }
 
+    /// What the window says about itself: whether it is on screen, who is in it, and whether the player
+    /// is still up. The three facts a close has to leave in a sane state.
+    private func visibleState() -> [String: Any] {
+        guard let window else { return [:] }
+        let themeFrame = window.contentView?.superview
+        let host = themeFrame.flatMap { Self.view(in: $0, named: "PlayerOverlayHost") }
+        let toolbarView = themeFrame.flatMap { Self.toolbarView(in: $0) }
+        return [
+            "visible": window.isVisible,
+            "isKey": window.isKeyWindow,
+            "presented": self.services.playerService.showFullscreenNowPlaying,
+            "hostInThemeFrame": host?.superview === themeFrame,
+            "toolbarViewHidden": toolbarView?.isHidden ?? false,
+            "childWindows": window.childWindows?.count ?? 0,
+        ]
+    }
+
+    /// Closes the window the way the reader's red button does, with the player up, and then reopens it the
+    /// way the dock icon does.
+    ///
+    /// The app's window delegate hides the window on close (`orderOut`) and answers `false`, so the window
+    /// is still there for the dock to bring back — and with the player open it came back by itself, which
+    /// is the report this measures: `afterClose.visible` must be false, and the player must still be up
+    /// when the reader brings the window back.
+    func closeReport(into directory: URL) throws -> [String: Any] {
+        _ = self.waitUntil(timeout: 10) { self.feedRequested }
+        self.installFixtureTrack()
+        // The app finds its window by this name; the player's claim uses the same lookup.
+        self.window?.setFrameAutosaveName(AppDelegate.mainWindowAutosaveName)
+        self.services.playerService.showFullscreenNowPlaying = true
+        self.pump(0.6)
+        let open = self.visibleState()
+        _ = try self.renderThemeFrame(to: directory.appendingPathComponent("close-0-while-open.png"))
+
+        // The red button: what `AppDelegate.windowShouldClose` does.
+        self.window?.orderOut(nil)
+        // AppKit lays the window out after ordering it out, and that pass is where the player came back:
+        // the hidden window's next layout re-installs the player's host, which runs the player's appear.
+        self.window?.layoutIfNeeded()
+        self.pump(1.0)
+        let afterClose = self.visibleState()
+        let closePixels = try self.renderThemeFrame(to: directory.appendingPathComponent("close-1-after-close.png"))
+
+        // The dock icon: `showMainWindowIfNeeded` orders the hidden window back in.
+        if let window = self.window, !window.isVisible {
+            window.makeKeyAndOrderFront(nil)
+            self.pump(0.5)
+        }
+        let afterReopen = self.visibleState()
+        let reopenPixels = try self.renderThemeFrame(to: directory.appendingPathComponent("close-2-after-reopen.png"))
+
+        // Escape, in the window the reader brought back.
+        self.services.playerService.showFullscreenNowPlaying = false
+        self.pump(0.4)
+        let afterEscape = self.visibleState()
+
+        // The same close with the player down.
+        self.window?.orderOut(nil)
+        self.window?.layoutIfNeeded()
+        self.pump(0.8)
+        let closedDown = self.visibleState()
+        if let window = self.window, !window.isVisible {
+            window.makeKeyAndOrderFront(nil)
+            self.pump(0.4)
+        }
+        let reopenedDown = self.visibleState()
+
+        let checks: [String: Bool] = [
+            "openBeforeClose": (open["visible"] as? Bool) == true && (open["presented"] as? Bool) == true,
+            "windowStaysClosed": (afterClose["visible"] as? Bool) == false,
+            "playerStaysMountedWhileClosed": (afterClose["hostInThemeFrame"] as? Bool) == true,
+            "noPlayerWindowLeft": (afterClose["childWindows"] as? Int) == 0,
+            "playerStillUpWhileClosed": (afterClose["presented"] as? Bool) == true,
+            "reopensNormally": (afterReopen["visible"] as? Bool) == true,
+            "playerStillUpAfterReopen": (afterReopen["presented"] as? Bool) == true,
+            "barBackAfterExit": (afterEscape["toolbarViewHidden"] as? Bool) == false,
+            "playerClosedAfterExit": (afterEscape["presented"] as? Bool) == false,
+            "windowStaysClosedWithPlayerDown": (closedDown["visible"] as? Bool) == false,
+            "reopensWithPlayerDown": (reopenedDown["visible"] as? Bool) == true
+                && (reopenedDown["toolbarViewHidden"] as? Bool) == false,
+        ]
+        return [
+            "passed": checks.values.allSatisfy { $0 },
+            "checks": checks,
+            "open": open,
+            "afterClose": afterClose,
+            "afterReopen": afterReopen,
+            "afterEscape": afterEscape,
+            "closedDown": closedDown,
+            "reopenedDown": reopenedDown,
+            "closePixels": closePixels,
+            "reopenPixels": reopenPixels,
+        ]
+    }
+
     /// Opens the player in the real window, draws each stage, and closes it again.
     ///
     /// Nothing is pressed: the flag is written the way the app writes it (without an animation), so what

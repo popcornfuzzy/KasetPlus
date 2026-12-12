@@ -184,6 +184,27 @@ struct WindowPlayerPanesTests {
         #expect(content.alphaValue == 1, "the window's content is drawn away under the player")
     }
 
+    @Test("The window stays closed while the player is up")
+    func theWindowStaysClosedWhileThePlayerIsUp() throws {
+        let harness = self.host()
+        defer { harness.window.orderOut(nil) }
+        let themeFrame = try #require(harness.window.contentView?.superview, "the window has no theme frame")
+        self.apply(presented: true, to: harness)
+        let host = try #require(Self.playerHost(in: themeFrame), "the player is not in the window's theme frame")
+
+        // The red button: `AppDelegate.windowShouldClose` orders the window out and answers `false`.
+        harness.window.orderOut(nil)
+        harness.window.layoutIfNeeded()
+        Self.pump(0.5)
+
+        // Taking the player out with the window tore the presentation down and put it back on the hidden
+        // window's next layout, and the appear that followed claimed the window — which ordered the window
+        // the reader had just closed back in (ADR-0073).
+        #expect(host.superview === themeFrame, "the player was taken out of the window when it was closed")
+        Self.pump(0.5)
+        #expect(!harness.window.isVisible, "the window came back after the reader closed it")
+    }
+
     @Test("The host takes clicks only while the player is presented, and is kept between opens")
     func theHostOnlyTakesClicksWhilePresented() throws {
         let harness = self.host()
