@@ -169,6 +169,10 @@ struct WindowShell: NSViewControllerRepresentable {
     /// not. The view is mounted either way and shows itself from its own presentation state.
     var playerPresented: Bool = false
 
+    /// Whether the podcast player is presented. It is drawn in the page tree, so it asks the window for
+    /// one thing only: the bar taken off it (ADR-0074).
+    var podcastPlayerPresented: Bool = false
+
     func makeNSViewController(context _: Context) -> WindowShellController {
         let controller = WindowShellController()
         controller.apply(
@@ -183,6 +187,7 @@ struct WindowShell: NSViewControllerRepresentable {
                 playerPresented: self.playerPresented
             ),
             playerOverlay: self.playerOverlay,
+            podcastPlayerPresented: self.podcastPlayerPresented,
             toolbar: self.toolbar,
             windowTitle: self.windowTitle,
             onInspectorCollapsedChange: self.onInspectorCollapsedChange
@@ -203,6 +208,7 @@ struct WindowShell: NSViewControllerRepresentable {
                 playerPresented: self.playerPresented
             ),
             playerOverlay: self.playerOverlay,
+            podcastPlayerPresented: self.podcastPlayerPresented,
             toolbar: self.toolbar,
             windowTitle: self.windowTitle,
             onInspectorCollapsedChange: self.onInspectorCollapsedChange
@@ -381,6 +387,8 @@ final class WindowShellController: NSSplitViewController {
     /// The player's own root, held until a window exists to adopt it.
     private var playerOverlay = AnyView(EmptyView())
     private var playerPresented = false
+    /// The podcast player: drawn in the page tree, but it covers the bar the same way (ADR-0074).
+    private var podcastPlayerPresented = false
 
     private let logger = DiagnosticsLogger.ui
 
@@ -539,6 +547,14 @@ final class WindowShellController: NSSplitViewController {
         self.playerHost.presented = self.playerPresented
         self.raisePlayerOverlayAboveBarSurface(in: themeFrame, window: window)
         self.applyPlayerToolbarVisibility(in: themeFrame)
+        // The app's own glass under the toolbar goes with the row: the music player covers it, the podcast
+        // player is drawn below it and would show it across its top band.
+        self.barBackdrop.setCovered(self.isBarCovered)
+    }
+
+    /// Whether a fullscreen player is covering the bar's region.
+    private var isBarCovered: Bool {
+        self.playerPresented || self.podcastPlayerPresented
     }
 
     /// Takes the window's bar off the player without touching the window.
@@ -550,9 +566,10 @@ final class WindowShellController: NSSplitViewController {
     /// scroll position are identical with the view hidden.
     private func applyPlayerToolbarVisibility(in themeFrame: NSView) {
         guard let toolbarView = Self.toolbarView(in: themeFrame) else { return }
-        guard toolbarView.isHidden != self.playerPresented else { return }
-        toolbarView.isHidden = self.playerPresented
-        let message = "Fullscreen player: toolbar view hidden=\(self.playerPresented)"
+        let covered = self.isBarCovered
+        guard toolbarView.isHidden != covered else { return }
+        toolbarView.isHidden = covered
+        let message = "Fullscreen player: toolbar view hidden=\(covered)"
         DiagnosticsLogger.ui.notice("\(message, privacy: .public)")
     }
 
@@ -621,6 +638,10 @@ final class WindowShellController: NSSplitViewController {
         state: WindowShellState,
         // Defaulted for the harnesses that never present the player.
         playerOverlay: AnyView = AnyView(EmptyView()),
+        // The podcast player is drawn in the page tree, not in the player's host: it declares where the
+        // shared WebView's video belongs and `MainWindow` places it there (ADR-0017). What it needs from
+        // the window is the same thing the music player needs — the bar taken off it.
+        podcastPlayerPresented: Bool = false,
         toolbar: WindowToolbarItems,
         windowTitle: String,
         onInspectorCollapsedChange: @escaping (Bool) -> Void
@@ -636,6 +657,7 @@ final class WindowShellController: NSSplitViewController {
         // The player's root is kept rather than installed here: the host has one root for the window's life.
         self.playerOverlay = playerOverlay
         self.playerPresented = state.playerPresented
+        self.podcastPlayerPresented = podcastPlayerPresented
         self.installPlayerOverlayIfNeeded()
         // The title yields the page region's leading slot to the back control, so its visibility is
         // decided *before* the toolbar's items are: swapping the items first left one frame in which

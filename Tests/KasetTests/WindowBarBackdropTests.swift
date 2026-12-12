@@ -12,13 +12,15 @@ struct WindowBarBackdropTests {
         fullscreen: Bool = false,
         toolbarVisible: Bool = true,
         pointerInBand: Bool = false,
-        contentUnderBar: Bool = false
+        contentUnderBar: Bool = false,
+        covered: Bool = false
     ) -> WindowBarBackdropPolicy {
         WindowBarBackdropPolicy(
             isFullscreen: fullscreen,
             isToolbarVisible: toolbarVisible,
             isPointerInBand: pointerInBand,
-            isContentUnderBar: contentUnderBar
+            isContentUnderBar: contentUnderBar,
+            isCovered: covered
         )
     }
 
@@ -155,5 +157,12 @@ struct WindowBarBackdropTests {
     @Test("A hidden toolbar takes the surface with it")
     func hiddenToolbarHidesTheSurface() {
         #expect(!self.policy(toolbarVisible: false, pointerInBand: true, contentUnderBar: true).showsSurface)
+    }
+
+    /// The podcast player is drawn in the page tree, below the surface, so the surface is what would show
+    /// across its top band. A covered bar is absent whatever the pointer and the page are doing (ADR-0074).
+    @Test("A fullscreen player covering the bar takes the surface too")
+    func coveredHidesTheSurface() {
+        #expect(!self.policy(pointerInBand: true, contentUnderBar: true, covered: true).showsSurface)
     }
 }

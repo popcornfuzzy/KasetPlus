@@ -551,7 +551,10 @@ struct MainWindow: View {
                     .environment(self.canvasService)
             ),
             playerPresented: self.playerService.showFullscreenNowPlaying
-                && !self.playerService.isCurrentTrackPodcast
+                && !self.playerService.isCurrentTrackPodcast,
+            // The podcast player covers the bar too, though it is drawn in this tree rather than in the
+            // player's host: the episode video is placed on the slot it declares (ADR-0017, ADR-0074).
+            podcastPlayerPresented: self.playerService.isFullscreenPodcastPresented
         )
         // The window's minimum, stated once and in the same terms the shell enforces it in: the panes' own
         // minimums plus the dividers, never below the app's long-standing floor. `WindowShellController`

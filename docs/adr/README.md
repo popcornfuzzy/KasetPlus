@@ -103,3 +103,4 @@ What becomes easier or more difficult because of this change?
 | [0071](0071-player-page-always-has-a-host.md) | The Player Page Always Has a Host | Accepted |
 | [0072](0072-fullscreen-player-in-the-window.md) | The Fullscreen Player Is a View in the Window, Under Its Titlebar | Accepted |
 | [0073](0073-a-hidden-window-is-still-the-players-window.md) | A Hidden Window Is Still the Player's Window | Accepted |
+| [0074](0074-the-podcast-player-takes-the-bar-off.md) | The Podcast Player Takes the Bar Off by the Music Player's Rule | Accepted |

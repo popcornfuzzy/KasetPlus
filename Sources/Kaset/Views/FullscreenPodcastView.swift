@@ -99,7 +99,7 @@ struct FullscreenPodcastView: View {
             )
 
             ZStack {
-                self.backgroundLayer
+                self.backgroundLayer(size: proxy.size)
 
                 VStack(spacing: 0) {
                     self.topBar
@@ -135,9 +135,9 @@ struct FullscreenPodcastView: View {
         // top bar all then agree with the backdrop they are actually drawn on.
         .environment(\.colorScheme, .dark)
         .accessibilityIdentifier(AccessibilityID.FullscreenPodcast.container)
-        .onExitCommand {
-            self.close()
-        }
+        // Escape is the key monitor's, and nowhere else: the declarative `onExitCommand` also answers an
+        // exit command from the window's own bookkeeping, which closed the music player unasked
+        // (ADR-0072). One route, and it is the one that asks whose key it is.
         .onAppear {
             self.startPresentation()
         }
@@ -226,6 +226,13 @@ struct FullscreenPodcastView: View {
     private func installEscapeKeyMonitorIfNeeded() {
         guard self.escapeKeyMonitor == nil else { return }
         self.escapeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
+            // A key destined for another window is not ours to answer: the player is behind whatever the
+            // reader is typing into. The host is resolved per keystroke rather than remembered.
+            guard FullscreenKeyRouting.owns(
+                eventWindowNumber: event.window?.windowNumber,
+                hostWindowNumber: FullscreenNowPlayingView.fullscreenHostWindow()?.windowNumber,
+                isSheet: event.window?.sheetParent != nil
+            ) else { return event }
             guard event.keyCode == 53 else { return event }
             self.close()
             return nil
@@ -246,7 +253,13 @@ struct FullscreenPodcastView: View {
 
     // MARK: - Background
 
-    private var backgroundLayer: some View {
+    /// The blurred episode artwork, under the dark plates that carry the transcript's text.
+    ///
+    /// The blur is the music player's recipe: the artwork is blurred at 1.5× the window with an opaque
+    /// blur and then cropped to it, so the soft edge a plain blur leaves falls outside the window and no
+    /// part of the player shows the page through it (ADR-0072, and the same report here). The plates stay:
+    /// they are what the white text and the glass controls are drawn against.
+    private func backgroundLayer(size: CGSize) -> some View {
         ZStack {
             if let artwork = self.playerService.currentTrack?.thumbnailURL?.highQualityThumbnailURL {
                 CachedAsyncImage(
@@ -255,13 +268,13 @@ struct FullscreenPodcastView: View {
                     identity: self.playerService.currentTrack?.videoId
                 ) { image in
                     image.resizable().aspectRatio(contentMode: .fill)
+                        .frame(width: size.width * 1.5, height: size.height * 1.5)
+                        .blur(radius: 72, opaque: true)
+                        .frame(width: size.width, height: size.height)
+                        .clipped()
                 } placeholder: {
                     Rectangle().fill(.black)
                 }
-                .blur(radius: 72)
-                .scaleEffect(1.2)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
             } else {
                 Rectangle().fill(.black)
             }
@@ -291,6 +304,9 @@ struct FullscreenPodcastView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.95))
                         .frame(width: Layout.topBarControlSize, height: Layout.topBarControlSize)
+                        // The whole glass is the button, not the glyph in it: a plain button hits its
+                        // label's content, and the glyph is 14 of the circle's 30 points.
+                        .contentShape(Circle())
                         .glassEffect(.regular.tint(Self.glassTint).interactive(), in: .circle)
                 }
                 .buttonStyle(.plain)
@@ -307,6 +323,8 @@ struct FullscreenPodcastView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(self.showsTranscript ? .white : .white.opacity(0.55))
                         .frame(width: Layout.topBarControlSize, height: Layout.topBarControlSize)
+                        // The whole glass is the button (see the close button).
+                        .contentShape(Circle())
                         .glassEffect(.regular.tint(Self.glassTint).interactive(), in: .circle)
                 }
                 .buttonStyle(.plain)
@@ -491,6 +509,7 @@ struct FullscreenPodcastView: View {
                 .foregroundStyle(.white.opacity(0.85))
                 .frame(width: 30, height: 30)
                 .background(.white.opacity(0.08), in: Circle())
+                .contentShape(Circle())
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -549,6 +568,7 @@ struct FullscreenPodcastView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
                     .background(.white.opacity(0.1), in: Capsule())
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 Spacer(minLength: 0)
@@ -609,6 +629,7 @@ struct FullscreenPodcastView: View {
                 .foregroundStyle(.white)
                 .frame(width: 44, height: 28)
                 .background(.white.opacity(0.1), in: Capsule())
+                .contentShape(Capsule())
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -646,6 +667,7 @@ struct FullscreenPodcastView: View {
                 .white.opacity(self.sleepTimerEnd == nil ? 0 : 0.14),
                 in: Capsule()
             )
+            .contentShape(Capsule())
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)

@@ -193,9 +193,14 @@ struct WindowBarBackdropPolicy: Equatable {
     var isPointerInBand: Bool
     /// The page is scrolled past its top, so its content passes under the band.
     var isContentUnderBar: Bool
+    /// A fullscreen player covers the bar: the surface goes with the row it belongs to.
+    ///
+    /// The music player is a view above the surface and covers it; the podcast player is drawn in the page
+    /// tree, below it, so it is the surface that has to go (ADR-0074).
+    var isCovered: Bool = false
 
     var showsSurface: Bool {
-        guard self.isToolbarVisible, !self.isFullscreen else { return false }
+        guard self.isToolbarVisible, !self.isFullscreen, !self.isCovered else { return false }
         return self.isPointerInBand || self.isContentUnderBar
     }
 }
@@ -233,6 +238,8 @@ final class WindowBarBackdropController {
     private var isFullscreen = false
     private var isPointerInBand = false
     private var isContentUnderBar = false
+    /// A fullscreen player is covering the bar's region (see `WindowBarBackdropPolicy.isCovered`).
+    private var isCovered = false
     private var lastLoggedBand: NSRect?
 
     /// Stops listening and leaves the window. Called when the shell's view leaves its window.
@@ -451,9 +458,17 @@ final class WindowBarBackdropController {
             isFullscreen: self.isFullscreen,
             isToolbarVisible: window.toolbar?.isVisible ?? false,
             isPointerInBand: self.isPointerInBand,
-            isContentUnderBar: self.isContentUnderBar
+            isContentUnderBar: self.isContentUnderBar,
+            isCovered: self.isCovered
         )
         self.backdrop.setVisible(policy.showsSurface)
+    }
+
+    /// Takes the surface away while a fullscreen player covers the bar, and puts it back after.
+    func setCovered(_ covered: Bool) {
+        guard self.isCovered != covered else { return }
+        self.isCovered = covered
+        self.refresh()
     }
 
     private func pointerMoved(_ event: NSEvent) {

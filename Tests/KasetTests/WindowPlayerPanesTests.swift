@@ -184,6 +184,23 @@ struct WindowPlayerPanesTests {
         #expect(content.alphaValue == 1, "the window's content is drawn away under the player")
     }
 
+    @Test("The bar comes off the podcast player too")
+    func theBarComesOffThePodcastPlayer() throws {
+        let harness = self.host()
+        defer { harness.window.orderOut(nil) }
+        let themeFrame = try #require(harness.window.contentView?.superview, "the window has no theme frame")
+        self.apply(presented: false, to: harness)
+        let toolbarView = try #require(Self.toolbarView(in: themeFrame), "the window has no toolbar view")
+        #expect(!toolbarView.isHidden, "the toolbar's view was hidden before the podcast player opened")
+
+        // The podcast player is drawn in the page tree, so the window's bar is the app's to take away.
+        self.apply(presented: false, podcastPresented: true, to: harness)
+        #expect(toolbarView.isHidden, "the toolbar's view still draws over the podcast player")
+
+        self.apply(presented: false, podcastPresented: false, to: harness)
+        #expect(!toolbarView.isHidden, "the toolbar's view was not put back when the podcast player closed")
+    }
+
     @Test("The window stays closed while the player is up")
     func theWindowStaysClosedWhileThePlayerIsUp() throws {
         let harness = self.host()
@@ -229,7 +246,7 @@ struct WindowPlayerPanesTests {
     }
 
     /// The shell is handed the flag the way `MainWindow` hands it over.
-    private func apply(presented: Bool, to harness: Harness) {
+    private func apply(presented: Bool, podcastPresented: Bool = false, to harness: Harness) {
         harness.controller.apply(
             sidebar: harness.sidebar,
             content: harness.content,
@@ -237,6 +254,7 @@ struct WindowPlayerPanesTests {
             layout: harness.layout,
             state: WindowShellState(showsInspector: true, seedInspectorWidth: 380, playerPresented: presented),
             playerOverlay: AnyView(Color.orange),
+            podcastPlayerPresented: podcastPresented,
             toolbar: harness.toolbar,
             windowTitle: "Test",
             onInspectorCollapsedChange: { _ in }
