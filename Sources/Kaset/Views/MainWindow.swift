@@ -337,22 +337,16 @@ struct MainWindow: View {
     /// Signed-in sessions host it from launch, which is what gives the shell somewhere to preload;
     /// a pending video (a queue song, or a restored session waiting to resume) needs it regardless.
     ///
-    /// It stands down while the sidebar holds the surface (see ``SidebarVideoHosting``: the
-    /// sidebar keeps the WebView at the video's size even while its artwork is on screen) and
-    /// while the fullscreen podcast view does: one WebView, one superview, so only one host at a
-    /// time or the surface blanks — and a DRM stream does not survive being re-parented mid-song.
+    /// It stays hosted while the sidebar's video surface is up rather than standing down for it: the
+    /// sidebar is not a guaranteed host across a track change, and a page with no host has no window,
+    /// which is where WebKit stops loading the next track's media. See
+    /// ``PlayerWebViewPreload/shouldHostHiddenLayer(playerSurfaceEnabled:isPodcastFullscreenPresented:isSignedIn:hasPendingVideo:)``
+    /// and ADR-0071. Only the fullscreen podcast slot stands the layer down: it is part of the
+    /// window's own layout, and a parked host may not take the page from a live surface anyway.
     private func hostsPlayerWebView(showsPodcastFullscreen: Bool) -> Bool {
-        guard self.playerSurfaceEnabled else { return false }
-        guard !showsPodcastFullscreen else { return false }
-        if SidebarVideoHosting.keepsSurface(
-            isSidebarVisible: self.playerService.isNowPlayingSidebarVisible,
-            hasVideoSurface: self.playerService.hasVideoSurface,
-            hasPendingVideo: self.playerService.pendingPlayVideoId != nil,
-            isFullscreenPodcastPresented: showsPodcastFullscreen
-        ) {
-            return false
-        }
-        return PlayerWebViewPreload.shouldHostPlayerWebView(
+        PlayerWebViewPreload.shouldHostHiddenLayer(
+            playerSurfaceEnabled: self.playerSurfaceEnabled,
+            isPodcastFullscreenPresented: showsPodcastFullscreen,
             isSignedIn: self.authService.state.isLoggedIn,
             hasPendingVideo: self.playerService.pendingPlayVideoId != nil
         )

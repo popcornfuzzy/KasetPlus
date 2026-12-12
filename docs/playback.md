@@ -545,9 +545,11 @@ Kaset treats its own queue as the source of truth whenever one exists:
 The Now Playing right sidebar shows the music video / video podcast in place of the
 artwork when the reader enables it and `hasVideoSurface` is true (see
 [ADR-0065](adr/0065-sidebar-video-replaces-mini-player.md)). The sidebar re-parents the
-singleton WebView with the video-focused presentation; the main window keeps a hidden 1×1
-audio layer and stands down while the sidebar hosts the surface. Height follows the
-observed video ratio clamped to 0.75–2.4 within the artwork's 150–520pt bounds.
+singleton WebView with the video-focused presentation; the main window keeps its hidden 1×1
+audio layer mounted as well, parked behind the surface (see
+[ADR-0071](adr/0071-player-page-always-has-a-host.md): a page left with no window will not
+load the next track). Height follows the observed video ratio clamped to 0.75–2.4 within the
+artwork's 150–520pt bounds.
 
 ## Common Issues
 

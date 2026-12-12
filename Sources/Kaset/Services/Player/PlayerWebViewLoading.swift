@@ -201,6 +201,33 @@ enum PlayerWebViewPreload {
         hasPendingVideo || isSignedIn
     }
 
+    /// Whether the main window's hidden 1×1 audio layer is hosted.
+    ///
+    /// The layer stays mounted for the whole signed-in session, including while the sidebar holds the
+    /// surface for a track with a video. The sidebar is not a guaranteed host: its surface lives in a
+    /// sidebar page that is dismantled and mounted again when the screen changes, and a queue advance
+    /// is exactly when that happens. Standing the layer down for it left the shared WebView with no
+    /// superview at the moment the next track started — WebKit saw `viewWindow 0x0` — and a page with
+    /// no window may not load media (`not allowed to load in background, waiting`), so the new track
+    /// was shown, the queue moved on, and nothing played.
+    ///
+    /// Holding both hosts costs nothing: ``PlayerSurfaceOwnership/mayHost(isExpanded:owner:container:presentationEnabled:)``
+    /// keeps the parked layer from taking the page from a live video surface, and when that surface is
+    /// dismantled the parked layer is the surviving host the page is handed to (see
+    /// ``PlayerWebViewHosting``).
+    ///
+    /// The fullscreen podcast slot is the exception: it is part of the window's own layout and is up
+    /// for the whole experience, so the layer stands down for it.
+    static func shouldHostHiddenLayer(
+        playerSurfaceEnabled: Bool,
+        isPodcastFullscreenPresented: Bool,
+        isSignedIn: Bool,
+        hasPendingVideo: Bool
+    ) -> Bool {
+        guard playerSurfaceEnabled, !isPodcastFullscreenPresented else { return false }
+        return Self.shouldHostPlayerWebView(isSignedIn: isSignedIn, hasPendingVideo: hasPendingVideo)
+    }
+
     /// The page to load into an empty WebView.
     ///
     /// A restored session knows its track before anything is played, and that track's watch page is

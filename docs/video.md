@@ -252,8 +252,10 @@ keeps the video's WebView instead of parking it. Concretely:
   The media slot is clipped to the artwork's height, so a portrait video taller than the artwork
   does not stretch the column while the artwork is shown and the WebView keeps its frame either way.
 - `SidebarVideoHosting.keepsSurface(isSidebarVisible:hasVideoSurface:hasPendingVideo:isFullscreenPodcastPresented:)`
-  is the one rule for that, shared by the sidebar and the window (the hidden 1×1 layer stands down
-  while the sidebar holds the surface, exactly as it does while the sidebar video is showing).
+  is the one rule for that. The hidden 1×1 layer stays mounted too: `PlayerSurfaceOwnership.mayHost`
+  stops a parked host from taking the page from a live video surface, and the parked layer is the
+  surviving host when that surface goes — which is what keeps the page in a window through a queue
+  advance (see [ADR-0071](adr/0071-player-page-always-has-a-host.md)).
 - The fullscreen podcast view keeps its own slot and its own surface: the sidebar does not hold the
   WebView while it is presented, or two hosts would claim the one WebView.
 

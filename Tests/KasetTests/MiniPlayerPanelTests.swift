@@ -197,6 +197,67 @@ struct SidebarVideoAspectTests {
         #expect(PlayerWebViewHosting.canHold(CGSize(width: 300, height: 0)) == false)
     }
 
+    /// A song ended with a full queue and nothing played after it: "pocket" finished, the queue moved to
+    /// the next row, and the main window's hidden layer stood down for the sidebar's video surface. The
+    /// sidebar's host was being dismantled and mounted again in that same update, so the shared WebView
+    /// had no superview (`viewWindow 0x0` in WebKit's log), and WebKit refused to load the next track in
+    /// a page with no window ("not allowed to load in background, waiting") — the new track was shown and
+    /// stayed silent. The hidden layer is the one host that is certain to be mounted, so it never stands
+    /// down for the sidebar.
+    @Test func theHiddenLayerNeverStandsDownForTheSidebar() {
+        // Signed in with a track playing: the sidebar may hold the surface, the layer stays too.
+        #expect(PlayerWebViewPreload.shouldHostHiddenLayer(
+            playerSurfaceEnabled: true,
+            isPodcastFullscreenPresented: false,
+            isSignedIn: true,
+            hasPendingVideo: true
+        ))
+
+        // Signed in before anything is played: the layer is what preloads the shell.
+        #expect(PlayerWebViewPreload.shouldHostHiddenLayer(
+            playerSurfaceEnabled: true,
+            isPodcastFullscreenPresented: false,
+            isSignedIn: true,
+            hasPendingVideo: false
+        ))
+
+        // A track waiting to play needs a host whatever the account state.
+        #expect(PlayerWebViewPreload.shouldHostHiddenLayer(
+            playerSurfaceEnabled: true,
+            isPodcastFullscreenPresented: false,
+            isSignedIn: false,
+            hasPendingVideo: true
+        ))
+
+        // No window surface (the offscreen harness), and the fullscreen podcast slot's own layer.
+        #expect(!PlayerWebViewPreload.shouldHostHiddenLayer(
+            playerSurfaceEnabled: false,
+            isPodcastFullscreenPresented: false,
+            isSignedIn: true,
+            hasPendingVideo: true
+        ))
+        #expect(!PlayerWebViewPreload.shouldHostHiddenLayer(
+            playerSurfaceEnabled: true,
+            isPodcastFullscreenPresented: true,
+            isSignedIn: true,
+            hasPendingVideo: true
+        ))
+    }
+
+    /// The other half of the guarantee: while the layer is hosted, a queue advance that dismantles the
+    /// sidebar's surface hands the page to it, so the page is never left without a container.
+    @Test func aQueueAdvanceHandsThePageToTheParkedLayer() {
+        let parked = PlayerWebViewHosting.Candidate(isExpanded: false, isInWindow: true)
+        let sidebar = PlayerWebViewHosting.Candidate(isExpanded: true, isInWindow: true)
+
+        // While the surface is up it holds the page; the parked layer never takes it from the surface.
+        #expect(PlayerWebViewHosting.preferredHost([parked, sidebar]) == 1)
+
+        // The advance dismantles the surface: the parked layer is the surviving host.
+        #expect(PlayerWebViewHosting.preferredHost([parked]) == 0)
+        #expect(PlayerWebViewHosting.preferredHost([parked]) != nil)
+    }
+
     /// The box is only the picture's shape once the page has reported it. Until then it is the 16:9
     /// fallback, and `contain` in it is a letterbox around anything that is not 16:9 — the black
     /// bars around the video right after switching to it. Filling instead is invisible.
