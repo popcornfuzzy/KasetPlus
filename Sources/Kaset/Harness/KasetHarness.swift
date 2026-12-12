@@ -121,6 +121,60 @@ final class KasetHarness {
 
     // MARK: - The fullscreen player
 
+    /// A podcast episode in the player bar, so the fullscreen podcast view is the one that is presented.
+    func installPodcastFixtureTrack() {
+        // The artist marker is what `isPodcastTrack` reads, and it is read from the track itself, so the
+        // classification needs no playback: a podcast that is classified through `isSidebarVideoEnabled`
+        // asks the WebView for a video variant the harness does not have.
+        self.services.playerService.currentTrack = Song(
+            id: "fixture-episode",
+            title: "Fixture Episode",
+            artists: [Artist(id: "podcast", name: "Fixture Podcast")],
+            videoId: "fixture-episode"
+        )
+    }
+
+    /// The podcast player, opened and closed: the bar must come off it while it is up and come back when it
+    /// closes, and nothing in the window may move.
+    func podcastReport(into directory: URL) throws -> [String: Any] {
+        _ = self.waitUntil(timeout: 10) { self.feedRequested }
+        self.installPodcastFixtureTrack()
+        let before = self.playerReading()
+        _ = try self.renderThemeFrame(to: directory.appendingPathComponent("podcast-0-before.png"))
+
+        self.services.playerService.showFullscreenNowPlaying = true
+        self.pump(0.8)
+        let open = self.playerReading()
+        let openIsPodcast = self.services.playerService.isFullscreenPodcastPresented
+        _ = try self.renderThemeFrame(to: directory.appendingPathComponent("podcast-1-open.png"))
+
+        self.services.playerService.showFullscreenNowPlaying = false
+        self.pump(0.5)
+        let closed = self.playerReading()
+        _ = try self.renderThemeFrame(to: directory.appendingPathComponent("podcast-2-closed.png"))
+
+        let checks: [String: Bool] = [
+            "podcastIsPresented": (open["fullscreenPresented"] as? Bool) == true && openIsPodcast,
+            "musicPlayerNotPresented": (open["hostTakesClicks"] as? Bool) == false,
+            "barHiddenOverPodcast": (open["toolbarViewHidden"] as? Bool) == true,
+
+            "toolbarRowUnchanged": Self.sameRect(before["toolbarRow"], open["toolbarRow"]),
+            "windowButtonsUnchanged": Self.sameRects(before["trafficLights"], open["trafficLights"]),
+            "splitUnchanged": Self.sameRect(before["split"], open["split"]),
+            "pageScrollUnchanged": (before["pageScrollY"] as? Double) == (open["pageScrollY"] as? Double),
+            "noChildWindows": (open["childWindows"] as? Int) == 0,
+            "barBackAfterClose": (closed["toolbarViewHidden"] as? Bool) == false,
+        ]
+        return [
+            "passed": checks.values.allSatisfy { $0 },
+            "checks": checks,
+            "before": before,
+            "open": open,
+            "closed": closed,
+
+        ]
+    }
+
     /// The window's theme frame: the view above the content, the titlebar and everything AppKit draws.
     private var themeFrame: NSView? { self.window?.contentView?.superview }
 
@@ -193,6 +247,8 @@ final class KasetHarness {
             "hostBelowTitlebar": hostIndex >= 0 && titlebarIndex > hostIndex,
             "hostTakesClicks": (host as? PlayerOverlayHost)?.presented ?? false,
             "toolbarViewHidden": Self.toolbarView(in: themeFrame)?.isHidden ?? false,
+            "barSurfaceVisible": (themeFrame.subviews.first { $0 is WindowBarBackdropView } as? WindowBarBackdropView)?
+                .isSurfaceVisible ?? false,
             "hostInsideContent": window.contentView.map { content in host.map { content.isDescendant(of: $0) } ?? false } ?? false,
             "themeFrameSubviews": themeFrame.subviews.map { view in
                 "\(String(describing: type(of: view))) \(Int(view.frame.width))x\(Int(view.frame.height)) hidden=\(view.isHidden)"

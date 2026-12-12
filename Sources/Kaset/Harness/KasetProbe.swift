@@ -67,6 +67,13 @@ enum KasetProbe {
             self.emit(report)
             return (report["passed"] as? Bool) == true ? 0 : 1
 
+        case "podcast":
+            // The podcast player: the bar comes off it while it is up, and back when it closes.
+            guard let directory = rest.first else { return 2 }
+            let report = try harness.podcastReport(into: URL(fileURLWithPath: directory))
+            self.emit(report)
+            return (report["passed"] as? Bool) == true ? 0 : 1
+
         case "close":
             // The red button with the player up: the window must stay closed, and the player must still be
             // there when the reader brings the window back.
