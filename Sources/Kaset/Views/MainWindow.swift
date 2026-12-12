@@ -50,6 +50,8 @@ struct MainWindow: View {
     @Environment(WebKitManager.self) private var webKitManager
     @Environment(AccountService.self) private var accountService
     @Environment(SongLikeStatusManager.self) private var likeStatusManager
+    @Environment(SyncedLyricsService.self) private var syncedLyricsService
+    @Environment(CanvasService.self) private var canvasService
     @Environment(CastService.self) private var castService: CastService?
     @Environment(\.showCommandBar) private var showCommandBar
     @Environment(\.showWhatsNew) private var showWhatsNew
@@ -84,12 +86,6 @@ struct MainWindow: View {
     @State private var pageTitle = PageTitleModel()
     /// The pending window-chrome change for the fullscreen player (see `scheduleWindowChromeUpdate`).
     @State private var windowChromeTask: Task<Void, Never>?
-    /// Whether the fullscreen player has ever been opened this launch.
-    ///
-    /// It is mounted from the first presentation on and then driven by attributes rather than being
-    /// inserted and removed for each one — see the overlay in `body`. Nothing is built for a reader who
-    /// never opens it.
-    @State private var hasPresentedFullscreenNowPlaying = false
 
     /// Video state the fullscreen podcast experience shares with the layer below.
     /// Owned here because this view owns the WebView layer.
@@ -160,7 +156,6 @@ struct MainWindow: View {
                     OnboardingView()
                 }
             }
-            .modifier(FullscreenObscureModifier(isObscured: self.playerService.showFullscreenNowPlaying))
 
             // The podcast experience sits *below* the WebView layer: it declares where the video
             // belongs and the shared layer is placed into that slot, which is how the episode video
@@ -240,40 +235,11 @@ struct MainWindow: View {
                 .padding(.top, 10)
             }
         }
-        .overlay {
-            // Podcast episodes get the listening experience above; songs keep artwork + lyrics.
-            if self.hasPresentedFullscreenNowPlaying, !self.playerService.isCurrentTrackPodcast {
-                // Mounted once and then driven by attributes, never inserted and removed per presentation.
-                //
-                // A `.transition` makes the disappearance something that has to *complete* before the view
-                // leaves the tree, and it runs in a transaction of its own that the reader's key or click
-                // only starts: a removal still waiting to settle is a player that is still on screen with
-                // its state already cleared — reported as "leaving fullscreen sometimes takes really
-                // long", where the model has changed and the screen has not. Opacity carries no completion
-                // step: it is applied with the next draw, and the state change never waits on an animation.
-                // The presentation's own lifecycle is already driven by the flag (`startPresentation` /
-                // `endPresentation` through `onChange`), so it never depended on this view being new.
-                FullscreenNowPlayingView(client: self.client)
-                    .opacity(self.playerService.showFullscreenNowPlaying ? 1 : 0)
-                    .allowsHitTesting(self.playerService.showFullscreenNowPlaying)
-                    .accessibilityHidden(!self.playerService.showFullscreenNowPlaying)
-                    .animation(.easeInOut(duration: 0.22), value: self.playerService.showFullscreenNowPlaying)
-                    .zIndex(10)
-            }
-        }
+        // The fullscreen player is **not** here. It is a view in the window's theme frame, above the panes
+        // and the bar's surface and below the titlebar (`WindowShell.playerOverlay`), so nothing in this
+        // window is hidden, disabled or re-laid out when it opens (ADR-0072).
         .onAppear {
-            self.hasPresentedFullscreenNowPlaying = self.playerService.showFullscreenNowPlaying
-            self.scheduleWindowChromeUpdate(for: self.playerService.showFullscreenNowPlaying)
-        }
-        .onChange(of: self.playerService.showFullscreenNowPlaying) { _, isShown in
-            // The flag reached the window. Logged because the whole exit is a sequence across two
-            // objects — the player clears the flag, the window hears it and gives the toolbar back — and
-            // "leaving the player does nothing" is one of them never arriving.
-            let message = "Main window saw the fullscreen player presented=\(isShown)"
-            DiagnosticsLogger.ui.notice("\(message, privacy: .public)")
-            MainThreadStallReporter.shared.note("the window saw the fullscreen player = \(isShown)")
-            if isShown { self.hasPresentedFullscreenNowPlaying = true }
-            self.scheduleWindowChromeUpdate(for: isShown)
+            self.scheduleWindowChromeUpdate()
         }
         .onChange(of: self.showCommandBar.wrappedValue) { _, newValue in
             if newValue {
@@ -440,49 +406,23 @@ struct MainWindow: View {
         .animation(.easeInOut(duration: 0.22), value: showsVideo)
     }
 
-    /// Hides the root content behind the fullscreen now-playing overlay, which covers the whole window.
-    ///
-    /// The flag only drives modifiers — it must never select a different view branch, because switching
-    /// branches changes the content's structural identity and rebuilds every screen underneath on each
-    /// fullscreen transition (which reset the now-playing artwork in the `PlayerBar`).
-    private struct FullscreenObscureModifier: ViewModifier {
-        let isObscured: Bool
-
-        func body(content: Content) -> some View {
-            content
-                .opacity(self.isObscured ? 0 : 1)
-                .allowsHitTesting(!self.isObscured)
-                // Hidden content has to be *inert*, not merely invisible. Because the content tree now
-                // survives the overlay, keyboard focus survives with it: a text field that still holds
-                // focus would keep receiving keystrokes behind the fullscreen view, and the player bar's
-                // hidden Space/arrow shortcuts would compete with the app's Playback menu commands.
-                // Disabling the subtree resigns that focus and blocks keyboard activation; nothing in the
-                // content reads `.isEnabled` for behavior, and the disabled appearance is invisible here.
-                .disabled(self.isObscured)
-                .animation(.easeInOut(duration: 0.2), value: self.isObscured)
-        }
-    }
-
-    /// The window's chrome change waits for the update that asked for it to finish.
-    ///
-    /// Hiding or restoring the toolbar is an AppKit layout of the titlebar, and it used to happen from
-    /// inside the SwiftUI update that was adding or removing the fullscreen overlay. On the way out that is
-    /// the update that has just torn the overlay down *and* is still inside the event that asked for it
-    /// (the `Escape` key, or the close button's click), which is where leaving the player stopped
-    /// responding — see `FullscreenNowPlayingView.closeFullscreenNowPlaying`. One runloop turn later the
-    /// overlay is gone, that event has finished, and the window is free to lay its titlebar out.
     /// The auth state the chrome was last laid out for, so a change of window can be told from a
     /// repeated pass. `nil` until the first one.
     @State private var chromeAuthState: AuthService.State?
 
-    private func scheduleWindowChromeUpdate(for isFullscreenNowPlaying: Bool) {
+    /// The window's chrome change waits for the update that asked for it to finish.
+    ///
+    /// Hiding or restoring the toolbar is an AppKit layout of the titlebar, and doing it from inside the
+    /// SwiftUI update that asked for it is how leaving the player stopped responding (ADR-0026). One
+    /// runloop turn later the event that asked has finished and the window is free to lay itself out.
+    private func scheduleWindowChromeUpdate() {
         self.windowChromeTask?.cancel()
         self.windowChromeTask = Task { @MainActor in
-            self.updateWindowTitleVisibility(for: isFullscreenNowPlaying)
+            self.updateWindowChrome()
         }
     }
 
-    private func updateWindowTitleVisibility(for isFullscreenNowPlaying: Bool) {
+    private func updateWindowChrome() {
         // Deliberately not `keyWindow`: with the detached mini player open the key window can be the
         // panel, and this would then hide the *panel's* title while leaving the main window's alone.
         // The main window is identified by its own autosave name, which is what the rest of the app
@@ -500,14 +440,14 @@ struct MainWindow: View {
         // beside the back control, so a visible title would hold the region's leading slot and lay the
         // back control out after it — the control stranded on the right until the next window reopened.
         window.titleVisibility = .hidden
-        // The fullscreen Now Playing experience takes over the window, so the toolbar goes with it —
-        // the same hidden state SwiftUI's `.toolbarVisibility(.hidden)` used to ask for.
+        // The fullscreen player does not touch the window's chrome: it is a view above the content, so the
+        // toolbar, its items and the three window buttons stay exactly where they are (ADR-0072).
         //
-        // The sign-in screen hides it for the same reason. The toolbar's items belong to the page that
-        // was open (its name, the Now Playing toggles, the back control), and signing out unmounts the
-        // shell without touching the window's toolbar — so they stayed on screen, describing a page that
-        // no longer existed. A signed-out window has no page, and therefore no page chrome.
-        window.toolbar?.isVisible = !isFullscreenNowPlaying && self.authService.state.isLoggedIn
+        // The sign-in screen still hides the toolbar. Its items belong to the page that was open, and
+        // signing out unmounts the shell without touching the window's toolbar — so they stayed on
+        // screen, describing a page that no longer existed. A signed-out window has no page, and
+        // therefore no page chrome.
+        window.toolbar?.isVisible = self.authService.state.isLoggedIn
         // The window changes screens, and width with them: the welcome screen is one pane, the signed-in
         // window is three. A window that keeps its leading edge grows out to the right of where it was —
         // sign in on the left of the display and the app's window lands half off it. Every change of
@@ -528,9 +468,9 @@ struct MainWindow: View {
         } else if previous?.isLoggedIn != state.isLoggedIn {
             Self.centerOnScreen(window)
         }
-        // The other end of the exit sequence (see the log in `body`): the toolbar and the title are back
-        // and the window is what it was. The line after which nothing arrives is the step that stalled.
-        let message = "Main window chrome for the fullscreen player: fullscreen=\(isFullscreenNowPlaying) "
+        // The line after which nothing arrives is the step that stalled, so the chrome reports itself
+        // whenever it changes.
+        let message = "Main window chrome: signedIn=\(self.authService.state.isLoggedIn) "
             + "toolbarVisible=\(window.toolbar?.isVisible ?? false) "
             + "titleVisible=\(window.titleVisibility == .visible) key=\(window.isKeyWindow)"
         DiagnosticsLogger.ui.notice("\(message, privacy: .public)")
@@ -607,7 +547,17 @@ struct MainWindow: View {
                 onBack: { self.pageNavigation.goBack() },
                 onAI: { self.isCommandBarPresented = true }
             ),
-            windowTitle: self.pageTitle.title
+            windowTitle: self.pageTitle.title,
+            // The player is the window's own view, not the page's: in the page it is below AppKit's
+            // titlebar band and the panes' materials, which is what made the app show through it.
+            playerOverlay: AnyView(
+                PlayerOverlayRoot(client: self.client)
+                    .environment(self.playerService)
+                    .environment(self.syncedLyricsService)
+                    .environment(self.canvasService)
+            ),
+            playerPresented: self.playerService.showFullscreenNowPlaying
+                && !self.playerService.isCurrentTrackPodcast
         )
         // The window's minimum, stated once and in the same terms the shell enforces it in: the panes' own
         // minimums plus the dividers, never below the app's long-standing floor. `WindowShellController`
@@ -966,8 +916,8 @@ struct MainWindow: View {
 
     private func handleAuthStateChange(oldState: AuthService.State, newState: AuthService.State) {
         // Signing in or out changes whether the window has a toolbar at all. Queued for the next runloop
-        // turn like the fullscreen change, so it never lays the titlebar out inside this update.
-        self.scheduleWindowChromeUpdate(for: self.playerService.showFullscreenNowPlaying)
+        // turn, so it never lays the titlebar out inside this update.
+        self.scheduleWindowChromeUpdate()
 
         switch newState {
         case .initializing:
@@ -1139,6 +1089,25 @@ enum SidebarSelection: Hashable {
     /// selection until the reader picks one.
     case album(Playlist)
     case artist(Artist)
+}
+
+// MARK: - PlayerOverlayRoot
+
+/// The fullscreen player as the window's theme frame draws it.
+///
+/// It is the root of one hosting view for the window's whole life, so it reads the app's state rather than
+/// being rebuilt: the flag that presents it and the track it draws are both observable and reach it
+/// directly. Podcast episodes keep the window's own listening experience, so the player is absent for them.
+private struct PlayerOverlayRoot: View {
+    @Environment(PlayerService.self) private var playerService
+
+    let client: any YTMusicClientProtocol
+
+    var body: some View {
+        if !self.playerService.isCurrentTrackPodcast {
+            FullscreenNowPlayingView(client: self.client)
+        }
+    }
 }
 
 @available(macOS 26.0, *)

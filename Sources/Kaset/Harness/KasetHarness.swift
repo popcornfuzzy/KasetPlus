@@ -119,6 +119,249 @@ final class KasetHarness {
         self.hosting = nil
     }
 
+    // MARK: - The fullscreen player
+
+    /// The window's theme frame: the view above the content, the titlebar and everything AppKit draws.
+    private var themeFrame: NSView? { self.window?.contentView?.superview }
+
+    /// A track in the player bar, so the fullscreen player has a cover to fly and art to blur.
+    ///
+    /// The artwork is put in the image cache directly: the harness reaches no network, and a decode that
+    /// never arrives would hold the opening move at its 300 ms gate and leave the backdrop on its
+    /// placeholder — the two things the probe is here to look at.
+    func installFixtureTrack() {
+        let artworkURL = URL(string: "https://example.invalid/fixture-artwork.jpg")
+        if let artworkURL {
+            ImageCache.shared.storeForHarness(Self.fixtureArtwork(), for: artworkURL)
+        }
+        self.services.playerService.currentTrack = Song(
+            id: "fixture-song",
+            title: "Fixture Song",
+            artists: [Artist(id: "fixture-artist", name: "Fixture Artist")],
+            duration: 245,
+            thumbnailURL: artworkURL,
+            videoId: "fixture-video"
+        )
+        self.services.playerService.duration = 245
+        self.pump(0.2)
+    }
+
+    /// A stand-in for the song's artwork: three flat colours, so the blur and its edges are visible.
+    private static func fixtureArtwork(side: CGFloat = 760) -> NSImage {
+        let image = NSImage(size: NSSize(width: side, height: side))
+        image.lockFocus()
+        NSColor(calibratedRed: 0.10, green: 0.35, blue: 0.75, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: side, height: side).fill()
+        NSColor(calibratedRed: 0.85, green: 0.25, blue: 0.45, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: side * 0.55, height: side).fill()
+        NSColor(calibratedRed: 0.95, green: 0.80, blue: 0.20, alpha: 1).setFill()
+        NSRect(x: side * 0.55, y: side * 0.6, width: side * 0.45, height: side * 0.4).fill()
+        image.unlockFocus()
+        return image
+    }
+
+    /// The window around the player, as numbers: the chrome, the panes, the three window buttons and the
+    /// player's own host. A claim about "nothing moved" is a comparison of two of these.
+    func playerReading() -> [String: Any] {
+        guard let window, let themeFrame else { return ["mounted": false] }
+        let splitView = Self.view(in: themeFrame, named: "NSSplitView") as? NSSplitView
+        let titlebar = Self.view(in: themeFrame, named: "Titlebar")
+        let host = Self.view(in: themeFrame, named: "PlayerOverlayHost")
+        let pageScroll = splitView.flatMap { split in
+            split.arrangedSubviews.count > 1
+                ? WindowBarBackdropController.pageScrollView(in: split.arrangedSubviews[1])
+                : nil
+        }
+        let titlebarIndex = titlebar.flatMap { themeFrame.subviews.firstIndex(of: $0) } ?? -1
+        let hostIndex = host.flatMap { themeFrame.subviews.firstIndex(of: $0) } ?? -1
+        let scrollY = pageScroll?.contentView.bounds.origin.y ?? 0
+        return [
+            "mounted": true,
+            "window": Self.dict(themeFrame.bounds),
+            "titlebar": Self.dict(Self.windowRect(titlebar)),
+            "toolbarRow": Self.dict(Self.windowRect(Self.view(in: themeFrame, named: "ToolbarView"))),
+            "glassPlatter": Self.dict(Self.windowRect(Self.view(in: themeFrame, named: "Platter"))),
+            "toolbarVisible": window.toolbar?.isVisible ?? false,
+            "toolbarItems": window.toolbar?.itemIdentifiers.count ?? -1,
+            "titleVisible": window.titleVisibility == .visible,
+            "split": Self.dict(Self.windowRect(splitView)),
+            "pageScrollY": scrollY.isFinite ? scrollY : -9999,
+            "trafficLights": Self.buttons(in: titlebar).map { Self.dict(Self.windowRect($0)) },
+            "host": Self.dict(Self.windowRect(host)),
+            "hostIndex": hostIndex,
+            "titlebarIndex": titlebarIndex,
+            "hostBelowTitlebar": hostIndex >= 0 && titlebarIndex > hostIndex,
+            "hostTakesClicks": (host as? PlayerOverlayHost)?.presented ?? false,
+            "toolbarViewHidden": Self.toolbarView(in: themeFrame)?.isHidden ?? false,
+            "hostInsideContent": window.contentView.map { content in host.map { content.isDescendant(of: $0) } ?? false } ?? false,
+            "themeFrameSubviews": themeFrame.subviews.map { view in
+                "\(String(describing: type(of: view))) \(Int(view.frame.width))x\(Int(view.frame.height)) hidden=\(view.isHidden)"
+            },
+            "childWindows": window.childWindows?.count ?? 0,
+            "fullscreenPresented": self.services.playerService.showFullscreenNowPlaying,
+            "barThumbnail": Self.dict(FullscreenCoverOrigin.playerBarArtworkFrame),
+        ]
+    }
+
+    /// Opens the player in the real window, draws each stage, and closes it again.
+    ///
+    /// Nothing is pressed: the flag is written the way the app writes it (without an animation), so what
+    /// the window does with it is the window's own answer. Every stage is a PNG, and every claim about the
+    /// layout is a pair of numbers.
+    func playerReport(into directory: URL) throws -> [String: Any] {
+        _ = self.waitUntil(timeout: 10) { self.feedRequested }
+        self.installFixtureTrack()
+        let before = self.playerReading()
+        let beforePixels = try self.renderThemeFrame(to: directory.appendingPathComponent("player-0-before.png"))
+
+        self.services.playerService.showFullscreenNowPlaying = true
+        var stages: [[String: Any]] = []
+        var openPixels: [String: Double] = [:]
+        for (name, delay) in [
+            ("player-1-opening-040ms", 0.04),
+            ("player-2-opening-090ms", 0.05),
+            ("player-3-opening-170ms", 0.08),
+            ("player-4-open-settled", 0.6),
+        ] {
+            self.pump(delay)
+            let pixels = try self.renderThemeFrame(to: directory.appendingPathComponent("\(name).png"))
+            openPixels = pixels
+            stages.append(["stage": name, "pixels": pixels])
+        }
+        let open = self.playerReading()
+        let noise = try self.renderNoise()
+        let opacity = try self.playerOpacityDifference()
+        // The player with the page hidden: what it draws on its own, for the eye.
+        var hiddenState: [String: Any] = [:]
+        if let content = self.window?.contentView, let themeFrame = self.themeFrame {
+            content.alphaValue = 0
+            self.window?.layoutIfNeeded()
+            self.pump(0.3)
+            _ = try self.renderThemeFrame(to: directory.appendingPathComponent("player-7-page-hidden.png"))
+            let host = Self.view(in: themeFrame, named: "PlayerOverlayHost")
+            hiddenState = [
+                "hostHidden": host?.isHidden ?? true,
+                "hostAlpha": host?.alphaValue ?? 0,
+                "hostLayerHidden": host?.layer?.isHidden ?? true,
+                "hostLayerAlpha": host?.layer?.opacity ?? 0,
+                "hostSuperview": host.map { String(describing: type(of: $0.superview ?? NSView())) } ?? "none",
+                "contentIsHostAncestor": host.map { content.isDescendant(of: $0) } ?? false,
+                "hostIsContentDescendant": host.map { $0.isDescendant(of: content) } ?? false,
+            ]
+            content.alphaValue = 1
+            self.window?.layoutIfNeeded()
+            self.pump(0.3)
+        }
+        // Still open a second later: an exit command from the window's own bookkeeping would have closed
+        // it by now (ADR-0072).
+        self.pump(1.2)
+        let later = self.playerReading()
+
+        self.services.playerService.showFullscreenNowPlaying = false
+        self.pump(0.12)
+        _ = try self.renderThemeFrame(to: directory.appendingPathComponent("player-5-closing-120ms.png"))
+        self.pump(0.45)
+        let closed = self.playerReading()
+        let closedPixels = try self.renderThemeFrame(to: directory.appendingPathComponent("player-6-closed.png"))
+
+        let checks: [String: Bool] = [
+            "playerIsOpaque": (opacity["middle"] ?? 255) <= 2 && (opacity["fraction"] ?? 1) < 0.02,
+            "barHiddenOverPlayer": (open["toolbarViewHidden"] as? Bool) == true,
+            "barRestoredAfterClose": (closed["toolbarViewHidden"] as? Bool) == false,
+            "backdropFadesIn": abs((stages.first?["pixels"] as? [String: Double] ?? [:])["band"] ?? 0
+                - (openPixels["band"] ?? 0)) > 0.02,
+            "toolbarStaysVisible": (open["toolbarVisible"] as? Bool) == true,
+            "toolbarKeepsItsItems": (open["toolbarItems"] as? Int) == (before["toolbarItems"] as? Int),
+            "toolbarRowDoesNotMove": Self.sameRect(before["toolbarRow"], open["toolbarRow"]),
+            "titlebarDoesNotMove": Self.sameRect(before["titlebar"], open["titlebar"]),
+            "splitDoesNotMove": Self.sameRect(before["split"], open["split"]),
+            "pageDoesNotScroll": (before["pageScrollY"] as? Double) == (open["pageScrollY"] as? Double),
+            "windowButtonsDoNotMove": Self.sameRects(before["trafficLights"], open["trafficLights"]),
+            "noSecondWindow": (open["childWindows"] as? Int) == 0,
+            "hostCoversWindow": Self.sameRect(open["host"], open["window"]),
+            "hostBelowTitlebar": (open["hostBelowTitlebar"] as? Bool) == true,
+            "hostTakesClicks": (open["hostTakesClicks"] as? Bool) == true,
+            "playerStaysOpen": (later["fullscreenPresented"] as? Bool) == true,
+            "bandShowsThePlayer": abs((openPixels["band"] ?? 1) - (openPixels["page"] ?? 0)) < 0.35,
+            "closeRestoresSplit": Self.sameRect(closed["split"], before["split"]),
+            "closeRestoresToolbar": (closed["toolbarVisible"] as? Bool) == (before["toolbarVisible"] as? Bool),
+            "closeRestoresBand": abs((closedPixels["band"] ?? 0) - (beforePixels["band"] ?? 1)) < 0.2,
+        ]
+        return [
+            "directory": directory.path,
+            "before": before,
+            "open": open,
+            "later": later,
+            "closed": closed,
+            "stages": stages,
+            "opacity": opacity,
+            "noise": noise,
+            "hiddenState": hiddenState,
+            "beforePixels": beforePixels,
+            "openPixels": openPixels,
+            "closedPixels": closedPixels,
+            "checks": checks,
+            "passed": checks.values.allSatisfy { $0 },
+        ]
+    }
+
+    /// The toolbar's own view, wherever AppKit put it in the theme frame.
+    private static func toolbarView(in root: NSView) -> NSView? {
+        var pending = [root]
+        while let view = pending.popLast() {
+            if String(describing: type(of: view)).contains("ToolbarView") { return view }
+            pending.append(contentsOf: view.subviews)
+        }
+        return nil
+    }
+
+    private static func view(in root: NSView, named fragment: String) -> NSView? {
+        var pending = [root]
+        while let view = pending.popLast() {
+            if String(describing: type(of: view)).contains(fragment) { return view }
+            pending.append(contentsOf: view.subviews)
+        }
+        return nil
+    }
+
+    private static func buttons(in titlebar: NSView?) -> [NSView] {
+        guard let titlebar else { return [] }
+        var found: [NSView] = []
+        var pending = titlebar.subviews
+        while let view = pending.popLast() {
+            if view is NSButton {
+                found.append(view)
+                continue
+            }
+            pending.append(contentsOf: view.subviews)
+        }
+        return found.sorted { $0.frame.minX < $1.frame.minX }
+    }
+
+    private static func windowRect(_ view: NSView?) -> CGRect {
+        guard let view, view.window != nil else { return .zero }
+        return view.convert(view.bounds, to: nil)
+    }
+
+    private static func dict(_ rect: CGRect) -> [String: Double] {
+        [
+            "x": (rect.minX * 10).rounded() / 10,
+            "y": (rect.minY * 10).rounded() / 10,
+            "width": (rect.width * 10).rounded() / 10,
+            "height": (rect.height * 10).rounded() / 10,
+        ]
+    }
+
+    private static func sameRect(_ a: Any?, _ b: Any?) -> Bool {
+        guard let a = a as? [String: Double], let b = b as? [String: Double], !a.isEmpty else { return false }
+        return a == b
+    }
+
+    private static func sameRects(_ a: Any?, _ b: Any?) -> Bool {
+        guard let a = a as? [[String: Double]], let b = b as? [[String: Double]], !a.isEmpty else { return false }
+        return a == b
+    }
+
     // MARK: - Driving
 
     /// Navigates the window the way the app's sidebar and ⌘ shortcuts do.
@@ -199,7 +442,108 @@ final class KasetHarness {
     /// Through `CALayer.render(in:)`, never `cacheDisplay`: SwiftUI draws into layers, and
     /// `cacheDisplay` comes back with the text missing. See the `macos-ui-debugging` skill.
     func renderPNG(to url: URL, scale: CGFloat = 2) throws {
-        let drawing = try self.drawWindow(scale: scale)
+        try self.writePNG(try self.drawWindow(scale: scale), to: url)
+    }
+
+    /// Draws the window's **theme frame**: the content, the titlebar, the toolbar and, when it is up, the
+    /// fullscreen player. The content view alone would miss the titlebar band, which is exactly what the
+    /// player's top edge is about.
+    ///
+    /// Returns the brightness of a pixel in the band and one in the middle of the page, so "the art
+    /// reaches the band" is a number rather than an opinion.
+    @discardableResult
+    func renderThemeFrame(to url: URL, scale: CGFloat = 1) throws -> [String: Double] {
+        guard let themeFrame = self.themeFrame else { throw HarnessError.notMounted }
+        let drawing = try self.drawThemeFrame(scale: scale)
+        try self.writePNG(drawing, to: url)
+        let bandRow = Int(26 * scale)
+        let pageRow = Int(themeFrame.bounds.height * 0.55 * scale)
+        return [
+            "band": Self.luminance(drawing, x: drawing.width / 2, y: bandRow),
+            "page": Self.luminance(drawing, x: drawing.width / 2, y: pageRow),
+        ]
+    }
+
+    private func drawThemeFrame(scale: CGFloat = 1) throws -> Drawing {
+        guard let window = self.window, let themeFrame = self.themeFrame else {
+            throw HarnessError.notMounted
+        }
+        window.layoutIfNeeded()
+        themeFrame.layoutSubtreeIfNeeded()
+        if themeFrame.layer == nil { themeFrame.wantsLayer = true }
+        guard let layer = themeFrame.layer,
+              themeFrame.bounds.width > 1, themeFrame.bounds.height > 1
+        else { throw HarnessError.noDrawing }
+        return try self.draw(
+            layer: layer,
+            size: themeFrame.bounds.size,
+            scale: scale,
+            flipsVertically: false
+        )
+    }
+
+    /// Whether the player hides what is under it: the same frame drawn with the window's content hidden
+    /// must be the same picture. A translucent backdrop lets the page's colours through, and the two
+    /// renders differ.
+    /// The same frame drawn twice with nothing changed: the floor under every other comparison here. A
+    /// spinner or a fade that is still running makes two renders differ, and that is not transparency.
+    func renderNoise() throws -> [String: Double] {
+        let first = try self.drawThemeFrame()
+        let second = try self.drawThemeFrame()
+        return Self.difference(first, second)
+    }
+
+    func playerOpacityDifference() throws -> [String: Double] {
+        guard let window, let content = window.contentView else { throw HarnessError.notMounted }
+        let shown = try self.drawThemeFrame()
+        // Alpha, not `isHidden`: hiding the content view makes AppKit call the shell's `viewDidDisappear`,
+        // which takes the player's host out of the window — and then the comparison measures that, not
+        // transparency.
+        content.alphaValue = 0
+        window.layoutIfNeeded()
+        self.pump(0.3)
+        let hidden = try self.drawThemeFrame()
+        content.alphaValue = 1
+        window.layoutIfNeeded()
+        self.pump(0.3)
+        return Self.difference(shown, hidden)
+    }
+
+    /// Where two renders of the same window differ, and by how much: the maximum, the share of pixels that
+    /// differ at all, and the maximum in the titlebar band and in the middle of the window.
+    private static func difference(_ a: Drawing, _ b: Drawing) -> [String: Double] {
+        guard a.width == b.width, a.height == b.height else {
+            return ["max": 255, "fraction": 1, "band": 255, "middle": 255]
+        }
+        var worst = 0
+        var differing = 0
+        var band = 0
+        var middle = 0
+        let bandRows = Int(52 * 1)
+        let middleFrom = Int(Double(a.height) * 0.3)
+        let middleTo = Int(Double(a.height) * 0.7)
+        for y in 0 ..< a.height {
+            for x in 0 ..< a.width {
+                let index = (y * a.width + x) * 4
+                var pixel = 0
+                for channel in 0 ..< 3 {
+                    pixel = max(pixel, abs(Int(a.pixels[index + channel]) - Int(b.pixels[index + channel])))
+                }
+                worst = max(worst, pixel)
+                if pixel > 8 { differing += 1 }
+                if y < bandRows { band = max(band, pixel) }
+                if y >= middleFrom, y < middleTo { middle = max(middle, pixel) }
+            }
+        }
+        return [
+            "max": Double(worst),
+            "fraction": Double(differing) / Double(a.width * a.height),
+            "band": Double(band),
+            "middle": Double(middle),
+        ]
+    }
+
+    private func writePNG(_ drawing: Drawing, to url: URL) throws {
         guard let provider = CGDataProvider(data: Data(drawing.pixels) as CFData),
               let image = CGImage(
                   width: drawing.width,
@@ -224,6 +568,18 @@ final class KasetHarness {
         try data.write(to: url)
     }
 
+    /// Mean brightness of a pixel of a drawing, in top-down pixel coordinates.
+    private static func luminance(_ drawing: Drawing, x: Int, y: Int) -> Double {
+        let px = min(max(x, 0), drawing.width - 1)
+        let py = min(max(y, 0), drawing.height - 1)
+        let index = (py * drawing.width + px) * 4
+        guard index + 3 < drawing.pixels.count else { return -1 }
+        let red = Double(drawing.pixels[index])
+        let green = Double(drawing.pixels[index + 1])
+        let blue = Double(drawing.pixels[index + 2])
+        return ((0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255 * 100).rounded() / 100
+    }
+
     // MARK: - Helpers
 
     private struct Drawing {
@@ -241,9 +597,17 @@ final class KasetHarness {
         content.layoutSubtreeIfNeeded()
         if content.layer == nil { content.wantsLayer = true }
         guard let layer = content.layer else { throw HarnessError.noDrawing }
+        return try self.draw(layer: layer, size: content.bounds.size, scale: scale)
+    }
 
-        let width = Int(content.bounds.width * scale)
-        let height = Int(content.bounds.height * scale)
+    private func draw(
+        layer: CALayer,
+        size: CGSize,
+        scale: CGFloat,
+        flipsVertically: Bool = true
+    ) throws -> Drawing {
+        let width = Int(size.width * scale)
+        let height = Int(size.height * scale)
         guard width > 1, height > 1 else { throw HarnessError.noDrawing }
 
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
@@ -258,9 +622,15 @@ final class KasetHarness {
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
             ) else { return false }
             // Layers draw bottom-up; a PNG is top-down. Without the flip the window comes out upside
-            // down and anchored to the wrong edge.
-            context.translateBy(x: 0, y: CGFloat(height))
-            context.scaleBy(x: scale, y: -scale)
+            // down and anchored to the wrong edge. A geometry-flipped layer (the theme frame) already
+            // counts from its top, so only the others are flipped here.
+            if flipsVertically {
+                context.translateBy(x: 0, y: CGFloat(height))
+                context.scaleBy(x: scale, y: -scale)
+            } else {
+                // The theme frame counts its rows from the top already, so its layer is drawn as it is.
+                context.scaleBy(x: scale, y: scale)
+            }
             layer.render(in: context)
             return true
         }

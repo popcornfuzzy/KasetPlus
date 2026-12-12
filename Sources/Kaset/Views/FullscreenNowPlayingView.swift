@@ -68,6 +68,30 @@ struct FullscreenNowPlayingView: View {
     @State private var isLeftColumnHovered = false
     /// Which seek is the latest, so one that lands late cannot unlock a drag that began after it.
     @State private var seekGeneration = 0
+    /// The opening move: 0 has the flying cover at the player bar's thumbnail, 1 is its resting place.
+    ///
+    /// At rest — closed — this is 0, never 1, so the spring always starts from the value already on
+    /// screen. See ADR-0072 for why the reverse never animated.
+    @State private var entranceProgress: CGFloat = 0
+    /// The track text, the lyrics and the close button follow the cover in, a beat later.
+    @State private var chromeProgress: CGFloat = 0
+    /// The backdrop's own fade: 0 is the page, 1 is the song's art. It fades in with the cover and out
+    /// with it, and it never moves.
+    @State private var backdropProgress: CGFloat = 0
+    /// A presentation whose move is waiting for the two frames it needs.
+    @State private var entranceWaiting = false
+    /// Where the cover rests, measured in window coordinates so it can be grown out of the bar's
+    /// thumbnail, which is measured in the same space.
+    @State private var artworkRestFrame: CGRect = .zero
+    @State private var entranceTask: Task<Void, Never>?
+    @State private var closeResetTask: Task<Void, Never>?
+    /// Whether the player is drawn. Set by the presentation's own lifecycle, not by the window, so a slow
+    /// window update cannot leave the player invisible while it is presenting.
+    @State private var isVisible = false
+    /// When the presentation began, so the log can say how long the move waited for its frames and
+    /// artwork before it started.
+    @State private var presentationStartedAt: Date?
+    @State private var frameGapTask: Task<Void, Never>?
 
     private var hasLyricsForCurrentTrack: Bool {
         guard let videoId = self.playerService.currentTrack?.videoId else { return false }
@@ -87,7 +111,11 @@ struct FullscreenNowPlayingView: View {
             let lyricsWidth = min(Self.maxLyricsWidth, max(1, stageWidth - artworkWidth - columnGap))
 
             ZStack {
-                self.backgroundLayer
+                // The backdrop is one opaque panel, drawn in the same frame the player is shown. It does not
+                // move: only the cover and the chrome animate, over a panel that is already there. A rising
+                // panel was tried and removed — the move competed with the window's own appearance and the
+                // close had nothing left to land on.
+                self.backgroundLayer(size: proxy.size)
 
                 VStack(spacing: 0) {
                     HStack(alignment: .center, spacing: columnGap) {
@@ -103,6 +131,7 @@ struct FullscreenNowPlayingView: View {
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -112,13 +141,21 @@ struct FullscreenNowPlayingView: View {
                 Spacer(minLength: 0)
                 self.fullscreenCloseButton
             }
-            .padding(.top, 12)
+            // Below the window's toolbar row (52pt): the titlebar is above the player and takes the
+            // clicks in its band, so a button drawn inside the band could not be pressed.
+            .padding(.top, 58)
             .padding(.trailing, 20)
+            .opacity(self.chromeProgress)
             .zIndex(10_000)
         }
-        .onExitCommand {
-            self.closeFullscreenNowPlaying(route: .escape)
-        }
+        // The player is its own visibility: the flag reaches its body directly, and the window it sits in
+        // is a much larger view whose update can be a second late. It goes in one frame, and comes back
+        // down in one frame after the closing move has landed.
+        .opacity(self.isVisible ? 1 : 0)
+        // Escape is the key monitor's (`installKeyMonitorIfNeeded`), and nowhere else. The declarative
+        // `onExitCommand` is not here: an exit command arriving from the window's own bookkeeping closed a
+        // player nobody asked to close — measured about a second after it opened, with no keystroke and no
+        // line from the monitor. One route, and it is the one that asks whose key it is.
         // Every feature below is scoped to one *presentation* and is (re)initialized from the flag
         // transition, never from this view instance being new. `MainWindow` keeps the content alive
         // behind the overlay, so the presentation is a state machine owned by `showFullscreenNowPlaying`
@@ -179,7 +216,12 @@ struct FullscreenNowPlayingView: View {
         }
     }
 
-    private var backgroundLayer: some View {
+    /// The blurred backdrop for a window of `size`.
+    ///
+    /// The image is filled into an explicit frame and clipped: giving it the frame it is drawn into is
+    /// what keeps its own proportions. An aspect fill left to infer its size from the panel could be
+    /// scaled to the window's shape instead, which reads as a stretched backdrop.
+    private func backgroundLayer(size: CGSize) -> some View {
         ZStack {
             if let thumbnailURL = self.playerService.currentTrack?.thumbnailURL?.highQualityThumbnailURL {
                 CachedAsyncImage(
@@ -193,19 +235,37 @@ struct FullscreenNowPlayingView: View {
                         height: FullscreenArtworkGeometry.maxSide
                     )
                 ) { image in
-                    image.resizable().aspectRatio(contentMode: .fill)
+                    image.resizable()
+                        .scaledToFill()
+                        // Blurred at 1.5× the window and then cropped to it, with an **opaque** blur: a
+                        // plain blur leaves a soft alpha ramp at the border of what it blurs, and over a
+                        // window that ramp is the page showing through the player — reported as "the
+                        // background is half transparent". The ramp now falls outside the window.
+                        .frame(width: size.width * 1.5, height: size.height * 1.5)
+                        .blur(radius: 68, opaque: true)
+                        .frame(width: size.width, height: size.height)
+                        .clipped()
                 } placeholder: { Rectangle().fill(.black) }
-                .blur(radius: 68).scaleEffect(1.18)
                 .saturation(1.25)
-                .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
             } else {
-                LinearGradient(colors: [.black, .gray.opacity(0.6), .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+                // Opaque, like the blurred art: a translucent fallback let the page show through the player
+                // while a track had no artwork.
+                LinearGradient(
+                    colors: [.black, Color(white: 0.22), .black],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
             }
             // Apple Music lets the cover's colour carry the backdrop: only enough darkening here to
             // keep white text readable where the art is pale.
             Rectangle().fill(.black.opacity(0.14))
             Rectangle().fill(LinearGradient(colors: [.black.opacity(0.10), .clear, .black.opacity(0.14)], startPoint: .top, endPoint: .bottom))
         }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+        // The backdrop fades in with the cover and fades out with it. It is a fade and not a move: the
+        // panel is drawn where it belongs from the first frame (ADR-0072).
+        .opacity(self.backdropProgress)
     }
 
     private func leftColumn(width: CGFloat, availableHeight: CGFloat) -> some View {
@@ -217,15 +277,33 @@ struct FullscreenNowPlayingView: View {
             // Artwork, scrubber and meta move as one on a skip: Apple Music hands the new
             // song in from the side it was skipped from instead of cutting to it.
             VStack(alignment: .center, spacing: columnSpacing) {
-                self.artworkCard
-                    .frame(minWidth: mediaWidth, idealWidth: mediaWidth, maxWidth: mediaWidth, maxHeight: mediaWidth)
+                // The card and a marker beside it. The marker is what measures the resting frame: the
+                // card's own geometry follows the entrance's scale and offset, so measuring it reported
+                // a shrinking, moving target — the cover then flew toward a frame that ran away from it.
+                ZStack {
+                    self.artworkCard
+                        .frame(minWidth: mediaWidth, idealWidth: mediaWidth, maxWidth: mediaWidth, maxHeight: mediaWidth)
+                        // The real card is what flies: it is the image the reader pressed in the bar, so
+                        // it is the image that has to travel. Nothing is swapped in at the end.
+                        .scaleEffect(self.coverEntranceScale)
+                        .offset(self.coverEntranceOffset)
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                            self.artworkRestFrame = frame
+                        }
+                }
 
                 self.progressScrubber
                     .frame(width: mediaWidth)
                     .padding(.top, 2)
+                    .opacity(self.chromeProgress)
+                    .offset(y: 18 * (1 - self.chromeProgress))
 
                 self.trackMeta
                     .frame(width: mediaWidth)
+                    .opacity(self.chromeProgress)
+                    .offset(y: 18 * (1 - self.chromeProgress))
             }
             .offset(x: self.trackArrivalOffset)
             .opacity(self.trackArrivalOpacity)
@@ -278,6 +356,230 @@ struct FullscreenNowPlayingView: View {
         }
     }
 
+    /// The cover's opening move, from the player bar's thumbnail to the resting stage (ADR-0072).
+    @MainActor
+    private func beginEntrance() {
+        self.entranceTask?.cancel()
+        self.entranceTask = nil
+        self.closeResetTask?.cancel()
+        self.closeResetTask = nil
+        self.entranceWaiting = true
+        guard !self.reduceMotion else {
+            self.landEntranceInstantly()
+            return
+        }
+        // A reopen before the previous close's reset has landed: what is on screen is 1, and the jump
+        // back to the bar has to be drawn before the spring can move away from it.
+        var resetForThisOpen = false
+        if self.entranceProgress > 0 || self.chromeProgress > 0 {
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                self.entranceProgress = 0
+                self.chromeProgress = 0
+            }
+            resetForThisOpen = true
+        }
+        self.entranceTask = Task { @MainActor in
+            await self.waitForEntranceReadiness()
+            guard !Task.isCancelled, self.entranceWaiting,
+                  self.playerService.showFullscreenNowPlaying
+            else { return }
+            if resetForThisOpen {
+                // One drawn frame at the bar, so a reset made in this same update is not coalesced
+                // into the target.
+                try? await Task.sleep(for: .milliseconds(16))
+                guard !Task.isCancelled, self.entranceWaiting else { return }
+            }
+            self.startEntranceMove()
+        }
+    }
+
+    /// Waits until the two frames and the cover's own artwork are ready, or 300 ms have passed.
+    ///
+    /// The artwork gate is what keeps the move honest: an uncached decode made the card fly as its
+    /// placeholder and the picture appear when it landed — the pop this move exists to remove.
+    @MainActor
+    private func waitForEntranceReadiness() async {
+        let deadline = Date().addingTimeInterval(0.3)
+        while !Task.isCancelled {
+            if self.coverEntrance.isMeasurable, self.coverArtworkIsReady { return }
+            if Date() >= deadline { return }
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+    }
+
+    /// Whether the fullscreen-size decode the card draws is already in memory.
+    private var coverArtworkIsReady: Bool {
+        guard let url = self.playerService.currentTrack?.thumbnailURL else { return true }
+        var candidates: [URL] = []
+        if let highQuality = url.highQualityThumbnailURL { candidates.append(highQuality) }
+        candidates.append(contentsOf: url.highQualityThumbnailCandidates)
+        candidates.append(url)
+        let targetSize = CGSize(
+            width: FullscreenArtworkGeometry.maxSide,
+            height: FullscreenArtworkGeometry.maxSide
+        )
+        return candidates.contains { candidate in
+            guard let image = ImageCache.shared.cachedImage(for: candidate) else { return false }
+            return ImageCache.isSufficientResolution(image, for: targetSize)
+        }
+    }
+
+    @MainActor
+    private func startEntranceMove() {
+        self.entranceWaiting = false
+        self.entranceTask = nil
+        let entrance = self.coverEntrance
+        if !entrance.isMeasurable {
+            DiagnosticsLogger.ui.notice("Fullscreen opening move without measured frames")
+        }
+        let wait = self.presentationStartedAt.map { Int(Date().timeIntervalSince($0) * 1000) } ?? 0
+        let message = "Fullscreen opening move after \(wait)ms: bar=\(Int(entrance.originFrame.width))pt "
+            + "at (\(Int(entrance.originFrame.midX)),\(Int(entrance.originFrame.midY))) "
+            + "cover=\(Int(entrance.restFrame.width))pt "
+            + "at (\(Int(entrance.restFrame.midX)),\(Int(entrance.restFrame.midY)))"
+        DiagnosticsLogger.ui.notice("\(message, privacy: .public)")
+        withAnimation(Self.entranceCurve) {
+            self.entranceProgress = 1
+        }
+        // The rest of the player comes up from below and fades in a beat later, so the cover reads as
+        // arriving first rather than everything appearing at once.
+        withAnimation(Self.chromeCurve.delay(0.06)) {
+            self.chromeProgress = 1
+        }
+        self.measureFrameGaps()
+    }
+
+    /// One line per opening: the worst gap between main-actor turns while the cover flies.
+    ///
+    /// A stutter is the main thread doing work between two display passes. This reports the number
+    /// instead of leaving "it feels laggy" to be argued about — a 60 Hz frame is 16.7 ms, so a worst
+    /// gap near that is a smooth move and anything past 25 ms is a dropped frame.
+    @MainActor
+    private func measureFrameGaps() {
+        self.frameGapTask?.cancel()
+        self.frameGapTask = Task { @MainActor in
+            let clock = ContinuousClock()
+            var last = clock.now
+            var worst = 0.0
+            var dropped = 0
+            let end = clock.now.advanced(by: .milliseconds(600))
+            while !Task.isCancelled, clock.now < end {
+                try? await Task.sleep(for: .milliseconds(8))
+                let gap = last.duration(to: clock.now)
+                let milliseconds = Double(gap.components.seconds) * 1000
+                    + Double(gap.components.attoseconds) / 1e15
+                worst = max(worst, milliseconds)
+                if milliseconds > 25 { dropped += 1 }
+                last = clock.now
+            }
+            guard !Task.isCancelled else { return }
+            let report = String(format: "Fullscreen opening move frame gaps: worst=%.0fms over-25ms=%d", worst, dropped)
+            DiagnosticsLogger.ui.notice("\(report, privacy: .public)")
+        }
+    }
+
+    @MainActor
+    private func landEntranceInstantly() {
+        self.entranceWaiting = false
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            self.entranceProgress = 1
+            self.chromeProgress = 1
+            self.backdropProgress = 1
+        }
+    }
+
+    /// The backdrop's fade, started with the presentation rather than with the cover's move: the move waits
+    /// for two measured frames, and the page must not sit uncovered while it does.
+    @MainActor
+    private func fadeInBackdrop() {
+        self.backdropProgress = 0
+        guard !self.reduceMotion else {
+            self.backdropProgress = 1
+            return
+        }
+        // The next turn, so the 0 is drawn before the fade starts from it.
+        Task { @MainActor in
+            withAnimation(Self.backdropCurve) { self.backdropProgress = 1 }
+        }
+    }
+
+    /// The opening move backwards: the cover flies back into the player bar while the rest of the player
+    /// sinks and fades, and the player takes itself away in one frame once the move lands (ADR-0072).
+    ///
+    /// The landing frame is the bar's own thumbnail, so the overlay leaving at that moment cannot be
+    /// seen: what it uncovers is the same cover in the same place.
+    @MainActor
+    private func beginExit() {
+
+        self.entranceTask?.cancel()
+        self.entranceTask = nil
+        self.entranceWaiting = false
+        self.frameGapTask?.cancel()
+        self.frameGapTask = nil
+        self.closeResetTask?.cancel()
+        if self.reduceMotion {
+            self.closeResetTask = nil
+            self.isVisible = false
+            self.entranceProgress = 0
+            self.chromeProgress = 0
+            self.backdropProgress = 0
+            return
+        }
+        // The cover flies back to the bar and the chrome sinks and fades over the panel. The panel itself
+        // does not move: it fades out with the cover and goes in one frame once the move has landed.
+        withAnimation(Self.exitCurve) {
+            self.entranceProgress = 0
+            self.chromeProgress = 0
+            self.backdropProgress = 0
+        }
+        // After the move has landed and the window has removed the overlay: the values are already 0,
+        // this only makes sure a later open starts from a clean state.
+        self.closeResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(380))
+            guard !Task.isCancelled, !self.playerService.showFullscreenNowPlaying else { return }
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                self.entranceProgress = 0
+                self.chromeProgress = 0
+                self.backdropProgress = 0
+                // The move has landed, so the player can go in one frame. The window keeps it mounted.
+                self.isVisible = false
+            }
+        }
+    }
+
+    private var coverEntrance: FullscreenCoverEntrance {
+        FullscreenCoverEntrance(
+            restFrame: self.artworkRestFrame,
+            originFrame: self.coverOrigin,
+            // The paused card is drawn a little smaller, and the cover has to start exactly as wide as
+            // the bar's thumbnail whatever size the card is drawn at.
+            restScale: self.artworkScale
+        )
+    }
+
+    private var coverEntranceScale: CGFloat { self.coverEntrance.scale(at: self.entranceProgress) }
+
+    private var coverEntranceOffset: CGSize { self.coverEntrance.offset(at: self.entranceProgress) }
+
+    /// Where the bar's thumbnail is, in the window coordinates both frames are measured in.
+    private var coverOrigin: CGRect { FullscreenCoverOrigin.playerBarArtworkFrame }
+
+    /// The opening move settles rather than bounces: the cover is arriving at a place, not being thrown
+    /// at it. The rest of the player follows 70 ms later, which is what makes the cover read as arriving
+    /// first rather than everything fading in together.
+    private static let entranceCurve = Animation.spring(response: 0.42, dampingFraction: 0.86)
+    private static let chromeCurve = Animation.easeOut(duration: 0.25)
+    /// The backdrop's fade. Short, and a fade: the panel is already where it belongs.
+    private static let backdropCurve = Animation.easeOut(duration: 0.24)
+    /// The way back: it settles rather than bounces, because the cover is landing on the bar's thumbnail
+    /// and a bounce would read as a miss.
+    private static let exitCurve = Animation.easeInOut(duration: 0.28)
     private var fullscreenCloseButton: some View {
         Button { self.closeFullscreenNowPlaying(route: .closeButton) } label: {
             Image(systemName: "arrow.down.right.and.arrow.up.left")
@@ -577,6 +879,10 @@ struct FullscreenNowPlayingView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .opacity(self.chromeProgress)
+        // The lyrics come up from the bottom edge as they fade in, which is what makes the rest of the
+        // player arrive behind the cover instead of being there already.
+        .offset(y: 28 * (1 - self.chromeProgress))
     }
 
     private var lyricsFadeMask: some View { LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: 0.92), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
@@ -684,6 +990,15 @@ struct FullscreenNowPlayingView: View {
         MainThreadStallReporter.shared.note("the fullscreen player is being presented")
         self.scheduleClaimHostWindow()
         self.installKeyMonitorIfNeeded()
+        self.presentationStartedAt = Date()
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            // Up in one frame: the cover starts its move from here, and a fade-in would show it twice.
+            self.isVisible = true
+        }
+        self.beginEntrance()
+        self.fadeInBackdrop()
         self.updateLyricsPolling(for: self.syncedLyricsService.currentLyrics)
         self.startLyricsLoad(for: self.playerService.currentTrack?.videoId)
     }
@@ -734,6 +1049,7 @@ struct FullscreenNowPlayingView: View {
     @MainActor
     private func endPresentation() {
         DiagnosticsLogger.ui.notice("Fullscreen now playing presentation ended")
+        self.presentationStartedAt = nil
         MainThreadStallReporter.shared.note("the fullscreen presentation ended")
         // How long the reader's exit actually took, end to end: the number that turns "leaving sometimes
         // takes really long" into something a log can be read against.
@@ -746,6 +1062,7 @@ struct FullscreenNowPlayingView: View {
         }
         self.loadTask?.cancel()
         self.loadTask = nil
+        self.beginExit()
         self.removeKeyMonitor()
         // The poll is *reconciled* here, not merely stopped. It is what reports playback time
         // (`PlayerService.currentTimeMs`), so stopping it while a lyrics sheet is still on screen freezes
@@ -801,6 +1118,9 @@ struct FullscreenNowPlayingView: View {
     /// The window the player is drawn in: the app's main window, found the way the rest of the app
     /// finds it, with the key window as the fallback for a presentation that happens before the shell
     /// is installed.
+    ///
+    /// The player is a view in that window's theme frame (ADR-0072), so the window the keys arrive at
+    /// and the window the player is drawn in are the same one.
     @MainActor
     static func fullscreenHostWindow() -> NSWindow? {
         NSApplication.shared.windows.first { $0.frameAutosaveName == AppDelegate.mainWindowAutosaveName }
@@ -870,6 +1190,64 @@ struct FullscreenNowPlayingView: View {
         }
     }
 
+}
+
+// MARK: - FullscreenCoverOrigin
+
+/// Where the player bar's thumbnail sits, for the fullscreen player's opening move.
+///
+/// The bar writes it (`PlayerBar`), the player reads it (`FullscreenNowPlayingView`). A shared box
+/// rather than a preference because the player is an overlay over the window's content, not a child of
+/// the bar: a preference travels up from the bar and would never reach it. Both frames are read in
+/// `.global`, which on macOS is the window's own coordinate space, so the two are comparable.
+@MainActor
+enum FullscreenCoverOrigin {
+    /// The bar's 36pt thumbnail, in window coordinates. `.zero` until the bar has been laid out.
+    static var playerBarArtworkFrame: CGRect = .zero
+}
+
+// MARK: - FullscreenCoverEntrance
+
+/// The opening move's arithmetic: the cover starts at the player bar's thumbnail and lands at the frame
+/// it rests in.
+///
+/// Both frames are in window coordinates, so the two are comparable. A scale and an offset are what the
+/// move needs rather than a frame of its own: the cover is laid out at rest from the first frame and only
+/// drawn smaller and closer to the bar, which keeps the artwork, its shadow and its canvas from
+/// re-laying out while they move.
+struct FullscreenCoverEntrance: Equatable {
+    /// The cover's resting frame, in window coordinates.
+    var restFrame: CGRect
+    /// The bar's thumbnail, in window coordinates.
+    var originFrame: CGRect
+    /// The scale the resting cover is drawn at — the paused dip. The flying cover lands on what it
+    /// replaces, not on the layout frame.
+    var restScale: CGFloat = 1
+
+    /// Whether both frames have been measured. Before that the cover is drawn where it rests.
+    var isMeasurable: Bool {
+        self.originFrame.width > 1 && self.originFrame.height > 1
+            && self.restFrame.width > 1 && self.restFrame.height > 1
+    }
+
+    /// Scale of the resting card, so at 0 it is exactly the bar's thumbnail and at 1 it is drawn at rest.
+    func scale(at progress: CGFloat) -> CGFloat {
+        guard self.isMeasurable else { return 1 }
+        let drawnRest = self.restFrame.width * self.restScale
+        let start = self.originFrame.width / drawnRest
+        return start + (1 - start) * progress
+    }
+
+    /// How far the card still sits from its resting centre: the gap to the bar's thumbnail, shrinking to
+    /// nothing as the move lands.
+    func offset(at progress: CGFloat) -> CGSize {
+        guard self.isMeasurable else { return .zero }
+        let remaining = 1 - progress
+        return CGSize(
+            width: (self.originFrame.midX - self.restFrame.midX) * remaining,
+            height: (self.originFrame.midY - self.restFrame.midY) * remaining
+        )
+    }
 }
 
 // MARK: - FullscreenArtworkGeometry

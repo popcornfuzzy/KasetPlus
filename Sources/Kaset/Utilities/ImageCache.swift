@@ -91,6 +91,14 @@ actor ImageCache {
     /// Dispatch source for memory pressure monitoring.
     nonisolated(unsafe) private static var memoryPressureSource: DispatchSourceMemoryPressure?
 
+    #if DEBUG
+        /// Puts an image in the memory cache, so the offscreen harness can draw a surface that would
+        /// otherwise need the network (see `KasetHarness`). Debug builds only.
+        nonisolated func storeForHarness(_ image: NSImage, for url: URL) {
+            self.memoryCache.setObject(image, forKey: url as NSURL)
+        }
+    #endif
+
     /// Fetches an image from cache or network.
     /// - Parameters:
     ///   - url: The URL of the image to fetch.

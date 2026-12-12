@@ -450,6 +450,11 @@ struct PlayerBar: View {
             }
             .frame(width: 36, height: 36)
             .clipShape(RoundedRectangle(cornerRadius: 4))
+            // The fullscreen player's cover grows out of this thumbnail, so its frame is recorded here in
+            // window coordinates — the same space the player measures its own cover in.
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                FullscreenCoverOrigin.playerBarArtworkFrame = frame
+            }
 
             // Track info
             if let track = playerService.currentTrack {
@@ -854,9 +859,11 @@ struct PlayerBar: View {
                 DiagnosticsLogger.player.debug(
                     "Fullscreen button clicked, toggling showFullscreenNowPlaying from \(self.playerService.showFullscreenNowPlaying)"
                 )
-                withAnimation(AppAnimation.standard) {
-                    player.showFullscreenNowPlaying.toggle()
-                }
+                // Written **without** an animation, like every other route into the player (the key, the
+                // menu, the player's own close). The move is the player's own: its cover and its chrome
+                // animate from its local state. An animated write made the window animate the change as
+                // well, which moved the titlebar row and the three window buttons with it (ADR-0072).
+                player.showFullscreenNowPlaying.toggle()
             } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 15, weight: .medium))

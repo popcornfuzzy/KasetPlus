@@ -161,6 +161,14 @@ struct WindowShell: NSViewControllerRepresentable {
     /// content SwiftUI's window controller would answer by replacing the window's toolbar.
     let windowTitle: String
 
+    /// The fullscreen player, hosted in the window's theme frame (see `PlayerOverlayHost` and ADR-0072).
+    /// Defaulted for the harnesses that build the shell without it.
+    var playerOverlay: AnyView = AnyView(EmptyView())
+
+    /// Whether the player is presented: what lets it take clicks while it is up, and nothing while it is
+    /// not. The view is mounted either way and shows itself from its own presentation state.
+    var playerPresented: Bool = false
+
     func makeNSViewController(context _: Context) -> WindowShellController {
         let controller = WindowShellController()
         controller.apply(
@@ -171,8 +179,10 @@ struct WindowShell: NSViewControllerRepresentable {
             layout: self.layout,
             state: WindowShellState(
                 showsInspector: self.showsInspector,
-                seedInspectorWidth: self.seedInspectorWidth
+                seedInspectorWidth: self.seedInspectorWidth,
+                playerPresented: self.playerPresented
             ),
+            playerOverlay: self.playerOverlay,
             toolbar: self.toolbar,
             windowTitle: self.windowTitle,
             onInspectorCollapsedChange: self.onInspectorCollapsedChange
@@ -189,8 +199,10 @@ struct WindowShell: NSViewControllerRepresentable {
             layout: self.layout,
             state: WindowShellState(
                 showsInspector: self.showsInspector,
-                seedInspectorWidth: self.seedInspectorWidth
+                seedInspectorWidth: self.seedInspectorWidth,
+                playerPresented: self.playerPresented
             ),
+            playerOverlay: self.playerOverlay,
             toolbar: self.toolbar,
             windowTitle: self.windowTitle,
             onInspectorCollapsedChange: self.onInspectorCollapsedChange
@@ -205,6 +217,9 @@ struct WindowShell: NSViewControllerRepresentable {
 struct WindowShellState: Equatable {
     var showsInspector: Bool
     var seedInspectorWidth: CGFloat
+    /// Whether the fullscreen player is presented. Part of the state so a change of it is an input like
+    /// any other rather than an update the shell has to derive.
+    var playerPresented: Bool = false
 }
 
 // MARK: - ShellPane
@@ -233,6 +248,37 @@ struct ShellPane<Content: View>: View {
             self.content(proxy.size, proxy.safeAreaInsets.top)
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
         }
+    }
+}
+
+// MARK: - PlayerOverlayHost
+
+/// The fullscreen player's view, in the theme frame of the app's window.
+///
+/// It sits **below the titlebar and above everything else the window draws**: the panes, the player bar,
+/// the bar's own surface. So the player's area is the song's art, the app's background cannot show through
+/// it, and the titlebar's three buttons and the toolbar's items are above it and keep their clicks. No alpha
+/// or visibility trick is needed on the toolbar for that, and none is done.
+///
+/// It refuses clicks until the player is presented, so a window with no player in front of it behaves
+/// exactly as it did before the host existed.
+@available(macOS 26.0, *)
+@MainActor
+final class PlayerOverlayHost: NSHostingView<AnyView> {
+    /// Whether the player is on. When it is not, every click goes to the window's own views.
+    var presented = false
+
+    required init(rootView: AnyView) {
+        super.init(rootView: rootView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        self.presented ? super.hitTest(point) : nil
     }
 }
 
@@ -324,6 +370,17 @@ final class WindowShellController: NSSplitViewController {
     private let toolbarController = WindowToolbarController()
     /// The bar's surface, which AppKit draws only in fullscreen (see `WindowBarBackdropView`).
     private let barBackdrop = WindowBarBackdropController()
+
+    /// The fullscreen player's host: one view in the window's theme frame, installed once (see
+    /// ``PlayerOverlayHost`` and ADR-0072).
+    private let playerHost = PlayerOverlayHost(rootView: AnyView(EmptyView()))
+    /// Whether the player's own root has been given to the host. It is given **once**: replacing it from a
+    /// layout pass crashed the app inside observation tracking (ADR-0072).
+    private var hasInstalledPlayerRoot = false
+    private weak var playerHostWindow: NSWindow?
+    /// The player's own root, held until a window exists to adopt it.
+    private var playerOverlay = AnyView(EmptyView())
+    private var playerPresented = false
 
     private let logger = DiagnosticsLogger.ui
 
@@ -446,6 +503,7 @@ final class WindowShellController: NSSplitViewController {
         if let window = self.view.window {
             self.barBackdrop.install(in: window, contentPane: self.contentController.view)
         }
+        self.installPlayerOverlayIfNeeded()
     }
 
     override func viewDidAppear() {
@@ -454,6 +512,7 @@ final class WindowShellController: NSSplitViewController {
         if let window = self.view.window {
             self.barBackdrop.install(in: window, contentPane: self.contentController.view)
         }
+        self.installPlayerOverlayIfNeeded()
     }
 
     override func viewDidDisappear() {
@@ -461,6 +520,89 @@ final class WindowShellController: NSSplitViewController {
         self.pendingTitleSlotRepair?.cancel()
         self.pendingTitleSlotRepair = nil
         self.barBackdrop.remove()
+        self.playerHost.removeFromSuperview()
+        self.playerHostWindow = nil
+    }
+
+    // MARK: - The fullscreen player
+
+    /// Puts the player in the window and keeps it there. Idempotent: called from every layout pass.
+    private func installPlayerOverlayIfNeeded() {
+        guard let window = self.view.window, let themeFrame = window.contentView?.superview else { return }
+        if self.playerHostWindow !== window || self.playerHost.superview !== themeFrame {
+            self.adoptPlayerOverlay(in: window, themeFrame: themeFrame)
+        }
+        self.playerHost.frame = themeFrame.bounds
+        self.playerHost.presented = self.playerPresented
+        self.raisePlayerOverlayAboveBarSurface(in: themeFrame, window: window)
+        self.applyPlayerToolbarVisibility(in: themeFrame)
+    }
+
+    /// Takes the window's bar off the player without touching the window.
+    ///
+    /// The bar's **view** is hidden, not the toolbar. Hiding the toolbar changes the titlebar's height and
+    /// moves the three window buttons with it (measured: the row goes from 1280×52 to nothing). Hiding the
+    /// view leaves the row and the buttons exactly where they are, and the row draws nothing over the
+    /// player. Measured in the probe: the toolbar row, the three buttons, the split view and the page's
+    /// scroll position are identical with the view hidden.
+    private func applyPlayerToolbarVisibility(in themeFrame: NSView) {
+        guard let toolbarView = Self.toolbarView(in: themeFrame) else { return }
+        guard toolbarView.isHidden != self.playerPresented else { return }
+        toolbarView.isHidden = self.playerPresented
+        let message = "Fullscreen player: toolbar view hidden=\(self.playerPresented)"
+        DiagnosticsLogger.ui.notice("\(message, privacy: .public)")
+    }
+
+    /// The toolbar's own view, wherever AppKit put it in the theme frame.
+    private static func toolbarView(in root: NSView) -> NSView? {
+        var pending = [root]
+        while let view = pending.popLast() {
+            if String(describing: type(of: view)).contains("ToolbarView") { return view }
+            pending.append(contentsOf: view.subviews)
+        }
+        return nil
+    }
+
+    /// Adopts the window's theme frame. The host is added last below the titlebar, so it covers the panes,
+    /// the player bar and the app's bar surface, and never the traffic lights or the toolbar.
+    private func adoptPlayerOverlay(in window: NSWindow, themeFrame: NSView) {
+        self.playerHostWindow = window
+        if !self.hasInstalledPlayerRoot {
+            self.playerHost.rootView = self.playerOverlay
+            self.hasInstalledPlayerRoot = true
+        }
+        self.playerHost.sizingOptions = []
+        self.playerHost.autoresizingMask = [.width, .height]
+        self.playerHost.frame = themeFrame.bounds
+        self.insertPlayerOverlay(in: themeFrame, window: window)
+        let message = "Fullscreen player host installed: \(Int(themeFrame.bounds.width))x"
+            + "\(Int(themeFrame.bounds.height))"
+        DiagnosticsLogger.ui.notice("\(message, privacy: .public)")
+    }
+
+    /// The titlebar's own container, found by its name: it is the one view the player must stay below,
+    /// because the three window buttons and the toolbar's items are its subviews.
+    private static func isTitlebarContainer(_ view: NSView) -> Bool {
+        String(describing: type(of: view)).contains("Titlebar")
+    }
+
+    private func insertPlayerOverlay(in themeFrame: NSView, window: NSWindow) {
+        if let titlebar = themeFrame.subviews.first(where: Self.isTitlebarContainer) {
+            themeFrame.addSubview(self.playerHost, positioned: .below, relativeTo: titlebar)
+        } else {
+            themeFrame.addSubview(self.playerHost, positioned: .above, relativeTo: window.contentView)
+        }
+    }
+
+    /// The bar's surface is installed by the layout pass too, and one added after the player would draw the
+    /// page's blur over the player's top band. The player goes back above it.
+    private func raisePlayerOverlayAboveBarSurface(in themeFrame: NSView, window: NSWindow) {
+        guard let surface = themeFrame.subviews.first(where: { $0 is WindowBarBackdropView }),
+              let hostIndex = themeFrame.subviews.firstIndex(of: self.playerHost),
+              let surfaceIndex = themeFrame.subviews.firstIndex(of: surface),
+              surfaceIndex > hostIndex
+        else { return }
+        self.insertPlayerOverlay(in: themeFrame, window: window)
     }
 
     // MARK: - Inputs
@@ -474,6 +616,8 @@ final class WindowShellController: NSSplitViewController {
         inspector: AnyView,
         layout: WindowShellLayout,
         state: WindowShellState,
+        // Defaulted for the harnesses that never present the player.
+        playerOverlay: AnyView = AnyView(EmptyView()),
         toolbar: WindowToolbarItems,
         windowTitle: String,
         onInspectorCollapsedChange: @escaping (Bool) -> Void
@@ -486,6 +630,10 @@ final class WindowShellController: NSSplitViewController {
 
         self.onInspectorCollapsedChange = onInspectorCollapsedChange
         self.toolbarItems = toolbar
+        // The player's root is kept rather than installed here: the host has one root for the window's life.
+        self.playerOverlay = playerOverlay
+        self.playerPresented = state.playerPresented
+        self.installPlayerOverlayIfNeeded()
         // The title yields the page region's leading slot to the back control, so its visibility is
         // decided *before* the toolbar's items are: swapping the items first left one frame in which
         // the new back control was laid out after the still-visible title — the control flashing over

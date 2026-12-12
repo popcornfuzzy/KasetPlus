@@ -59,6 +59,14 @@ enum KasetProbe {
             harness.open(route)
             self.emit(harness.state())
 
+        case "player":
+            // The fullscreen player, opened and closed offscreen: every stage is a PNG, every layout claim
+            // is a pair of numbers. Exits non-zero when a check fails.
+            guard let directory = rest.first else { return 2 }
+            let report = try harness.playerReport(into: URL(fileURLWithPath: directory))
+            self.emit(report)
+            return (report["passed"] as? Bool) == true ? 0 : 1
+
         case "render":
             guard let path = rest.first else { return 2 }
             // A launched app loads Home a moment after it mounts; rendering before that draws skeletons.
@@ -109,6 +117,7 @@ enum KasetProbe {
       state                          what the window is showing
       open <route>                   home|explore|library|search|radios|moods|newReleases|podcasts|likedMusic
       render <path.png> [width]      draw the window to a PNG offscreen
+      player <directory>             open and close the fullscreen player, draw it, report the layout
       scenario feed|draws            run a check and exit non-zero when it fails
     """
 }
