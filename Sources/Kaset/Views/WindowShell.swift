@@ -520,8 +520,11 @@ final class WindowShellController: NSSplitViewController {
         self.pendingTitleSlotRepair?.cancel()
         self.pendingTitleSlotRepair = nil
         self.barBackdrop.remove()
-        self.playerHost.removeFromSuperview()
-        self.playerHostWindow = nil
+        // The player's host stays in the theme frame. Closing the window only hides it
+        // (`AppDelegate.windowShouldClose` orders it out), and taking the player out here tore the
+        // presentation down and put it back on the hidden window's next layout — whose appear took the
+        // window, so the window the reader had just closed ordered itself back in (ADR-0073). A window
+        // that is hidden is not a player that has been left; it is the same presentation, off screen.
     }
 
     // MARK: - The fullscreen player

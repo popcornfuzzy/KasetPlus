@@ -619,6 +619,12 @@ User closes window (⌘W or red button)
 └─────────────────────────────────────────────────┘
 ```
 
+The fullscreen player is a view in that window ([ADR-0072](adr/0072-fullscreen-player-in-the-window.md)),
+so a window that is hidden is still the player's window: the player's host stays in the theme frame and the
+presentation is left as it was. Taking it out on the close put it back on the hidden window's next layout,
+and the appear that followed ordered the window the reader had just closed back in
+([ADR-0073](adr/0073-a-hidden-window-is-still-the-players-window.md)).
+
 ## Error Handling
 
 ### YTMusicError

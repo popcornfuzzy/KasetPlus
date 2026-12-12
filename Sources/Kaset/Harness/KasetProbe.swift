@@ -67,6 +67,14 @@ enum KasetProbe {
             self.emit(report)
             return (report["passed"] as? Bool) == true ? 0 : 1
 
+        case "close":
+            // The red button with the player up: the window must stay closed, and the player must still be
+            // there when the reader brings the window back.
+            guard let directory = rest.first else { return 2 }
+            let report = try harness.closeReport(into: URL(fileURLWithPath: directory))
+            self.emit(report)
+            return (report["passed"] as? Bool) == true ? 0 : 1
+
         case "render":
             guard let path = rest.first else { return 2 }
             // A launched app loads Home a moment after it mounts; rendering before that draws skeletons.
