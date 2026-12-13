@@ -495,11 +495,12 @@ final class KasetHarness {
     }
 
     private static func dict(_ rect: CGRect) -> [String: Double] {
-        [
-            "x": (rect.minX * 10).rounded() / 10,
-            "y": (rect.minY * 10).rounded() / 10,
-            "width": (rect.width * 10).rounded() / 10,
-            "height": (rect.height * 10).rounded() / 10,
+        func tenths(_ length: CGFloat) -> Double { (Double(length) * 10).rounded() / 10 }
+        return [
+            "x": tenths(rect.minX),
+            "y": tenths(rect.minY),
+            "width": tenths(rect.width),
+            "height": tenths(rect.height),
         ]
     }
 
