@@ -3,6 +3,16 @@
     <channel>
         <title>Kaset</title>
         <item>
+            <title>0.9.4</title>
+            <pubDate>Sun, 13 Dec 2026 12:46:35 +0000</pubDate>
+            <link>https://github.com/popcornfuzzy/KasetPlus/releases</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/popcornfuzzy/KasetPlus/releases/tag/v0.9.4</sparkle:fullReleaseNotesLink>
+            <sparkle:version>33</sparkle:version>
+            <sparkle:shortVersionString>0.9.4</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/popcornfuzzy/KasetPlus/releases/download/v0.9.4/kaset-v0.9.4.dmg" length="13677389" type="application/octet-stream" sparkle:edSignature="TgpI+jXu00sdcBUqRPkwlYLqr59xjWEO46zDUGi1P9SrqoOc7ZU/C0lcDz5w/JCS6WJ8Yk8K6vge33wjkeJvBA=="/>
+        </item>
+        <item>
             <title>0.9.3</title>
             <pubDate>Sun, 22 Nov 2026 15:23:30 +0000</pubDate>
             <link>https://github.com/popcornfuzzy/KasetPlus/releases</link>
