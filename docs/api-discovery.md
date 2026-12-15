@@ -1012,12 +1012,57 @@ These endpoints exist but return HTTP 400 without proper parameters:
 
 | Endpoint | Type | Auth | Status | Notes |
 |----------|------|------|--------|-------|
-| `comment/create_comment` | Action | 🔐 | 400 | Needs `videoId`, `commentText` |
-| `comment/perform_comment_action` | Action | 🔐 | 400 | Needs action params |
+| `comment/create_comment` | Action | 🔐 | 400 | Needs `createCommentParams` and `commentText` |
+| `comment/create_comment_reply` | Action | 🔐 | 400 | Needs `createReplyParams` and `commentText` |
+| `comment/perform_comment_action` | Action | 🔐 | 400 | Needs the toolbar's opaque `action` |
 | `share/get_share_panel` | Action | 🌐 | 400 | Needs `videoId` |
 | `get_transcript` | Action | 🌐 | 400 | Needs `videoId`, `params` |
 | `live_chat/send_message` | Action | 🔐 | 400 | Needs chat params |
 | `notification/get_unseen_count` | Action | 🔐 | 400 | Needs user context |
+
+### Comments and GIFs
+
+Comments are read and written on `music.youtube.com` with the `WEB` client. `WEB_REMIX` returns no
+comment section. The watch page's `next` names the comment section's token; that token opens the
+page with the header, the sort orders and the comment box.
+
+| Request | Body | Notes |
+|---------|------|-------|
+| `next` | `{"videoId": "…"}` | Watch page; its comment section names a continuation token |
+| `next` | `{"continuation": "…"}` | A comment page, a sort order or a thread's replies |
+| `comment/perform_comment_action` | `{"actions": ["…"]}` | The toolbar's like, unlike, dislike or undislike token |
+| `comment/create_comment` | `{"createCommentParams": "…", "commentText": "…"}` | Text only; the app does not post GIFs |
+| `comment/create_comment_reply` | `{"createReplyParams": "…", "commentText": "…"}` | Text only; the reply dialog's own parameters |
+
+A comment's attachment is a surface entity, not text:
+
+```text
+frameworkUpdates.entityBatchUpdate.mutations[].payload.commentSurfaceEntityPayload
+  .imageAttachmentViewModel.commentImageAttachmentViewModel
+    .width, .height, .imageFormatHint, .externalImageId
+    .image.sources[].url
+```
+
+The toolbar commands are a separate entity, keyed by the comment view model's `toolbarSurfaceKey`:
+
+```text
+engagementToolbarSurfaceEntityPayload
+  .likeCommand.innertubeCommand.performCommentActionEndpoint.action
+  .unlikeCommand.innertubeCommand.performCommentActionEndpoint.action
+  .dislikeCommand.innertubeCommand.performCommentActionEndpoint.action
+  .undislikeCommand.innertubeCommand.performCommentActionEndpoint.action
+  .replyCommand.innertubeCommand.createCommentReplyDialogEndpoint.dialog
+    .commentReplyDialogRenderer.replyButton.buttonRenderer.serviceEndpoint
+    .createCommentReplyEndpoint.createReplyParams
+```
+
+The comment box's parameters sit on the submit button:
+
+```text
+commentsHeaderRenderer.createRenderer.commentSimpleboxRenderer
+  .submitButton.buttonRenderer.serviceEndpoint
+  .createCommentEndpoint.createCommentParams
+```
 
 ### Endpoints Requiring Authentication
 

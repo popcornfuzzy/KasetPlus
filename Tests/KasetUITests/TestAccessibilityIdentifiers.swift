@@ -81,6 +81,12 @@ enum TestAccessibilityID {
         /// The comments card under Up Next, and the conversation it opens.
         static let commentsSection = "nowPlayingSidebar.commentsSection"
         static let commentsPage = "nowPlayingSidebar.commentsPage"
+        /// The comment box and the controls on a comment.
+        static let commentsComposer = "nowPlayingSidebar.commentsComposer"
+        static let commentsComposerField = "nowPlayingSidebar.commentsComposerField"
+        static let commentsComposerPost = "nowPlayingSidebar.commentsComposerPost"
+        static let commentsLikeButton = "nowPlayingSidebar.commentsLikeButton"
+        static let commentsReplyButton = "nowPlayingSidebar.commentsReplyButton"
         /// The refresh control in the expanded lyric sheet's footer (its own bottom-trailing corner).
         static let lyricsRefreshButton = "nowPlayingSidebar.lyricsRefresh"
         /// The community vote controls in the lyric sheet's footer.

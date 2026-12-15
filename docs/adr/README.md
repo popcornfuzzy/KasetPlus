@@ -104,3 +104,4 @@ What becomes easier or more difficult because of this change?
 | [0072](0072-fullscreen-player-in-the-window.md) | The Fullscreen Player Is a View in the Window, Under Its Titlebar | Accepted |
 | [0073](0073-a-hidden-window-is-still-the-players-window.md) | A Hidden Window Is Still the Player's Window | Accepted |
 | [0074](0074-the-podcast-player-takes-the-bar-off.md) | The Podcast Player Takes the Bar Off by the Music Player's Rule | Accepted |
+| [0075](0075-comment-writes-and-gifs.md) | Comment Writes and Read-Only GIFs Stay on the Music Host | Accepted |

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // MARK: - NowPlayingSidebarCommentsCard
@@ -77,7 +78,7 @@ struct NowPlayingSidebarCommentsCard: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                Text(comment.text)
+                Text(self.previewText(for: comment))
                     .font(.system(size: 12))
                     .foregroundStyle(.tertiary)
                     .lineLimit(2)
@@ -89,6 +90,13 @@ struct NowPlayingSidebarCommentsCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(String(localized: "Top comment from \(comment.authorName)"))
     }
+
+    /// The card's one-line excerpt: the words, or what the attachment is when there are none.
+    private func previewText(for comment: VideoComment) -> String {
+        if !comment.text.isEmpty { return comment.text }
+        guard let attachment = comment.attachment else { return "" }
+        return attachment.isGIF ? String(localized: "GIF") : String(localized: "Image attached to the comment")
+    }
 }
 
 // MARK: - NowPlayingSidebarCommentsPage
@@ -96,7 +104,8 @@ struct NowPlayingSidebarCommentsCard: View {
 /// The comments page: the conversation for the track that is playing, in the column it was opened in.
 ///
 /// Its name and its back control are the window toolbar's, like the column's other pages, so the page
-/// starts at the top of the column with the count and the order it is read in.
+/// starts at the top of the column with the count and the order it is read in. The comment box stays
+/// at the bottom.
 @available(macOS 26.0, *)
 struct NowPlayingSidebarCommentsPage: View {
     @Environment(CommentsService.self) private var commentsService
@@ -111,7 +120,31 @@ struct NowPlayingSidebarCommentsPage: View {
                 Divider().opacity(0.25)
             }
 
+            if let error = self.commentsService.errorMessage, !self.commentsService.comments.isEmpty {
+                Text(error)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, NowPlayingSidebarLayout.padding)
+                    .padding(.vertical, 4)
+            }
+
             self.content
+
+            if self.showsComposer {
+                Divider().opacity(0.25)
+                CommentComposerView(
+                    placeholder: String(localized: "Add a comment…"),
+                    submitTitle: String(localized: "Comment"),
+                    errorMessage: self.commentsService.postingError,
+                    isSubmitting: self.commentsService.isPosting,
+                    onSubmit: { text in
+                        await self.commentsService.postComment(text: text)
+                    }
+                )
+                .id(self.videoId)
+                .padding(.horizontal, NowPlayingSidebarLayout.padding)
+                .padding(.vertical, 8)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task(id: self.videoId) {
@@ -128,6 +161,13 @@ struct NowPlayingSidebarCommentsPage: View {
             || self.commentsService.availableSorts.count > 1
         else { return false }
         return true
+    }
+
+    /// Whether the page offers a box the viewer can write in.
+    private var showsComposer: Bool {
+        self.videoId != nil
+            && !self.commentsService.commentsAreTurnedOff
+            && self.commentsService.canPostComment
     }
 
     // MARK: - Header
@@ -293,23 +333,53 @@ private struct CommentSortChip: ViewModifier {
 
 // MARK: - NowPlayingSidebarCommentRow
 
-/// One comment: the author's face and name, the age in the page's own words, the text, and the two
-/// counts that say what can be done with it.
+/// One comment: the author's face and name, the age in the page's own words, the text, any image or
+/// GIF, and the things that can be done with it.
 ///
 /// Replies are part of the same row rather than a separate surface: a thread opened here grows where it
 /// was read, indented behind a rule, so the conversation keeps its shape.
 @available(macOS 26.0, *)
 struct NowPlayingSidebarCommentRow: View {
+    @Environment(CommentsService.self) private var commentsService
     let comment: VideoComment
     var isLoadingReplies = false
     var onShowReplies: (() -> Void)?
 
     /// Whether the replies on hand are on screen. A thread opens by its own button and closes by it.
     @State private var showsReplies = false
+    /// Whether the reply box is open under this comment.
+    @State private var isReplying = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             self.body(for: self.comment, isReply: false)
+
+            if self.isReplying {
+                CommentComposerView(
+                    placeholder: String(localized: "Add a reply…"),
+                    submitTitle: String(localized: "Reply"),
+                    errorMessage: self.commentsService.replyError,
+                    isSubmitting: self.commentsService.replyingTo == self.comment.id,
+                    onCancel: {
+                        withAnimation(AppAnimation.standard) { self.isReplying = false }
+                    },
+                    onSubmit: { text in
+                        let posted = await self.commentsService.reply(
+                            to: self.comment.id,
+                            text: text
+                        )
+                        if posted {
+                            withAnimation(AppAnimation.standard) {
+                                self.isReplying = false
+                                self.showsReplies = true
+                            }
+                        }
+                        return posted
+                    }
+                )
+                .padding(.leading, 38)
+                .padding(.top, 6)
+            }
 
             if self.showsReplies, !self.comment.replies.isEmpty {
                 self.replies
@@ -332,24 +402,35 @@ struct NowPlayingSidebarCommentRow: View {
             )
 
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(comment.authorName)
-                        .font(.system(size: isReply ? 11 : 12, weight: .semibold))
-                        .lineLimit(1)
-
-                    if !comment.publishedTime.isEmpty {
-                        Text(comment.publishedTime)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(comment.authorName)
+                            .font(.system(size: isReply ? 11 : 12, weight: .semibold))
                             .lineLimit(1)
+
+                        if !comment.publishedTime.isEmpty {
+                            Text(comment.publishedTime)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    if !comment.text.isEmpty {
+                        Text(comment.text)
+                            .font(.system(size: isReply ? 12 : 13))
+                            .lineSpacing(2)
+                            .foregroundStyle(.primary.opacity(0.92))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(self.accessibilityLabel(for: comment))
 
-                Text(comment.text)
-                    .font(.system(size: isReply ? 12 : 13))
-                    .lineSpacing(2)
-                    .foregroundStyle(.primary.opacity(0.92))
-                    .fixedSize(horizontal: false, vertical: true)
+                if let attachment = comment.attachment {
+                    CommentAttachmentView(attachment: attachment)
+                        .padding(.top, 2)
+                }
 
                 if !isReply {
                     self.actions(for: comment)
@@ -358,14 +439,31 @@ struct NowPlayingSidebarCommentRow: View {
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(self.accessibilityLabel(for: comment))
     }
 
-    /// Likes on one side, the replies on the other: the two things a comment can be asked for.
+    /// The like, the reply and the replies: the things a comment can be asked for.
     private func actions(for comment: VideoComment) -> some View {
         HStack(spacing: 12) {
-            if let likes = comment.likeCount, likes != "0", !likes.isEmpty {
+            if comment.actions.canLike {
+                Button {
+                    HapticService.toggle()
+                    Task { await self.commentsService.toggleLike(commentId: comment.id) }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: comment.rating == .like ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        if let likes = comment.displayLikeCount, likes != "0", !likes.isEmpty {
+                            Text(likes)
+                        }
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(comment.rating == .like ? .primary : .tertiary)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help(comment.rating == .like ? String(localized: "Unlike") : String(localized: "Like"))
+                .accessibilityLabel(comment.rating == .like ? String(localized: "Unlike") : String(localized: "Like"))
+                .accessibilityIdentifier(AccessibilityID.NowPlayingSidebar.commentsLikeButton)
+            } else if let likes = comment.likeCount, likes != "0", !likes.isEmpty {
                 HStack(spacing: 3) {
                     Image(systemName: "hand.thumbsup")
                     Text(likes)
@@ -373,6 +471,21 @@ struct NowPlayingSidebarCommentRow: View {
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
                 .accessibilityLabel(String(localized: "\(likes) likes"))
+            }
+
+            if comment.actions.canReply {
+                Button {
+                    HapticService.toggle()
+                    withAnimation(AppAnimation.standard) { self.isReplying.toggle() }
+                } label: {
+                    Text(String(localized: "Reply"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help(String(localized: "Reply to this comment"))
+                .accessibilityIdentifier(AccessibilityID.NowPlayingSidebar.commentsReplyButton)
             }
 
             if comment.hasReplies {
@@ -458,11 +571,214 @@ struct NowPlayingSidebarCommentRow: View {
     }
 
     private func accessibilityLabel(for comment: VideoComment) -> String {
-        [
-            comment.authorName,
-            comment.publishedTime,
-            comment.text,
-        ].filter { !$0.isEmpty }.joined(separator: ". ")
+        [comment.authorName, comment.publishedTime, comment.text]
+            .filter { !$0.isEmpty }
+            .joined(separator: ". ")
+    }
+}
+
+// MARK: - CommentComposerView
+
+/// The box a comment or a reply is written in: the text and the icon button that posts it. The page
+/// draws it at the bottom of the conversation; a row draws it under the comment it answers.
+@available(macOS 26.0, *)
+struct CommentComposerView: View {
+    let placeholder: String
+    let submitTitle: String
+    var errorMessage: String?
+    var isSubmitting = false
+    var onCancel: (() -> Void)?
+    let onSubmit: @MainActor (String) async -> Bool
+
+    @State private var text = ""
+    @FocusState private var isFocused: Bool
+
+    /// The glass container's corner radius.
+    private static let containerRadius = NowPlayingSidebarLayout.cardCornerRadius
+    /// The gap between the glass edge and the send button, top and bottom.
+    private static let sendButtonPadding: CGFloat = 8
+    /// The send button follows the glass corner: the outer radius minus the padding.
+    private static let sendButtonRadius = Self.containerRadius - Self.sendButtonPadding
+
+    private var hasText: Bool {
+        !self.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var canSubmit: Bool {
+        self.hasText && !self.isSubmitting
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                TextField(self.placeholder, text: self.$text)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .focused(self.$isFocused)
+                    .accessibilityIdentifier(AccessibilityID.NowPlayingSidebar.commentsComposerField)
+
+                if let onCancel {
+                    Button(String(localized: "Cancel")) {
+                        onCancel()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                }
+
+                Button {
+                    Task { @MainActor in
+                        let submitted = await self.onSubmit(self.text)
+                        if submitted {
+                            self.text = ""
+                            self.isFocused = false
+                        }
+                    }
+                } label: {
+                    Group {
+                        if self.isSubmitting {
+                            SidebarSpinner(side: 10)
+                        } else {
+                            Image(systemName: "paperplane.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                    }
+                    .frame(width: 26, height: 26)
+                    .foregroundStyle(self.hasText ? Color.white : Color.secondary)
+                    .background(
+                        self.hasText ? PackageResourceLookup.brandAccent : Color.primary.opacity(0.12),
+                        in: .rect(cornerRadius: Self.sendButtonRadius)
+                    )
+                    .contentShape(.rect(cornerRadius: Self.sendButtonRadius))
+                }
+                .buttonStyle(.plain)
+                .disabled(!self.canSubmit)
+                .help(self.submitTitle)
+                .accessibilityLabel(self.submitTitle)
+                .accessibilityIdentifier(AccessibilityID.NowPlayingSidebar.commentsComposerPost)
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, Self.sendButtonPadding)
+            .padding(.vertical, Self.sendButtonPadding)
+            .glassEffect(.regular, in: .rect(cornerRadius: Self.containerRadius))
+
+            if let errorMessage, !errorMessage.isEmpty {
+                Text(errorMessage)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 12)
+            }
+        }
+        .accessibilityIdentifier(AccessibilityID.NowPlayingSidebar.commentsComposer)
+    }
+}
+
+// MARK: - CommentAttachmentView
+
+/// The image or GIF a comment carries, drawn under its text.
+///
+/// A GIF is drawn by `AnimatedImageView`, which decodes its frames and plays them; SwiftUI's
+/// `Image` shows only the first frame. A still image goes through the app's cached loader.
+@available(macOS 26.0, *)
+struct CommentAttachmentView: View {
+    let attachment: CommentAttachment
+
+    var body: some View {
+        Group {
+            if self.attachment.isGIF {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8).fill(.quaternary)
+                    AnimatedImageView(url: self.attachment.url)
+                }
+            } else {
+                CachedAsyncImage(
+                    url: self.attachment.url,
+                    identity: self.attachment.url.absoluteString,
+                    targetSize: CGSize(width: 480, height: 270)
+                ) { image in
+                    image.resizable().aspectRatio(contentMode: .fit)
+                } placeholder: {
+                    RoundedRectangle(cornerRadius: 8).fill(.quaternary)
+                }
+            }
+        }
+        .aspectRatio(self.attachment.aspectRatio, contentMode: .fit)
+        .frame(maxWidth: 320, maxHeight: 220)
+        .clipShape(.rect(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
+        }
+        .accessibilityLabel(
+            self.attachment.isGIF
+                ? String(localized: "GIF attached to the comment")
+                : String(localized: "Image attached to the comment")
+        )
+    }
+}
+
+// MARK: - AnimatedImageView
+
+/// An `NSImageView` that plays the frames of an animated GIF or WebP.
+///
+/// AppKit's `NSImageView.animates` does not play animated WebP, which YouTube sends GIF comments in.
+/// The frames are decoded with ImageIO and shown in turn, so those comments animate too.
+@available(macOS 26.0, *)
+struct AnimatedImageView: NSViewRepresentable {
+    let url: URL
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context _: Context) -> NSImageView {
+        let view = NSImageView()
+        view.imageScaling = .scaleProportionallyUpOrDown
+        view.animates = false
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSImageView, context: Context) {
+        let coordinator = context.coordinator
+        guard coordinator.loadedURL != self.url else { return }
+        coordinator.loadedURL = self.url
+        coordinator.loadTask?.cancel()
+        coordinator.player?.stop()
+
+        let player = AnimatedImagePlayer { [weak nsView] image in
+            guard let nsView else { return }
+            nsView.image = NSImage(
+                cgImage: image,
+                size: NSSize(width: image.width, height: image.height)
+            )
+        }
+        coordinator.player = player
+
+        let url = self.url
+        coordinator.loadTask = Task { [weak player] in
+            guard let data = try? await URLSession.shared.data(from: url).0,
+                  !Task.isCancelled,
+                  let animated = AnimatedImage.decode(data),
+                  let player
+            else { return }
+            player.play(animated)
+        }
+    }
+
+    static func dismantleNSView(_ nsView: NSImageView, coordinator: Coordinator) {
+        coordinator.loadTask?.cancel()
+        coordinator.player?.stop()
+        nsView.image = nil
+    }
+
+    @MainActor
+    final class Coordinator {
+        var loadedURL: URL?
+        var loadTask: Task<Void, Never>?
+        var player: AnimatedImagePlayer?
     }
 }
 

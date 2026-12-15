@@ -19,6 +19,7 @@
 //    transcript <videoId>          - Explore the transcript (caption) flow for a video
 //    chapters <videoId>            - Explore where a video's chapters live in the payloads
 //    comments <videoId>            - Explore where a video's or episode's comments live
+//    music-comments <videoId>      - Explore comments on music.youtube.com with the Music clients
 //    list                          - List all known endpoints
 //    auth                          - Check authentication status
 //    help                          - Show this help message
@@ -1611,7 +1612,8 @@ private func fetchWatchPageTranscriptInfo(videoId: String) async throws -> Watch
 }
 
 /// Performs a POST against an arbitrary `youtubei/v1` host with an explicit client
-/// identity, used to find which client accepts a given request body.
+/// identity, used to find which client accepts a given request body. Authenticated requests use the
+/// Music host's session and origin.
 private func makeHostRequest(
     host: String,
     endpoint: String,
@@ -1619,7 +1621,8 @@ private func makeHostRequest(
     clientName: String,
     clientVersionValue: String,
     key: String,
-    visitorData: String? = nil
+    visitorData: String? = nil,
+    authenticated: Bool = false
 ) async throws -> (data: [String: Any], statusCode: Int) {
     guard let url = URL(string: "\(host)/youtubei/v1/\(endpoint)?key=\(key)&prettyPrint=false") else {
         throw NSError(domain: "APIExplorer", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid URL"])
@@ -1632,8 +1635,14 @@ private func makeHostRequest(
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
         forHTTPHeaderField: "User-Agent"
     )
-    request.setValue(host, forHTTPHeaderField: "Origin")
-    request.setValue("\(host)/", forHTTPHeaderField: "Referer")
+    if authenticated {
+        for (field, value) in buildHeaders(authenticated: true) {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+    } else {
+        request.setValue(host, forHTTPHeaderField: "Origin")
+        request.setValue("\(host)/", forHTTPHeaderField: "Referer")
+    }
     if let visitorData {
         request.setValue(visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")
     }
@@ -2324,6 +2333,134 @@ func textNode(_ value: Any?) -> String? {
     return joinedRunsText(dictionary)
 }
 
+/// Every key under a payload whose name mentions GIFs, stickers or image attachments.
+private func attachmentKeys(in value: Any, path: String = "", depth: Int = 0) -> [String] {
+    guard depth < 12 else { return [] }
+    var found: [String] = []
+    if let dictionary = value as? [String: Any] {
+        for (key, child) in dictionary.sorted(by: { $0.key < $1.key }) {
+            let childPath = path.isEmpty ? key : "\(path).\(key)"
+            let lower = key.lowercased()
+            if lower.contains("gif") || lower.contains("sticker") || lower.contains("attach")
+                || lower.contains("image")
+            {
+                found.append(childPath)
+            }
+            found.append(contentsOf: attachmentKeys(in: child, path: childPath, depth: depth + 1))
+        }
+    } else if let array = value as? [Any] {
+        for (index, child) in array.enumerated() where index < 6 {
+            found.append(contentsOf: attachmentKeys(in: child, path: "\(path)[\(index)]", depth: depth + 1))
+        }
+    }
+    return Array(Set(found)).sorted()
+}
+
+/// Prints the action endpoints a comment payload carries: the composer's submit endpoint, each
+/// comment's toolbar commands, and any GIF or image attachment fields.
+///
+/// Tokens and parameters are never printed, only their key names and presence.
+func printCommentActions(from data: [String: Any], label: String) {
+    print("   ── \(label) actions ──")
+
+    for item in commentItems(in: data) {
+        guard let header = item["commentsHeaderRenderer"] as? [String: Any],
+              let simplebox = (header["createRenderer"] as? [String: Any])?["commentSimpleboxRenderer"] as? [String: Any]
+                else { continue }
+
+        print("   composer keys: \(simplebox.keys.sorted().joined(separator: ", "))")
+        let buttonKeys = simplebox.keys.filter { $0.lowercased().contains("button") || $0.lowercased().contains("emoji") || $0.lowercased().contains("gif") || $0.lowercased().contains("sticker") }
+        print("   composer buttons: \(buttonKeys.sorted().joined(separator: ", "))")
+        let composerAttachments = attachmentKeys(in: simplebox)
+        if !composerAttachments.isEmpty {
+            print("   composer attachment keys: \(composerAttachments.prefix(20).joined(separator: ", "))")
+        }
+        for (key, child) in simplebox.sorted(by: { $0.key < $1.key }) {
+            guard key.lowercased().contains("endpoint") || key.contains("Endpoint") || key == "submitEndpoint" else { continue }
+            if let dictionary = child as? [String: Any] {
+                print("   composer \(key): \(dictionary.keys.sorted().joined(separator: ", "))")
+                for (innerKey, inner) in dictionary.sorted(by: { $0.key < $1.key }) {
+                    if let innerDictionary = inner as? [String: Any] {
+                        print("      \(innerKey) keys: \(innerDictionary.keys.sorted().joined(separator: ", "))")
+                    }
+                }
+            }
+        }
+    }
+
+    let mutations = (data["frameworkUpdates"] as? [String: Any])
+        .flatMap { $0["entityBatchUpdate"] as? [String: Any] }
+        .flatMap { $0["mutations"] as? [[String: Any]] } ?? []
+
+    var printedEntity = false
+    var printedToolbar = false
+    for mutation in mutations {
+        guard let payload = mutation["payload"] as? [String: Any] else { continue }
+
+        if !printedEntity, let entity = payload["commentEntityPayload"] as? [String: Any] {
+            printedEntity = true
+            print("   entity properties keys: \(((entity["properties"] as? [String: Any])?.keys.sorted() ?? []).joined(separator: ", "))")
+            print("   entity toolbar keys: \(((entity["toolbar"] as? [String: Any])?.keys.sorted() ?? []).joined(separator: ", "))")
+            print("   entity keys: \(entity.keys.sorted().joined(separator: ", "))")
+            let attachments = attachmentKeys(in: entity)
+            if !attachments.isEmpty {
+                print("   entity attachment keys: \(attachments.prefix(30).joined(separator: ", "))")
+            }
+            if let content = (entity["properties"] as? [String: Any])?["content"] as? [String: Any] {
+                print("   entity content keys: \(content.keys.sorted().joined(separator: ", "))")
+            }
+        }
+
+        if !printedToolbar, let surface = payload["engagementToolbarSurfaceEntityPayload"] as? [String: Any] {
+            printedToolbar = true
+            print("   toolbar surface keys: \(surface.keys.sorted().joined(separator: ", "))")
+            for (key, value) in surface.sorted(by: { $0.key < $1.key }) {
+                guard key.lowercased().contains("command"), let wrapper = value as? [String: Any],
+                      let command = wrapper["innertubeCommand"] as? [String: Any]
+                else { continue }
+                let endpoints = command.keys.filter { $0.lowercased().contains("endpoint") || $0.lowercased().contains("command") }
+                print("      \(key): \(command.keys.sorted().joined(separator: ", "))")
+                for endpoint in endpoints {
+                    if let dictionary = command[endpoint] as? [String: Any] {
+                        print("         \(endpoint) keys: \(dictionary.keys.sorted().joined(separator: ", "))")
+                        for (innerKey, inner) in dictionary.sorted(by: { $0.key < $1.key }) {
+                            if let innerDictionary = inner as? [String: Any] {
+                                print("            \(innerKey) keys: \(innerDictionary.keys.sorted().joined(separator: ", "))")
+                            } else {
+                                print("            \(innerKey): \(type(of: inner))")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let allAttachments = attachmentKeys(in: data)
+        .filter { !$0.contains(".image.") && !$0.contains("avatar") && !$0.contains("thumbnail") }
+    if !allAttachments.isEmpty {
+        print("   payload attachment keys: \(allAttachments.prefix(30).joined(separator: ", "))")
+    }
+}
+
+/// The comment continuation items a page carries.
+private func commentItems(in data: [String: Any]) -> [[String: Any]] {
+    var items: [[String: Any]] = []
+    for endpoint in data["onResponseReceivedEndpoints"] as? [[String: Any]] ?? [] {
+        if let command = endpoint["reloadContinuationItemsCommand"] as? [String: Any],
+           let page = command["continuationItems"] as? [[String: Any]]
+        {
+            items.append(contentsOf: page)
+        }
+        if let action = endpoint["appendContinuationItemsAction"] as? [String: Any],
+           let page = action["continuationItems"] as? [[String: Any]]
+        {
+            items.append(contentsOf: page)
+        }
+    }
+    return items
+}
+
 /// Reports the comment-shaped keys a payload carries, and the tokens that follow them.
 @discardableResult
 func printCommentCandidates(from data: [String: Any], label: String, verbose: Bool = false) -> [String] {
@@ -2585,6 +2722,70 @@ func exploreComments(_ videoId: String, verbose: Bool = false, outputFile: Strin
 
     if followed == 0 {
         print("\n⚠️ No comment continuation token was found for \(videoId)")
+    }
+}
+
+/// Explores comments on the Music host itself, with the clients the Music app uses.
+///
+/// The Music app reads a video's comments through `next` on `music.youtube.com` with the `WEB`
+/// client, not with `WEB_REMIX`. This probe asks each Music client for the same video and prints
+/// the comment section, its action commands and any GIF or sticker fields.
+func exploreMusicComments(_ videoId: String, verbose: Bool = false, outputFile: String? = nil) async {
+    print("💬 Exploring Music-host comments for: \(videoId)")
+
+    let clients: [(name: String, version: String, id: String?)] = [
+        ("WEB", youtubeWebClientVersion, nil),
+        ("WEB_REMIX", clientVersion, nil),
+        ("ANDROID_MUSIC", "8.15.51", "21"),
+    ]
+
+    for client in clients {
+        print("\n📡 next → music.youtube.com / \(client.name)")
+        do {
+            let (data, statusCode) = try await makeHostRequest(
+                host: "https://music.youtube.com",
+                endpoint: "next",
+                body: ["videoId": videoId],
+                clientName: client.name,
+                clientVersionValue: client.version,
+                key: apiKey,
+                authenticated: true
+            )
+            print("   HTTP \(statusCode)")
+            guard statusCode == 200 else { continue }
+
+            let tokens = printCommentCandidates(from: data, label: "next / \(client.name)", verbose: verbose)
+            printCommentThreads(from: data, label: "next / \(client.name)")
+            printCommentActions(from: data, label: "next / \(client.name)")
+            print("   top-level keys: \(data.keys.sorted().joined(separator: ", "))")
+
+            guard client.name == "WEB", let token = tokens.first else { continue }
+
+            print("\n📡 comments page → music.youtube.com / WEB (\(token.prefix(24))…)")
+            let (page, pageStatus) = try await makeHostRequest(
+                host: "https://music.youtube.com",
+                endpoint: "next",
+                body: ["continuation": token],
+                clientName: "WEB",
+                clientVersionValue: youtubeWebClientVersion,
+                key: apiKey,
+                authenticated: true
+            )
+            print("   HTTP \(pageStatus)")
+            guard pageStatus == 200 else { continue }
+
+            printCommentThreads(from: page, label: "comments page")
+            printCommentActions(from: page, label: "comments page")
+
+            if let outputFile,
+               let pretty = try? JSONSerialization.data(withJSONObject: page, options: .prettyPrinted)
+            {
+                try? pretty.write(to: URL(fileURLWithPath: outputFile))
+                print("   💾 Saved comment page to: \(outputFile)")
+            }
+        } catch {
+            print("   ❌ \(error.localizedDescription)")
+        }
     }
 }
 
@@ -2940,6 +3141,14 @@ func runMain() async {
             return
         }
         await exploreComments(filteredArgs[1], verbose: verbose, outputFile: outputFile)
+
+    case "music-comments":
+        guard filteredArgs.count >= 2 else {
+            print("❌ Usage: music-comments <videoId>")
+            print("   Example: music-comments dQw4w9WgXcQ")
+            return
+        }
+        await exploreMusicComments(filteredArgs[1], verbose: verbose, outputFile: outputFile)
 
     case "list":
         listEndpoints()

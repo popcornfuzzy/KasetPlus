@@ -6,8 +6,8 @@ import Foundation
 ///
 /// A comment's text does not live in its renderer any more: the renderer is a view model that names
 /// entity keys, and the text, author and counts are in `frameworkUpdates` (`commentEntityPayload` for
-/// the words, `commentSurfaceEntityPayload` for the avatar). The older inline `commentRenderer` shape
-/// is still read, so a payload in either form lands in the same model.
+/// the words, `commentSurfaceEntityPayload` for the avatar and any image or GIF). The older inline
+/// `commentRenderer` shape is still read, so a payload in either form lands in the same model.
 enum CommentParser {
     // MARK: - Pages
 
@@ -17,6 +17,7 @@ enum CommentParser {
         let entities = self.commentEntities(in: data)
         let surfaces = self.commentSurfaces(in: data)
         let toolbarStates = self.toolbarStates(in: data)
+        let toolbarSurfaces = self.toolbarSurfaces(in: data)
         let items = self.continuationItems(in: data)
 
         var page = CommentPage()
@@ -32,14 +33,26 @@ enum CommentParser {
             }
 
             if item["commentThreadRenderer"] != nil {
-                if let comment = self.comment(from: item, entities: entities, surfaces: surfaces, toolbarStates: toolbarStates) {
+                if let comment = self.comment(
+                    from: item,
+                    entities: entities,
+                    surfaces: surfaces,
+                    toolbarStates: toolbarStates,
+                    toolbarSurfaces: toolbarSurfaces
+                ) {
                     page.comments.append(comment)
                 }
                 continue
             }
 
             if item["commentViewModel"] != nil || item["commentRenderer"] != nil {
-                if let comment = self.comment(from: item, entities: entities, surfaces: surfaces, toolbarStates: toolbarStates) {
+                if let comment = self.comment(
+                    from: item,
+                    entities: entities,
+                    surfaces: surfaces,
+                    toolbarStates: toolbarStates,
+                    toolbarSurfaces: toolbarSurfaces
+                ) {
                     page.comments.append(comment)
                 }
             }
@@ -54,16 +67,11 @@ enum CommentParser {
         return page
     }
 
-    /// The token that asks for a video's comment section, read from the watch page's `next`.
+    /// Every token that opens a comment section, in the order the page carries them.
     ///
     /// The comments are an `itemSectionRenderer` whose `sectionIdentifier` says so, and the token is
     /// the continuation item inside it. Matching on the identifier rather than on a payload path is
     /// what keeps this from grabbing the video's other sections (chapters, radio, a playlist).
-    static func sectionToken(in data: [String: Any]) -> String? {
-        self.sectionTokens(in: data).first
-    }
-
-    /// Every token that opens a comment section, in the order the page carries them.
     ///
     /// A watch page names the section twice — in the watch results and again inside its engagement
     /// panels — and only one of the two opens the page that carries the header, its count and its sort
@@ -89,7 +97,8 @@ enum CommentParser {
         from item: [String: Any],
         entities: [String: [String: Any]],
         surfaces: [String: [String: Any]],
-        toolbarStates: [String: [String: Any]]
+        toolbarStates: [String: [String: Any]],
+        toolbarSurfaces: [String: [String: Any]]
     ) -> VideoComment? {
         let thread = item["commentThreadRenderer"] as? [String: Any]
         let viewModel = self.viewModel(in: item)
@@ -102,6 +111,10 @@ enum CommentParser {
         // viewer has already done to the comment.
         let toolbarState = ((entity?["properties"] as? [String: Any])?["toolbarStateKey"] as? String)
             .flatMap { toolbarStates[$0] }
+        // The toolbar's commands are a fourth: like and reply each carry the token the page issued
+        // for this viewer.
+        let toolbarSurface = (viewModel?["toolbarSurfaceKey"] as? String)
+            .flatMap { toolbarSurfaces[$0] }
         let properties = entity?["properties"] as? [String: Any]
         let toolbar = entity?["toolbar"] as? [String: Any]
         let author = entity?["author"] as? [String: Any]
@@ -141,9 +154,12 @@ enum CommentParser {
                 ?? self.text(legacy?["publishedTimeText"])
                 ?? "",
             likeCount: (toolbar?["likeCountNotliked"] as? String) ?? self.text(legacy?["voteCount"]),
+            likeCountLiked: toolbar?["likeCountLiked"] as? String,
             replyCount: replyCount,
             isByViewer: (author?["isCurrentUser"] as? Bool) ?? false,
             rating: self.rating(from: toolbarState),
+            attachment: self.attachment(from: surface),
+            actions: self.actions(from: toolbarSurface),
             replies: [],
             repliesContinuation: repliesRenderer.flatMap { self.continuationToken(in: $0) }
         )
@@ -189,6 +205,19 @@ enum CommentParser {
         return states
     }
 
+    /// The toolbar surfaces, which carry the like, dislike and reply commands.
+    private static func toolbarSurfaces(in data: [String: Any]) -> [String: [String: Any]] {
+        var surfaces: [String: [String: Any]] = [:]
+        for mutation in self.mutations(in: data) {
+            guard let payload = mutation["payload"] as? [String: Any],
+                  let surface = payload["engagementToolbarSurfaceEntityPayload"] as? [String: Any],
+                  let key = surface["key"] as? String
+            else { continue }
+            surfaces[key] = surface
+        }
+        return surfaces
+    }
+
     /// The viewer's own rating, read from the toolbar's `likeState` (`LIKED`, `DISLIKED`, or
     /// `INDIFFERENT` for one they have not touched).
     private static func rating(from state: [String: Any]?) -> CommentRating {
@@ -198,8 +227,77 @@ enum CommentParser {
         return .unrated
     }
 
+    /// The commands a comment's toolbar carries. Each command wraps an `innertubeCommand`; the
+    /// like and unlike commands name a `performCommentActionEndpoint`, and the reply command names a
+    /// dialog whose reply button carries `createReplyParams`.
+    private static func actions(from surface: [String: Any]?) -> CommentActions {
+        guard let surface else { return CommentActions() }
+        return CommentActions(
+            like: self.action(from: surface["likeCommand"] as? [String: Any]),
+            unlike: self.action(from: surface["unlikeCommand"] as? [String: Any]),
+            replyParams: self.replyParams(from: surface["replyCommand"] as? [String: Any])
+        )
+    }
+
+    private static func action(from command: [String: Any]?) -> String? {
+        guard let innertube = command?["innertubeCommand"] as? [String: Any],
+              let endpoint = innertube["performCommentActionEndpoint"] as? [String: Any]
+        else { return nil }
+        return endpoint["action"] as? String
+    }
+
+    private static func replyParams(from command: [String: Any]?) -> String? {
+        guard let innertube = command?["innertubeCommand"] as? [String: Any],
+              let endpoint = innertube["createCommentReplyDialogEndpoint"] as? [String: Any],
+              let dialog = endpoint["dialog"] as? [String: Any],
+              let renderer = dialog["commentReplyDialogRenderer"] as? [String: Any],
+              let button = (renderer["replyButton"] as? [String: Any])?["buttonRenderer"] as? [String: Any],
+              let service = button["serviceEndpoint"] as? [String: Any],
+              let create = service["createCommentReplyEndpoint"] as? [String: Any]
+        else { return nil }
+        return create["createReplyParams"] as? String
+    }
+
+    /// The image or GIF attached to a comment, read from its surface entity.
+    ///
+    /// The attachment is a view model (`imageAttachmentViewModel`) holding the image view model
+    /// (`commentImageAttachmentViewModel`); the image view model is also read directly on the surface.
+    private static func attachment(from surface: [String: Any]?) -> CommentAttachment? {
+        guard let surface else { return nil }
+        let viewModel = surface["imageAttachmentViewModel"] as? [String: Any]
+        let image = (viewModel?["commentImageAttachmentViewModel"] as? [String: Any])
+            ?? (surface["commentImageAttachmentViewModel"] as? [String: Any])
+        guard let image else { return nil }
+
+        let sources = (image["image"] as? [String: Any])?["sources"] as? [[String: Any]] ?? []
+        guard let source = sources.last,
+              let raw = source["url"] as? String,
+              let url = URL(string: ParsingHelpers.normalizeURL(raw))
+        else { return nil }
+
+        let width = (source["width"] as? Int) ?? (image["width"] as? Int)
+        let height = (source["height"] as? Int) ?? (image["height"] as? Int)
+        // YouTube sends an animated GIF as an animated WebP (`IMAGE_FORMAT_ANIMATED_WEBP`), so the
+        // hint and the URL both have to be read, not just a `.gif` extension.
+        let hint = (image["imageFormatHint"] as? String)?.uppercased() ?? ""
+        let isGIF = hint.contains("GIF")
+            || hint.contains("ANIMATED")
+            || url.absoluteString.lowercased().contains("animated")
+            || url.pathExtension.lowercased() == "gif"
+
+        return CommentAttachment(
+            url: url,
+            width: width,
+            height: height,
+            isGIF: isGIF
+        )
+    }
+
     /// The comment box: a signed-out viewer gets a sign-in prompt, a signed-in one gets the
     /// parameters `comment/create_comment` needs.
+    ///
+    /// The parameters sit on the submit button's `serviceEndpoint` in the current payload; the
+    /// older `submitEndpoint` shape is still read.
     private static func composer(in header: [String: Any]) -> CommentComposer? {
         guard let simplebox = (header["createRenderer"] as? [String: Any])?["commentSimpleboxRenderer"] as? [String: Any]
         else { return nil }
@@ -208,11 +306,11 @@ enum CommentParser {
             return CommentComposer(canPost: false, createParams: nil)
         }
 
-        let create = ((simplebox["submitEndpoint"] as? [String: Any])?["createCommentEndpoint"] as? [String: Any])
-        return CommentComposer(
-            canPost: true,
-            createParams: create?["createCommentParams"] as? String
-        )
+        let service = ((simplebox["submitButton"] as? [String: Any])?["buttonRenderer"] as? [String: Any])?["serviceEndpoint"] as? [String: Any]
+        let create = (service?["createCommentEndpoint"] as? [String: Any])
+            ?? ((simplebox["submitEndpoint"] as? [String: Any])?["createCommentEndpoint"] as? [String: Any])
+        let params = create?["createCommentParams"] as? String
+        return CommentComposer(canPost: params != nil, createParams: params)
     }
 
     private static func commentSurfaces(in data: [String: Any]) -> [String: [String: Any]] {

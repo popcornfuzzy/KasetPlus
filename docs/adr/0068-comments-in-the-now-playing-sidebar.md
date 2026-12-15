@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted.
+Accepted. Updated by [ADR-0075](0075-comment-writes-and-gifs.md): the client now uses
+`music.youtube.com` with the `WEB` client, comment writes are supported, and GIFs are read-only.
 
 ## Context
 
@@ -10,8 +11,8 @@ The Now Playing sidebar shows what is around the track: lyrics, the queue, relat
 were missing, and the obvious place to get them was the API the app already speaks.
 `music.youtube.com`'s `next` does not carry them — for a song, an art track or a podcast episode the
 response has no comment key of any kind, and the comments a listener sees on the song's page are the
-ones on the YouTube video the track is backed by. That video's host is `www.youtube.com`, which answers
-the same `next` endpoint with a `WEB` client identity.
+ones on the YouTube video the track is backed by. That video's comments are served by
+`music.youtube.com` with a `WEB` client identity; `WEB_REMIX` carries none.
 
 Two smaller facts shaped the client. First, the key: the web host accepts the app's own Innertube key
 (`YTMusicClient.apiKey`), verified against the comment pages themselves, so reading comments needs no
@@ -23,7 +24,8 @@ them goes over dictionaries and promises no order.
 ## Decision
 
 **A separate client, protocol and service.** `YouTubeCommentsClient` speaks to
-`https://www.youtube.com/youtubei/v1/next`; `CommentsService` holds what the column reads. Neither is
+`https://music.youtube.com/youtubei/v1/next` with the `WEB` client; `CommentsService` holds what the
+column reads. Neither is
 bolted onto `YTMusicClientProtocol`: the host, the identity and the failure mode ("comments are turned
 off") are different, and the app's existing mocks and tests should not have to grow a method for a
 feature none of them exercise.
@@ -39,19 +41,17 @@ reads the older inline `commentRenderer` shape, so a page in either form lands i
 common case and two when the unordered walk met the engagement panel first.
 
 **The viewer's session rides along, and the page says what it can do.** Every request carries the
-app's cookies for `youtube.com` and a `SAPISIDHASH` computed over `https://www.youtube.com` — the web
-host's own origin, not the music one — when the app is signed in, and just that origin when it is not.
+app's cookies for `youtube.com` and a `SAPISIDHASH` computed over `https://music.youtube.com` — the
+Music host's own origin — when the app is signed in, and just that origin when it is not.
 That is what makes the read personal: `author.isCurrentUser` marks the viewer's own comments
 (`VideoComment.isByViewer`), the toolbar's `likeState` marks what they have already rated
 (`CommentRating`), and the header's `createRenderer` is the comment box — a sign-in prompt signed out,
 `CommentComposer(canPost: true, createParams:)` signed in (`CommentsService.canPostComment`).
 
-The writes are deliberately not here. Like, dislike, reply and post all need an endpoint the
-signed-in page names — the toolbar's `likeCommand`/`unlikeCommand`/`replyCommand` commands, or the
-composer's `createCommentParams` — and a request carrying the session above. When those are built,
-the work is: record the commands through `api-explorer` with a signed-in session, POST them, and fold
-the answer back into ``CommentsService``. Nothing about the transport has to change for that; what a
-reader sees today is the same page with three fields filled in.
+The writes are in [ADR-0075](0075-comment-writes-and-gifs.md). Like, dislike, reply and post use the
+endpoints the signed-in page names — the toolbar's `likeCommand`/`unlikeCommand`/`replyCommand`
+commands, or the composer's `createCommentParams` — and the same session. GIFs are read from the
+comment's surface entity and drawn; posting them is not offered.
 
 **The card costs nothing until it is opened.** The card under Up Next is a title row and, once a page
 has loaded, the count and the top comment as a face, a name and two lines. It starts no request: the
@@ -76,9 +76,9 @@ the list asks for the next page.
 
 ## Consequences
 
-The feature depends on a host the app does not otherwise call, and on a key the app already holds being
-accepted there; should YouTube stop accepting it, the comments page reports an error and the card stays
-quiet, and the key would have to be read from the host's page instead. Comments are read-only for now:
-no posting, voting or replying is offered, though the session is already sent and the page's viewer
-state is already read, so those are a UI and a POST away rather than a redesign. Videos with comments
-turned off answer with a state of their own rather than an empty list, because that is what happened.
+The feature depends on the Music host accepting the key the app already holds; should YouTube stop
+accepting it, the comments page reports an error and the card stays quiet, and the key would have to be
+read from the host's page instead. Comments are read and written; see
+[ADR-0075](0075-comment-writes-and-gifs.md) for likes, replies, posts and GIF display. Videos with
+comments turned off answer with a state of their own rather than an empty list, because that is what
+happened.

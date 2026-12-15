@@ -322,7 +322,7 @@ struct CommentParserTests {
             ],
         ]
 
-        #expect(CommentParser.sectionToken(in: watchPage) == "comments-token")
+        #expect(CommentParser.sectionTokens(in: watchPage).first == "comments-token")
     }
 
     @Test("A watch page without a comment section has no token")
@@ -335,7 +335,7 @@ struct CommentParserTests {
             ],
         ]
 
-        #expect(CommentParser.sectionToken(in: watchPage) == nil)
+        #expect(CommentParser.sectionTokens(in: watchPage).isEmpty)
     }
 
     @Test("A watch page that names the section twice offers both tokens once each")
@@ -420,6 +420,181 @@ struct CommentParserTests {
 
         let untouched = CommentParser.parse(page(likeState: "TOOLBAR_LIKE_STATE_INDIFFERENT")).comments.first
         #expect(untouched?.rating == CommentRating.unrated)
+    }
+
+    @Test("An image or GIF attachment is read from the comment's surface")
+    func attachmentIsRead() {
+        let page: [String: Any] = [
+            "onResponseReceivedEndpoints": [
+                [
+                    "reloadContinuationItemsCommand": [
+                        "continuationItems": [
+                            [
+                                "commentThreadRenderer": [
+                                    "commentViewModel": [
+                                        "commentViewModel": [
+                                            "commentId": "c1",
+                                            "commentKey": "e1",
+                                            "commentSurfaceKey": "s1",
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            "frameworkUpdates": [
+                "entityBatchUpdate": [
+                    "mutations": [
+                        ["payload": ["commentEntityPayload": [
+                            "key": "e1",
+                            "properties": ["commentId": "c1", "content": ["content": ""]],
+                            "author": ["displayName": "@gif"],
+                            "toolbar": ["likeCountNotliked": "1", "replyCount": "0"],
+                        ]]],
+                        ["payload": ["commentSurfaceEntityPayload": [
+                            "key": "s1",
+                            "imageAttachmentViewModel": [
+                                "commentImageAttachmentViewModel": [
+                                    "width": 480,
+                                    "height": 270,
+                                    "imageFormatHint": "IMAGE_FORMAT_ANIMATED_WEBP",
+                                    "image": [
+                                        "sources": [
+                                            ["url": "https://example.com/cat.webp", "width": 480, "height": 270],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ]]],
+                    ],
+                ],
+            ],
+        ]
+
+        let comment = CommentParser.parse(page).comments.first
+        #expect(comment?.attachment?.url.absoluteString == "https://example.com/cat.webp")
+        #expect(comment?.attachment?.isGIF == true)
+        #expect(comment?.attachment?.width == 480)
+        #expect(comment?.attachment?.height == 270)
+    }
+
+    @Test("A comment's toolbar commands are read")
+    func actionsAreRead() {
+        let page: [String: Any] = [
+            "onResponseReceivedEndpoints": [
+                [
+                    "reloadContinuationItemsCommand": [
+                        "continuationItems": [
+                            [
+                                "commentThreadRenderer": [
+                                    "commentViewModel": [
+                                        "commentViewModel": [
+                                            "commentId": "c1",
+                                            "commentKey": "e1",
+                                            "toolbarSurfaceKey": "t1",
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            "frameworkUpdates": [
+                "entityBatchUpdate": [
+                    "mutations": [
+                        ["payload": ["commentEntityPayload": [
+                            "key": "e1",
+                            "properties": ["commentId": "c1", "content": ["content": "Hi"]],
+                            "author": ["displayName": "@me"],
+                            "toolbar": [
+                                "likeCountNotliked": "1",
+                                "likeCountLiked": "2",
+                                "replyCount": "0",
+                            ],
+                        ]]],
+                        ["payload": ["engagementToolbarSurfaceEntityPayload": [
+                            "key": "t1",
+                            "likeCommand": [
+                                "innertubeCommand": [
+                                    "performCommentActionEndpoint": ["action": "like-token"],
+                                ],
+                            ],
+                            "unlikeCommand": [
+                                "innertubeCommand": [
+                                    "performCommentActionEndpoint": ["action": "unlike-token"],
+                                ],
+                            ],
+                            "replyCommand": [
+                                "innertubeCommand": [
+                                    "createCommentReplyDialogEndpoint": [
+                                        "dialog": [
+                                            "commentReplyDialogRenderer": [
+                                                "replyButton": [
+                                                    "buttonRenderer": [
+                                                        "serviceEndpoint": [
+                                                            "createCommentReplyEndpoint": [
+                                                                "createReplyParams": "reply-token",
+                                                            ],
+                                                        ],
+                                                    ],
+                                                ],
+                                            ],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ]]],
+                    ],
+                ],
+            ],
+        ]
+
+        let comment = CommentParser.parse(page).comments.first
+        #expect(comment?.actions.like == "like-token")
+        #expect(comment?.actions.unlike == "unlike-token")
+        #expect(comment?.actions.replyParams == "reply-token")
+        #expect(comment?.actions.canLike == true)
+        #expect(comment?.actions.canReply == true)
+        #expect(comment?.likeCountLiked == "2")
+    }
+
+    @Test("The comment box reads the submit button's parameters")
+    func composerReadsSubmitButton() {
+        let page: [String: Any] = [
+            "onResponseReceivedEndpoints": [
+                [
+                    "reloadContinuationItemsCommand": [
+                        "continuationItems": [
+                            [
+                                "commentsHeaderRenderer": [
+                                    "commentsCount": ["runs": [["text": "3"]]],
+                                    "createRenderer": [
+                                        "commentSimpleboxRenderer": [
+                                            "submitButton": [
+                                                "buttonRenderer": [
+                                                    "serviceEndpoint": [
+                                                        "createCommentEndpoint": [
+                                                            "createCommentParams": "params-token",
+                                                        ],
+                                                    ],
+                                                ],
+                                            ],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]
+
+        let composer = CommentParser.parse(page).composer
+        #expect(composer?.canPost == true)
+        #expect(composer?.createParams == "params-token")
     }
 
     @Test("The comment box says whether the viewer can write, and with what")

@@ -51,8 +51,20 @@ final class CommentsService {
     /// The comment box the page offered, once a page has loaded.
     private(set) var composer: CommentComposer?
 
-    /// Whether the viewer can write a comment here: the page offered a box and a session is what it
-    /// offered. Reading is never gated on this.
+    /// Whether a comment is being posted.
+    private(set) var isPosting = false
+
+    /// Why the last post failed, in the reader's words.
+    private(set) var postingError: String?
+
+    /// The comment a reply is being posted to, so its row can show it is working.
+    private(set) var replyingTo: String?
+
+    /// Why the last reply failed, in the reader's words.
+    private(set) var replyError: String?
+
+    /// Whether the viewer can write a comment here: the page offered a box they can post in.
+    /// Reading is never gated on this.
     var canPostComment: Bool {
         self.composer?.canPost ?? false
     }
@@ -107,6 +119,25 @@ final class CommentsService {
     func load(videoId: String, forceRefresh: Bool = false) async {
         guard !videoId.isEmpty else { return }
 
+        // A different track starts from its own blank page, whether it comes from the cache or the
+        // network; the same track keeps what it has while a refresh runs, so the reader does not
+        // watch their comments disappear.
+        if self.videoId != videoId {
+            self.comments = []
+            self.totalCount = nil
+            self.availableSorts = []
+            self.sortTokens = [:]
+            self.sort = .top
+            self.composer = nil
+            self.postingError = nil
+            self.replyError = nil
+            self.replyingTo = nil
+            self.loadingReplyIds = []
+            self.commentsAreTurnedOff = false
+            self.errorMessage = nil
+        }
+        self.videoId = videoId
+
         let key = Self.cacheKey(videoId: videoId, sort: self.sort)
         if !forceRefresh, let cached = self.cache[key] {
             self.generation += 1
@@ -116,17 +147,6 @@ final class CommentsService {
 
         self.generation += 1
         let requestID = self.generation
-
-        // A different track starts from its own blank page; the same track keeps what it has while a
-        // refresh runs, so the reader does not watch their comments disappear.
-        if self.videoId != videoId {
-            self.comments = []
-            self.totalCount = nil
-            self.availableSorts = []
-            self.sortTokens = [:]
-            self.composer = nil
-        }
-        self.videoId = videoId
         self.continuation = nil
         self.canLoadMore = false
         self.commentsAreTurnedOff = false
@@ -226,10 +246,116 @@ final class CommentsService {
             let known = Set(self.comments[index].replies.map(\.id))
             self.comments[index].replies.append(contentsOf: page.comments.filter { !known.contains($0.id) })
             self.comments[index].repliesContinuation = page.continuation
+            if let videoId = self.videoId { self.cacheSelf(videoId: videoId) }
         } catch {
             guard requestID == self.generation else { return }
             self.errorMessage = Self.message(for: error)
             Self.logger.error("Loading replies failed: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Writing
+
+        /// Likes or unlikes a comment, whichever the viewer's current rating calls for.
+    func toggleLike(commentId: String) async {
+        guard let videoId = self.videoId,
+              let index = self.comments.firstIndex(where: { $0.id == commentId })
+        else { return }
+        let comment = self.comments[index]
+        let isLiked = comment.rating == .like
+        guard let action = isLiked ? comment.actions.unlike : comment.actions.like else { return }
+
+        do {
+            try await self.client.performCommentAction(action: action)
+            guard self.videoId == videoId else {
+                self.invalidateCache(videoId: videoId)
+                return
+            }
+            guard let index = self.comments.firstIndex(where: { $0.id == commentId }) else {
+                self.invalidateCache(videoId: videoId)
+                return
+            }
+            self.comments[index].rating = isLiked ? .unrated : .like
+            self.errorMessage = nil
+            self.invalidateCache(videoId: videoId)
+            self.cacheSelf(videoId: videoId)
+        } catch {
+            if self.videoId == videoId {
+                self.errorMessage = Self.message(for: error)
+            }
+            Self.logger.error("Liking a comment failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Posts a text comment on the playing track. Returns whether the page accepted it.
+    @discardableResult
+    func postComment(text: String) async -> Bool {
+        guard let videoId = self.videoId, let params = self.composer?.createParams else {
+            self.postingError = String(localized: "Sign in to comment.")
+            return false
+        }
+
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+
+        self.isPosting = true
+        self.postingError = nil
+        defer { self.isPosting = false }
+
+        do {
+            try await self.client.postComment(text: trimmed, createParams: params)
+            self.invalidateCache(videoId: videoId)
+            guard self.videoId == videoId else { return true }
+            await self.load(videoId: videoId, forceRefresh: true)
+            return true
+        } catch {
+            if self.videoId == videoId {
+                self.postingError = Self.message(for: error)
+            }
+            Self.logger.error("Posting a comment failed: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    /// Posts a text reply to a comment. Returns whether the page accepted it.
+    @discardableResult
+    func reply(to commentId: String, text: String) async -> Bool {
+        guard let videoId = self.videoId,
+              let index = self.comments.firstIndex(where: { $0.id == commentId }),
+              let params = self.comments[index].actions.replyParams
+        else {
+            self.replyError = String(localized: "Sign in to reply.")
+            return false
+        }
+
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+
+        self.replyingTo = commentId
+        self.replyError = nil
+        defer {
+            if self.replyingTo == commentId { self.replyingTo = nil }
+        }
+
+        do {
+            try await self.client.reply(text: trimmed, replyParams: params)
+            self.invalidateCache(videoId: videoId)
+            guard self.videoId == videoId else { return true }
+            if let index = self.comments.firstIndex(where: { $0.id == commentId }) {
+                self.comments[index].replyCount += 1
+            }
+            // The page's reply token is the one that knows the new reply exists. Reload the page,
+            // then open the thread again so the reply can arrive with its own token.
+            await self.load(videoId: videoId, forceRefresh: true)
+            await self.loadReplies(for: commentId)
+            self.cacheSelf(videoId: videoId)
+            return true
+        } catch {
+            if self.videoId == videoId {
+                self.replyError = Self.message(for: error)
+            }
+            Self.logger.error("Posting a reply failed: \(error.localizedDescription)")
+            return false
         }
     }
 
@@ -250,6 +376,10 @@ final class CommentsService {
         self.canLoadMore = false
         self.loadingReplyIds = []
         self.composer = nil
+        self.isPosting = false
+        self.postingError = nil
+        self.replyingTo = nil
+        self.replyError = nil
     }
 
     // MARK: - Applying
@@ -283,6 +413,12 @@ final class CommentsService {
         page.sortTokens = self.sortTokens
         page.composer = self.composer
         self.cache[Self.cacheKey(videoId: videoId, sort: self.sort)] = page
+    }
+
+    /// Drops every cached order for a track, so a write on one order cannot leave another order
+    /// showing the old page.
+    private func invalidateCache(videoId: String) {
+        self.cache = self.cache.filter { !$0.key.hasPrefix("\(videoId)#") }
     }
 
     private static func cacheKey(videoId: String, sort: CommentSort) -> String {

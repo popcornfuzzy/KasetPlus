@@ -3,10 +3,11 @@ import Foundation
 
 // MARK: - YouTubeCommentsClientProtocol
 
-/// Reads a video's comments.
+/// Reads and writes a video's comments.
 ///
-/// Its own protocol because its host is its own: comments are served by `www.youtube.com`, not by the
-/// Music API `YTMusicClient` talks to, and nothing about reading them needs the signed-in session.
+/// Its own protocol because its host is its own: comments are served by `music.youtube.com` with
+/// the `WEB` client, not by the Music API `YTMusicClient` talks to with `WEB_REMIX`, and nothing
+/// about reading them needs the signed-in session.
 @MainActor
 protocol YouTubeCommentsClientProtocol: Sendable {
     /// Opens a video's comment section: the watch page's token, then the first page of threads.
@@ -14,43 +15,55 @@ protocol YouTubeCommentsClientProtocol: Sendable {
 
     /// Asks for a page with a token: the next page, another sort order, or a thread's replies.
     func comments(continuation: String) async throws -> CommentPage
+
+    /// Sends one of the toolbar's comment actions (like or unlike).
+    func performCommentAction(action: String) async throws
+
+    /// Posts a text comment on a video.
+    func postComment(text: String, createParams: String) async throws
+
+    /// Posts a text reply to a comment.
+    func reply(text: String, replyParams: String) async throws
 }
 
 // MARK: - CommentsError
 
-/// Why a video has no comments to show.
+/// Why a video has no comments to show, or why a comment could not be written.
 enum CommentsError: LocalizedError {
     /// The video's watch page carries no comment section: the owner turned them off, or the video is
     /// not one comments can be left on.
     case commentsTurnedOff
+    /// The page offers no comment box for this viewer.
+    case notSignedIn
 
     var errorDescription: String? {
         switch self {
         case .commentsTurnedOff:
             String(localized: "Comments are turned off for this track.")
+        case .notSignedIn:
+            String(localized: "Sign in to comment.")
         }
     }
 }
 
 // MARK: - YouTubeCommentsClient
 
-/// The comments of the playing track, read from YouTube's web client.
+/// The comments of the playing track, read from YouTube Music's web client.
 ///
-/// Comments are not part of the Music API: `music.youtube.com`'s `next` carries no comment section at
-/// all, for a song, an art track or a podcast episode. The comments belong to the YouTube video the
-/// track is backed by, and that host answers the same `next` endpoint the app already speaks — with a
-/// `WEB` client identity and the key the app already holds (`YTMusicClient.apiKey`), which the host
-/// accepts as its own.
+/// Comments are not part of the Music API: `music.youtube.com`'s `next` carries no comment section
+/// with the `WEB_REMIX` client. The same host answers the same `next` endpoint with the `WEB`
+/// client identity, and that page carries the comments, their toolbar commands and the comment
+/// box. The host accepts the key the app already holds (`YTMusicClient.apiKey`).
 ///
-/// The viewer's session goes with every request when the app has one, hashed for the web host's own
-/// origin. Signed out the pages still read; signed in they carry the viewer's own like state, their
-/// own comments, and the endpoints a like, reply or post would call.
+/// The viewer's session goes with every request when the app has one, hashed for the Music host's
+/// own origin. Signed out the pages still read; signed in they carry the viewer's own like state,
+/// their own comments, and the endpoints a like, reply or post calls.
 @MainActor
 final class YouTubeCommentsClient: YouTubeCommentsClientProtocol {
-    /// The web client's API host. Not `music.youtube.com`: its `next` has no comment section.
-    private static let baseURL = "https://www.youtube.com/youtubei/v1"
-    /// The web host's origin. The SAPISID hash is computed over it, and the request must name it.
-    static let origin = "https://www.youtube.com"
+    /// The Music host. Its `next` carries comments with the `WEB` client.
+    private static let baseURL = "https://music.youtube.com/youtubei/v1"
+    /// The Music host's origin. The SAPISID hash is computed over it, and the request must name it.
+    static let origin = "https://music.youtube.com"
     private static let clientVersion = "2.20250310.01.00"
     private static let browserUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 
@@ -77,14 +90,14 @@ final class YouTubeCommentsClient: YouTubeCommentsClientProtocol {
         self.session = URLSession(configuration: configuration)
     }
 
-    // MARK: - Public
+    // MARK: - Reading
 
     func comments(videoId: String) async throws -> CommentPage {
         guard !videoId.isEmpty else { throw YTMusicError.invalidInput("A video id is required") }
 
         // The watch page's `next` names the comment section's token; the threads themselves are the
         // page that token opens.
-        let watchPage = try await self.request(body: ["videoId": videoId])
+        let watchPage = try await self.request(endpoint: "next", body: ["videoId": videoId])
         let tokens = CommentParser.sectionTokens(in: watchPage)
         guard !tokens.isEmpty else {
             self.logger.info("No comment section for \(videoId): comments are turned off")
@@ -112,15 +125,44 @@ final class YouTubeCommentsClient: YouTubeCommentsClientProtocol {
 
     func comments(continuation: String) async throws -> CommentPage {
         guard !continuation.isEmpty else { throw YTMusicError.invalidInput("A continuation is required") }
-        let page = try await self.request(body: ["continuation": continuation])
+        let page = try await self.request(endpoint: "next", body: ["continuation": continuation])
         return CommentParser.parse(page)
+    }
+
+    // MARK: - Writing
+
+    func performCommentAction(action: String) async throws {
+        guard !action.isEmpty else { throw YTMusicError.invalidInput("A comment action is required") }
+        // The endpoint takes the toolbar's token as a one-item `actions` array, not as `action`.
+        _ = try await self.request(
+            endpoint: "comment/perform_comment_action",
+            body: ["actions": [action]]
+        )
+    }
+
+    func postComment(text: String, createParams: String) async throws {
+        guard !createParams.isEmpty else { throw CommentsError.notSignedIn }
+        let body: [String: Any] = [
+            "createCommentParams": createParams,
+            "commentText": text.trimmingCharacters(in: .whitespacesAndNewlines),
+        ]
+        _ = try await self.request(endpoint: "comment/create_comment", body: body)
+    }
+
+    func reply(text: String, replyParams: String) async throws {
+        guard !replyParams.isEmpty else { throw CommentsError.notSignedIn }
+        let body: [String: Any] = [
+            "createReplyParams": replyParams,
+            "commentText": text.trimmingCharacters(in: .whitespacesAndNewlines),
+        ]
+        _ = try await self.request(endpoint: "comment/create_comment_reply", body: body)
     }
 
     // MARK: - Transport
 
-    /// The viewer's session, when there is one, in the shape the web host checks: the cookies it was
-    /// signed in with, and `SAPISIDHASH` over the web origin. Signed out, the request still names the
-    /// origin and nothing more.
+    /// The viewer's session, when there is one, in the shape the Music host checks: the cookies it
+    /// was signed in with, and `SAPISIDHASH` over the Music origin. Signed out, the request still
+    /// names the origin and nothing more.
     private func authHeaders() async -> [String: String] {
         var headers = [
             "Origin": Self.origin,
@@ -144,7 +186,7 @@ final class YouTubeCommentsClient: YouTubeCommentsClientProtocol {
         return headers
     }
 
-    private func request(body: [String: Any]) async throws -> [String: Any] {
+    private func request(endpoint: String, body: [String: Any]) async throws -> [String: Any] {
         var fullBody = body
         fullBody["context"] = [
             "client": [
@@ -156,7 +198,7 @@ final class YouTubeCommentsClient: YouTubeCommentsClientProtocol {
             "user": ["lockedSafetyMode": false],
         ]
 
-        guard let url = URL(string: "\(Self.baseURL)/next?key=\(YTMusicClient.apiKey)&prettyPrint=false") else {
+        guard let url = URL(string: "\(Self.baseURL)/\(endpoint)?key=\(YTMusicClient.apiKey)&prettyPrint=false") else {
             throw YTMusicError.unknown(message: "Invalid comments URL")
         }
 
@@ -181,6 +223,9 @@ final class YouTubeCommentsClient: YouTubeCommentsClientProtocol {
             throw YTMusicError.networkError(underlying: URLError(.badServerResponse))
         }
         guard (200 ... 299).contains(http.statusCode) else {
+            if http.statusCode == 401 || http.statusCode == 403 {
+                throw YTMusicError.authExpired
+            }
             throw YTMusicError.apiError(
                 message: YTMusicClient.serverErrorMessage(from: data),
                 code: http.statusCode
@@ -203,6 +248,18 @@ struct CommentsClientStub: YouTubeCommentsClientProtocol {
     }
 
     func comments(continuation _: String) async throws -> CommentPage {
+        throw CommentsError.commentsTurnedOff
+    }
+
+    func performCommentAction(action _: String) async throws {
+        throw CommentsError.commentsTurnedOff
+    }
+
+    func postComment(text _: String, createParams _: String) async throws {
+        throw CommentsError.commentsTurnedOff
+    }
+
+    func reply(text _: String, replyParams _: String) async throws {
         throw CommentsError.commentsTurnedOff
     }
 }
