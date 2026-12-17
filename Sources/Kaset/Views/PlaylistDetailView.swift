@@ -29,6 +29,9 @@ struct PlaylistDetailView: View {
     private let defersContentUntilOnScreen: Bool
     /// True once the page has appeared; before that the page draws the loading view when it defers.
     @State private var hasAppeared = false
+    /// True once the loading view has been taken away. The loading view is an overlay that fades out
+    /// after the page is on screen, so the fade never runs while the page is still being laid out.
+    @State private var loadingOverlayDismissed: Bool
 
     /// Pushes an artist page onto the stack this page is shown in. Handed in by whoever registered the
     /// page's navigation destinations, because a pushed page cannot reach the enclosing stack's path
@@ -225,6 +228,7 @@ struct PlaylistDetailView: View {
         self.onNavigateToArtist = onNavigateToArtist
         self.makeViewModel = { viewModel }
         self.defersContentUntilOnScreen = false
+        _loadingOverlayDismissed = State(initialValue: true)
     }
 
     /// - Parameter accountID: The account the page opens for, so the model can show its stored copy
@@ -242,6 +246,7 @@ struct PlaylistDetailView: View {
             PlaylistDetailViewModel(playlist: playlist, client: client, accountID: accountID)
         }
         self.defersContentUntilOnScreen = true
+        _loadingOverlayDismissed = State(initialValue: false)
     }
 
     /// Whether the page shows its loading view rather than its content.
@@ -253,42 +258,58 @@ struct PlaylistDetailView: View {
         }
     }
 
-    /// The short crossfade between the loading view and the page it becomes.
+    /// The short fade that takes the loading view away once the page is on screen.
     private var loadingFade: Animation? {
         AccessibilityMotion.shared.reduceMotion ? nil : .easeOut(duration: 0.12)
     }
 
+    /// The page itself, once there is something to show.
+    @ViewBuilder
+    private var loadedContent: some View {
+        switch self.viewModel.loadingState {
+        case .idle, .loading:
+            EmptyView()
+        case .loaded, .loadingMore:
+            if let detail = viewModel.playlistDetail {
+                self.contentView(detail)
+            } else {
+                ErrorView(title: String(localized: "Unable to load playlist"), message: String(localized: "Playlist not found")) {
+                    Task { await self.viewModel.load() }
+                }
+            }
+        case let .error(error):
+            ErrorView(error: error) {
+                Task { await self.viewModel.load() }
+            }
+        }
+    }
+
     var body: some View {
         ZStack {
-            if self.defersContentUntilOnScreen, !self.hasAppeared {
+            if !self.isShowingLoading {
+                self.loadedContent
+                    // The page is drawn and on screen now: fade the loading view away over it. The
+                    // fade starts here, after the page's layout, so a fast load cannot overtake it.
+                    .onAppear {
+                        withAnimation(self.loadingFade) {
+                            self.loadingOverlayDismissed = true
+                        }
+                    }
+            }
+
+            if !self.loadingOverlayDismissed || self.isShowingLoading {
                 // The light first frame: the push commits and starts its slide on this, and the
                 // stored copy is drawn on the next pass (see `.task` below).
                 LoadingView(String(localized: "Loading playlist..."))
+                    .allowsHitTesting(self.isShowingLoading)
                     .transition(.opacity)
-            } else {
-                switch self.viewModel.loadingState {
-                case .idle, .loading:
-                    LoadingView(String(localized: "Loading playlist..."))
-                        .transition(.opacity)
-                case .loaded, .loadingMore:
-                    if let detail = viewModel.playlistDetail {
-                        self.contentView(detail)
-                            .transition(.opacity)
-                    } else {
-                        ErrorView(title: String(localized: "Unable to load playlist"), message: String(localized: "Playlist not found")) {
-                            Task { await self.viewModel.load() }
-                        }
-                        .transition(.opacity)
-                    }
-                case let .error(error):
-                    ErrorView(error: error) {
-                        Task { await self.viewModel.load() }
-                    }
-                    .transition(.opacity)
-                }
             }
         }
-        .animation(self.loadingFade, value: self.isShowingLoading)
+        .onChange(of: self.isShowingLoading) { _, isLoading in
+            if isLoading {
+                self.loadingOverlayDismissed = false
+            }
+        }
         .accentBackground(from: self.viewModel.playlistDetail?.thumbnailURL?.highQualityThumbnailURL)
         .pageTitle(id: "playlist-\(self.playlist.id)", title: self.viewModel.playlistDetail?.title ?? self.playlist.title)
         // The controls are real toolbar items now: the window shell's inspector tracking separator bounds
