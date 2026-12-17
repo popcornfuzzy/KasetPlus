@@ -1,13 +1,34 @@
 import FoundationModels
 import SwiftUI
 
+// MARK: - PlaylistPageModelBox
+
+/// Keeps the page's view model once it is made.
+///
+/// The window is evaluated many times while a playlist opens and while it stays on screen, and each
+/// evaluation builds a new `PlaylistDetailView` value. Held in a box in `@State`, the page keeps the
+/// model it was opened with instead of making a new one — and re-reading the stored copy — each time.
+@MainActor
+private final class PlaylistPageModelBox {
+    var viewModel: PlaylistDetailViewModel?
+}
+
 // MARK: - PlaylistDetailView
 
 /// Detail view for a playlist showing its tracks.
 @available(macOS 26.0, *)
 struct PlaylistDetailView: View {
     let playlist: Playlist
-    @State var viewModel: PlaylistDetailViewModel
+    /// Keeps the page's model across the view values the window builds while the page opens.
+    @State private var modelBox = PlaylistPageModelBox()
+    /// Makes the page's model the first time the page is evaluated.
+    private let makeViewModel: () -> PlaylistDetailViewModel
+    /// Whether the first frame is the loading view while the real page (header, rows) is built on
+    /// the next pass. A page that already has its stored copy would otherwise lay the whole page
+    /// out before it could commit, and the push waited for that pass before it could slide in.
+    private let defersContentUntilOnScreen: Bool
+    /// True once the page has appeared; before that the page draws the loading view when it defers.
+    @State private var hasAppeared = false
 
     /// Pushes an artist page onto the stack this page is shown in. Handed in by whoever registered the
     /// page's navigation destinations, because a pushed page cannot reach the enclosing stack's path
@@ -185,35 +206,89 @@ struct PlaylistDetailView: View {
 
     private let logger = DiagnosticsLogger.ai
 
+    /// The page's model. Built once, on the first evaluation, and kept in `modelBox`.
+    private var viewModel: PlaylistDetailViewModel {
+        if let existing = self.modelBox.viewModel {
+            return existing
+        }
+        let model = self.makeViewModel()
+        self.modelBox.viewModel = model
+        return model
+    }
+
     init(
         playlist: Playlist,
         viewModel: PlaylistDetailViewModel,
         onNavigateToArtist: @escaping (Artist) -> Void
     ) {
         self.playlist = playlist
-        _viewModel = State(initialValue: viewModel)
         self.onNavigateToArtist = onNavigateToArtist
+        self.makeViewModel = { viewModel }
+        self.defersContentUntilOnScreen = false
+    }
+
+    /// - Parameter accountID: The account the page opens for, so the model can show its stored copy
+    ///   when the page draws it. The page opens on the loading view and builds the real page right
+    ///   after it is on screen, so the push and its slide do not wait for the full page to lay out.
+    init(
+        playlist: Playlist,
+        client: any YTMusicClientProtocol,
+        accountID: String?,
+        onNavigateToArtist: @escaping (Artist) -> Void
+    ) {
+        self.playlist = playlist
+        self.onNavigateToArtist = onNavigateToArtist
+        self.makeViewModel = {
+            PlaylistDetailViewModel(playlist: playlist, client: client, accountID: accountID)
+        }
+        self.defersContentUntilOnScreen = true
+    }
+
+    /// Whether the page shows its loading view rather than its content.
+    private var isShowingLoading: Bool {
+        if self.defersContentUntilOnScreen, !self.hasAppeared { return true }
+        switch self.viewModel.loadingState {
+        case .idle, .loading: return true
+        case .loaded, .loadingMore, .error: return false
+        }
+    }
+
+    /// The short crossfade between the loading view and the page it becomes.
+    private var loadingFade: Animation? {
+        AccessibilityMotion.shared.reduceMotion ? nil : .easeOut(duration: 0.12)
     }
 
     var body: some View {
-        Group {
-            switch self.viewModel.loadingState {
-            case .idle, .loading:
+        ZStack {
+            if self.defersContentUntilOnScreen, !self.hasAppeared {
+                // The light first frame: the push commits and starts its slide on this, and the
+                // stored copy is drawn on the next pass (see `.task` below).
                 LoadingView(String(localized: "Loading playlist..."))
-            case .loaded, .loadingMore:
-                if let detail = viewModel.playlistDetail {
-                    self.contentView(detail)
-                } else {
-                    ErrorView(title: String(localized: "Unable to load playlist"), message: String(localized: "Playlist not found")) {
+                    .transition(.opacity)
+            } else {
+                switch self.viewModel.loadingState {
+                case .idle, .loading:
+                    LoadingView(String(localized: "Loading playlist..."))
+                        .transition(.opacity)
+                case .loaded, .loadingMore:
+                    if let detail = viewModel.playlistDetail {
+                        self.contentView(detail)
+                            .transition(.opacity)
+                    } else {
+                        ErrorView(title: String(localized: "Unable to load playlist"), message: String(localized: "Playlist not found")) {
+                            Task { await self.viewModel.load() }
+                        }
+                        .transition(.opacity)
+                    }
+                case let .error(error):
+                    ErrorView(error: error) {
                         Task { await self.viewModel.load() }
                     }
-                }
-            case let .error(error):
-                ErrorView(error: error) {
-                    Task { await self.viewModel.load() }
+                    .transition(.opacity)
                 }
             }
         }
+        .animation(self.loadingFade, value: self.isShowingLoading)
         .accentBackground(from: self.viewModel.playlistDetail?.thumbnailURL?.highQualityThumbnailURL)
         .pageTitle(id: "playlist-\(self.playlist.id)", title: self.viewModel.playlistDetail?.title ?? self.playlist.title)
         // The controls are real toolbar items now: the window shell's inspector tracking separator bounds
@@ -233,6 +308,8 @@ struct PlaylistDetailView: View {
         // reload the page instead of leaving the previous channel's rows — and their like state —
         // on screen. See `PlaylistDetailViewModel.loadIfAccountChanged`.
         .task(id: self.accountService.currentAccount?.id) {
+            // The page is on screen now: let it draw the real page (header, rows) on the next pass.
+            self.hasAppeared = true
             // Logged before the loads below: this is the page reaching the screen, and the wait being
             // reported is the open's, not the network's.
             self.logger.info(

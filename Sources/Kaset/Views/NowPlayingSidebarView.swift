@@ -69,11 +69,23 @@ struct NowPlayingSidebarCredits {
 struct NowPlayingSidebarTrackCredits: View {
     let title: String
     let credits: NowPlayingSidebarCredits
+    /// A trailing control beside the title (the column passes its Add to Playlist button).
+    var accessory: AnyView? = nil
     var onOpen: (DetailNavigationRoute) -> Void = { _ in }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Whether the pointer is over the title row, which reveals its chevron.
+    @State private var isHoveringTitle = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            self.titleView
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                self.titleView
+                if let accessory = self.accessory {
+                    accessory
+                }
+            }
             self.artistView
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -83,29 +95,60 @@ struct NowPlayingSidebarTrackCredits: View {
     /// it has always been, with the full title one hover away when it truncates.
     ///
     /// Its button takes the row's whole width so the row is the target, not the glyphs: a title that
-    /// truncated after three words was a click that landed on nothing.
+    /// truncated after three words was a click that landed on nothing. The chevron rides inside that
+    /// button beside the text, so it is as clickable as the title once it shows.
     @ViewBuilder
     private var titleView: some View {
-        let title = Text(self.title)
-            .font(.system(size: 17, weight: .bold))
-            .lineLimit(2)
-            .truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        let font = Font.system(size: 17, weight: .bold)
 
         Group {
             if let album = self.credits.album {
                 Button {
                     self.onOpen(.album(album))
                 } label: {
-                    title.contentShape(.rect)
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(self.title)
+                            .font(font)
+                            .lineLimit(2)
+                            .truncationMode(.tail)
+                            .multilineTextAlignment(.leading)
+                        self.titleChevron
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .help(String(localized: "Open the album"))
+                .onHover { hovering in
+                    withAnimation(AppAnimation.quick) {
+                        self.isHoveringTitle = hovering
+                    }
+                }
             } else {
-                title.help(self.title)
+                Text(self.title)
+                    .font(font)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(self.title)
             }
         }
         .accessibilityIdentifier(AccessibilityID.NowPlayingSidebar.trackTitle)
+    }
+
+    /// The small chevron beside a clickable title: it slides in while the title is hovered.
+    private var titleChevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .opacity(self.isHoveringTitle ? 1 : 0)
+            .offset(x: self.titleChevronOffset)
+    }
+
+    private var titleChevronOffset: CGFloat {
+        guard !self.reduceMotion else { return 0 }
+        return self.isHoveringTitle ? 0 : -3
     }
 
     /// The credited artists on one line, each opening its own page.
@@ -185,6 +228,7 @@ struct NowPlayingSidebarView: View {
     @Environment(CanvasService.self) private var canvasService
     @Environment(PodcastTranscriptService.self) private var transcriptService
     @Environment(CommentsService.self) private var commentsService
+    @Environment(LibraryViewModel.self) private var libraryViewModel: LibraryViewModel?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Width of the column this view is drawn in, supplied by the window.
@@ -582,7 +626,30 @@ struct NowPlayingSidebarView: View {
         NowPlayingSidebarTrackCredits(
             title: self.playerService.currentTrack?.title ?? String(localized: "No Song Playing"),
             credits: self.credits,
+            accessory: self.addToPlaylistAccessory,
             onOpen: self.onOpen
+        )
+    }
+
+    /// The quick Add to Playlist button beside the title: the player bar's own button and popover, for a
+    /// song (an episode has no playlist row to land in).
+    private var addToPlaylistAccessory: AnyView? {
+        guard !self.playerService.isCurrentTrackPodcast,
+              let track = self.playerService.currentTrack,
+              let client = self.libraryViewModel?.client ?? self.playerService.ytMusicClient
+        else { return nil }
+
+        return AnyView(
+            AddToPlaylistPopoverButton(
+                song: track,
+                client: client,
+                libraryViewModel: self.libraryViewModel,
+                preferredLikeStatus: self.playerService.currentTrackLikeStatus,
+                icon: "plus.circle",
+                iconSize: 15,
+                usePressableStyle: true
+            )
+            .accessibilityLabel(String(localized: "Add to Playlist"))
         )
     }
 

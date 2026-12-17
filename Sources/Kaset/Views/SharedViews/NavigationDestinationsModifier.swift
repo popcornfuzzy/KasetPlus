@@ -43,22 +43,16 @@ struct NavigationDestinationsModifier: ViewModifier {
                         // Fallback - shouldn't happen
                         PlaylistDetailView(
                             playlist: playlist,
-                            viewModel: PlaylistDetailViewModel(
-                                playlist: playlist,
-                                client: self.client,
-                                accountID: self.accountService.currentAccount?.id
-                            ),
+                            client: self.client,
+                            accountID: self.accountService.currentAccount?.id,
                             onNavigateToArtist: { artist in self.artistPath.wrappedValue.append(artist) }
                         )
                     }
                 } else {
                     PlaylistDetailView(
                         playlist: playlist,
-                        viewModel: PlaylistDetailViewModel(
-                            playlist: playlist,
-                            client: self.client,
-                            accountID: self.accountService.currentAccount?.id
-                        ),
+                        client: self.client,
+                        accountID: self.accountService.currentAccount?.id,
                         onNavigateToArtist: { artist in self.artistPath.wrappedValue.append(artist) }
                     )
                 }

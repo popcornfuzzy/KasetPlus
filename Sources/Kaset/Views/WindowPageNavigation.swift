@@ -53,7 +53,12 @@ final class PageNavigationModel {
         open: @escaping @MainActor (DetailNavigationRoute) -> Void = { _ in }
     ) {
         self.owner = id
-        self.canGoBack = canGoBack
+        // Only a change is written: every write notifies the window, which reads this flag for the
+        // toolbar's back control. Opening a page at its root publishes `false` over `false`, and
+        // that must not cost a full window update while the page is still being built.
+        if self.canGoBack != canGoBack {
+            self.canGoBack = canGoBack
+        }
         self.goBackAction = goBack
         self.openAction = open
     }
@@ -62,7 +67,9 @@ final class PageNavigationModel {
     func retract(id: String) {
         guard self.owner == id else { return }
         self.owner = nil
-        self.canGoBack = false
+        if self.canGoBack {
+            self.canGoBack = false
+        }
         self.goBackAction = nil
         self.openAction = nil
     }
@@ -113,6 +120,10 @@ final class PageSlideTransition {
     /// How long a slide takes, which is AppKit's own push transition length.
     static let duration: CFTimeInterval = 0.25
 
+    /// The curve the slide follows: a soft start and a long, gentle landing, so the page settles into
+    /// place without the sudden stop `easeInEaseOut` gives it. The length is unchanged.
+    static let timingCurve = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)
+
     /// The key the transition is filed under.
     ///
     /// Stated as Core Animation's own name for it because that is the only key it answers to: a
@@ -162,7 +173,7 @@ final class PageSlideTransition {
         transition.type = .push
         transition.subtype = newDepth > oldDepth ? .fromRight : .fromLeft
         transition.duration = Self.duration
-        transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        transition.timingFunction = Self.timingCurve
         layer.add(transition, forKey: Self.animationKey)
         let direction = newDepth > oldDepth ? "push" : "pop"
         DiagnosticsLogger.ui.info(

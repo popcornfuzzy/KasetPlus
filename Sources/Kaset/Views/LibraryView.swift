@@ -110,11 +110,8 @@ struct LibraryView: View {
             .navigationDestination(for: Playlist.self) { playlist in
                 PlaylistDetailView(
                     playlist: playlist,
-                    viewModel: PlaylistDetailViewModel(
-                        playlist: playlist,
-                        client: self.viewModel.client,
-                        accountID: self.accountService.currentAccount?.id
-                    ),
+                    client: self.viewModel.client,
+                    accountID: self.accountService.currentAccount?.id,
                     onNavigateToArtist: { artist in self.navigationPath.append(artist) }
                 )
             }

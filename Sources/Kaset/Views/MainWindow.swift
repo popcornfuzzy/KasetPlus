@@ -638,6 +638,7 @@ struct MainWindow: View {
                     onOpen: { route in self.openFromNowPlayingSidebar(route) }
                 )
             }
+            .environment(self.libraryViewModel)
         } else {
             Color.clear
         }
@@ -804,11 +805,8 @@ struct MainWindow: View {
         DetailNavigationStack(id: "playlist-\(playlist.id)") { path in
             PlaylistDetailView(
                 playlist: playlist,
-                viewModel: PlaylistDetailViewModel(
-                    playlist: playlist,
-                    client: self.client,
-                    accountID: self.accountService.currentAccount?.id
-                ),
+                client: self.client,
+                accountID: self.accountService.currentAccount?.id,
                 onNavigateToArtist: { artist in path.wrappedValue.append(artist) }
             )
             .navigationDestinations(client: self.client, artistPath: path)
@@ -872,11 +870,8 @@ struct MainWindow: View {
                 DetailNavigationStack(id: "likedMusic") { path in
                     PlaylistDetailView(
                         playlist: self.likedMusicPlaylist,
-                        viewModel: PlaylistDetailViewModel(
-                            playlist: self.likedMusicPlaylist,
-                            client: self.client,
-                            accountID: self.accountService.currentAccount?.id
-                        ),
+                        client: self.client,
+                        accountID: self.accountService.currentAccount?.id,
                         onNavigateToArtist: { artist in path.wrappedValue.append(artist) }
                     )
                     .navigationDestinations(client: self.client, artistPath: path)
