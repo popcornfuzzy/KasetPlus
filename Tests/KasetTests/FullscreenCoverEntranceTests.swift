@@ -87,4 +87,33 @@ struct FullscreenCoverEntranceTests {
         )
         #expect(!entrance.isMeasurable)
     }
+
+    @Test("The cover's corner starts at the bar thumbnail's radius and lands at the card's")
+    func cornerRadiusStartsAtTheThumbnailAndLandsAtTheCard() {
+        let entrance = Self.sample
+        let restRadius: CGFloat = 14
+        let startLocal = entrance.cornerRadius(at: 0, restRadius: restRadius)
+        #expect(abs(startLocal * entrance.scale(at: 0) - FullscreenCoverEntrance.barThumbnailCornerRadius) < 0.001)
+        let endLocal = entrance.cornerRadius(at: 1, restRadius: restRadius)
+        #expect(abs(endLocal * entrance.scale(at: 1) - restRadius) < 0.001)
+    }
+
+    @Test("A paused cover still starts with the thumbnail's corner radius")
+    func pausedCornerRadiusStartsAtTheThumbnail() {
+        var entrance = Self.sample
+        entrance.restScale = 0.94
+        let restRadius: CGFloat = 14
+        let startLocal = entrance.cornerRadius(at: 0, restRadius: restRadius)
+        #expect(abs(startLocal * entrance.scale(at: 0) * entrance.restScale
+            - FullscreenCoverEntrance.barThumbnailCornerRadius) < 0.001)
+        let endLocal = entrance.cornerRadius(at: 1, restRadius: restRadius)
+        #expect(abs(endLocal * entrance.scale(at: 1) * entrance.restScale
+            - restRadius * entrance.restScale) < 0.001)
+    }
+
+    @Test("Before either frame is measured, the corner is the resting radius")
+    func unmeasuredCornerRadiusIsTheRestRadius() {
+        let entrance = FullscreenCoverEntrance(restFrame: .zero, originFrame: .zero)
+        #expect(entrance.cornerRadius(at: 0, restRadius: 14) == 14)
+    }
 }

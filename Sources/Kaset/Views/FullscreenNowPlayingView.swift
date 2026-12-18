@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 
 /// In-window fullscreen now-playing experience with artwork, synced lyrics, and transport controls.
@@ -212,6 +213,8 @@ struct FullscreenNowPlayingView: View {
             await self.loadCanvasWhenReady()
         }
         .onDisappear {
+            // The cover is gone with the view, so the bar's own thumbnail is the only artwork left.
+            FullscreenCoverMotion.shared.coverReturnedToBar()
             self.endPresentation()
         }
     }
@@ -510,6 +513,7 @@ struct FullscreenNowPlayingView: View {
             self.entranceProgress = 0
             self.chromeProgress = 0
             self.backdropProgress = 0
+            FullscreenCoverMotion.shared.coverReturnedToBar()
             return
         }
         // The cover flies back to the bar and the chrome sinks and fades over the panel. The panel itself
@@ -532,6 +536,8 @@ struct FullscreenNowPlayingView: View {
                 self.backdropProgress = 0
                 // The move has landed, so the player can go in one frame. The window keeps it mounted.
                 self.isVisible = false
+                // The bar's thumbnail comes back in the same frame the cover leaves: it landed on it.
+                FullscreenCoverMotion.shared.coverReturnedToBar()
             }
         }
     }
@@ -610,8 +616,10 @@ struct FullscreenNowPlayingView: View {
         // Invisible switch: a click anywhere on the artwork flips between the still cover and the
         // animated canvas.
         .overlay { self.canvasSwitch }
-        .clipShape(RoundedRectangle(cornerRadius: Layout.artworkCornerRadius, style: .continuous))
-        .shadow(color: .black.opacity(0.5), radius: 24, y: 10)
+        .clipShape(RoundedRectangle(cornerRadius: self.artworkCornerRadius, style: .continuous))
+        // No shadow at the bar's size: the thumbnail in the bar has none, so a shadow present at the
+        // handoff would pop. It appears as the cover grows away from the bar.
+        .shadow(color: .black.opacity(0.5 * Double(self.entranceProgress)), radius: 24, y: 10)
         .scaleEffect(self.artworkScale)
         .animation(self.reduceMotion ? nil : AppAnimation.spring, value: self.artworkScale)
     }
@@ -671,6 +679,15 @@ struct FullscreenNowPlayingView: View {
     /// is decoration, nothing reads from it.
     private var artworkScale: CGFloat {
         (self.reduceMotion || self.playerService.isPlaying) ? 1 : Layout.pausedArtworkScale
+    }
+
+    /// The clip's corner radius at the current progress, in the card's own (unscaled) space.
+    ///
+    /// The card is clipped before it is scaled, so the radius on screen is this one times the scales
+    /// on the card. It starts as the bar thumbnail's corner and lands as the card's own, which is
+    /// what keeps the handoff between the bar's thumbnail and the flying cover seamless.
+    private var artworkCornerRadius: CGFloat {
+        self.coverEntrance.cornerRadius(at: self.entranceProgress, restRadius: Layout.artworkCornerRadius)
     }
 
     /// Title and artist, centred under the artwork the way Apple Music stacks them.
@@ -977,7 +994,10 @@ struct FullscreenNowPlayingView: View {
         instant.disablesAnimations = true
         withTransaction(instant) {
             // Up in one frame: the cover starts its move from here, and a fade-in would show it twice.
+            // The bar's own thumbnail leaves in the same frame, so the cover replaces it instead of
+            // overlapping it.
             self.isVisible = true
+            FullscreenCoverMotion.shared.coverTookOverFromBar()
         }
         self.beginEntrance()
         self.fadeInBackdrop()
@@ -1186,6 +1206,34 @@ struct FullscreenNowPlayingView: View {
 enum FullscreenCoverOrigin {
     /// The bar's 36pt thumbnail, in window coordinates. `.zero` until the bar has been laid out.
     static var playerBarArtworkFrame: CGRect = .zero
+
+}
+
+// MARK: - FullscreenCoverMotion
+
+/// Whether the fullscreen player's cover is standing in for the player bar's thumbnail.
+///
+/// The cover is a second view of the same artwork, and it starts and lands exactly on the bar's
+/// 36pt thumbnail. With the bar's own thumbnail still drawn, the reader saw two copies through the
+/// whole move: one left in the bar and one flying, overlapping and then merging. The bar hides its
+/// thumbnail while this is true — from the frame the cover appears to the frame the overlay leaves
+/// after landing — so only one artwork is ever on screen.
+@MainActor
+@Observable
+final class FullscreenCoverMotion {
+    static let shared = FullscreenCoverMotion()
+
+    /// True while the fullscreen player owns the artwork: the opening move, the presentation and
+    /// the return to the bar.
+    private(set) var isCoverStandingInForBarThumbnail = false
+
+    func coverTookOverFromBar() {
+        self.isCoverStandingInForBarThumbnail = true
+    }
+
+    func coverReturnedToBar() {
+        self.isCoverStandingInForBarThumbnail = false
+    }
 }
 
 // MARK: - FullscreenCoverEntrance
@@ -1198,6 +1246,12 @@ enum FullscreenCoverOrigin {
 /// drawn smaller and closer to the bar, which keeps the artwork, its shadow and its canvas from
 /// re-laying out while they move.
 struct FullscreenCoverEntrance: Equatable {
+    /// Corner radius of the bar's 36pt thumbnail.
+    ///
+    /// The flying cover starts and lands with this radius, so swapping between the bar's thumbnail
+    /// and the cover does not change the shape of the artwork.
+    static let barThumbnailCornerRadius: CGFloat = 4
+
     /// The cover's resting frame, in window coordinates.
     var restFrame: CGRect
     /// The bar's thumbnail, in window coordinates.
@@ -1229,6 +1283,19 @@ struct FullscreenCoverEntrance: Equatable {
             width: (self.originFrame.midX - self.restFrame.midX) * remaining,
             height: (self.originFrame.midY - self.restFrame.midY) * remaining
         )
+    }
+
+    /// The card's clip corner radius at a progress, in the card's own (unscaled) coordinates.
+    ///
+    /// The card is clipped and then scaled, so the radius that reaches the screen is this one times
+    /// the scales on the card. It is the bar thumbnail's corner at 0 and the resting card's radius
+    /// at 1, so the shape changes continuously through the move.
+    func cornerRadius(at progress: CGFloat, restRadius: CGFloat) -> CGFloat {
+        guard self.isMeasurable else { return restRadius }
+        let start = Self.barThumbnailCornerRadius
+        let drawn = start + (restRadius * self.restScale - start) * progress
+        let scale = self.scale(at: progress) * self.restScale
+        return drawn / max(scale, 0.001)
     }
 }
 
