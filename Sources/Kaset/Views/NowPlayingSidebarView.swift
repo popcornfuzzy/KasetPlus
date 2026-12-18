@@ -78,6 +78,9 @@ struct NowPlayingSidebarTrackCredits: View {
     /// Whether the pointer is over the title row, which reveals its chevron.
     @State private var isHoveringTitle = false
 
+    /// IDs of the credited artists whose name is under the pointer, underlined while hovered.
+    @State private var hoveredArtistIDs: Set<String> = []
+
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -192,10 +195,18 @@ struct NowPlayingSidebarTrackCredits: View {
                     // Stated on the label, not only on the row: a name that opens a page must not look
                     // different from one that does not.
                     .foregroundStyle(.secondary)
+                    .underline(self.hoveredArtistIDs.contains(credit.artist.id))
                     .padding(.vertical, Self.artistHitboxInset)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                if hovering {
+                    self.hoveredArtistIDs.insert(credit.artist.id)
+                } else {
+                    self.hoveredArtistIDs.remove(credit.artist.id)
+                }
+            }
             .accessibilityIdentifier(AccessibilityID.NowPlayingSidebar.trackArtist(credit.artist.id))
         } else {
             Text(credit.artist.name)

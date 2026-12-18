@@ -86,6 +86,9 @@ struct PlaylistDetailView: View {
     /// Video IDs of recommendations whose add request is in flight.
     @State private var addingRecommendationVideoIds: Set<String> = []
 
+    /// IDs of the header artists whose name is under the pointer, underlined while hovered.
+    @State private var hoveredArtistIDs: Set<String> = []
+
     /// Scroll distance from the bottom, in points, at which the next page is requested.
     /// Requesting a page this early keeps the fetch and its spinner below the visible
     /// window, so scrolling never waits on the network.
@@ -644,9 +647,17 @@ struct PlaylistDetailView: View {
                 Text(artist.name)
                     .fontWeight(.semibold)
                     .foregroundStyle(.primary)
+                    .underline(self.hoveredArtistIDs.contains(artist.id))
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                if hovering {
+                    self.hoveredArtistIDs.insert(artist.id)
+                } else {
+                    self.hoveredArtistIDs.remove(artist.id)
+                }
+            }
             .accessibilityIdentifier(AccessibilityID.PlaylistDetail.artistCredit(artist.id))
         } else {
             Text(artist.name)
