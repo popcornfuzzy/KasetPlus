@@ -441,7 +441,7 @@ struct PlayerBar: View {
                     .resizable()
                     .aspectRatio(contentMode: .fill)
             } placeholder: {
-                RoundedRectangle(cornerRadius: 4)
+                RoundedRectangle(cornerRadius: FullscreenCoverEntrance.barThumbnailCornerRadius)
                     .fill(.quaternary)
                     .overlay {
                         CassetteIcon(size: 20)
@@ -449,12 +449,16 @@ struct PlayerBar: View {
                     }
             }
             .frame(width: 36, height: 36)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .clipShape(RoundedRectangle(cornerRadius: FullscreenCoverEntrance.barThumbnailCornerRadius))
             // The fullscreen player's cover grows out of this thumbnail, so its frame is recorded here in
             // window coordinates — the same space the player measures its own cover in.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                 FullscreenCoverOrigin.playerBarArtworkFrame = frame
             }
+            // While the fullscreen player is up, its cover is the one artwork on screen — it starts and
+            // lands exactly here. Drawing this thumbnail too would leave two overlapping copies that
+            // merge through the move (`FullscreenCoverMotion`).
+            .opacity(FullscreenCoverMotion.shared.isCoverStandingInForBarThumbnail ? 0 : 1)
 
             // Track info
             if let track = playerService.currentTrack {

@@ -256,6 +256,7 @@ final class KasetHarness {
             "childWindows": window.childWindows?.count ?? 0,
             "fullscreenPresented": self.services.playerService.showFullscreenNowPlaying,
             "barThumbnail": Self.dict(FullscreenCoverOrigin.playerBarArtworkFrame),
+            "coverStandingInForBarThumbnail": FullscreenCoverMotion.shared.isCoverStandingInForBarThumbnail,
         ]
     }
 
@@ -433,6 +434,9 @@ final class KasetHarness {
             "hostBelowTitlebar": (open["hostBelowTitlebar"] as? Bool) == true,
             "hostTakesClicks": (open["hostTakesClicks"] as? Bool) == true,
             "playerStaysOpen": (later["fullscreenPresented"] as? Bool) == true,
+            "coverReplacesBarThumbnailWhileOpen": (open["coverStandingInForBarThumbnail"] as? Bool) == true
+                && (later["coverStandingInForBarThumbnail"] as? Bool) == true,
+            "barThumbnailRestoredAfterClose": (closed["coverStandingInForBarThumbnail"] as? Bool) == false,
             "bandShowsThePlayer": abs((openPixels["band"] ?? 1) - (openPixels["page"] ?? 0)) < 0.35,
             "closeRestoresSplit": Self.sameRect(closed["split"], before["split"]),
             "closeRestoresToolbar": (closed["toolbarVisible"] as? Bool) == (before["toolbarVisible"] as? Bool),

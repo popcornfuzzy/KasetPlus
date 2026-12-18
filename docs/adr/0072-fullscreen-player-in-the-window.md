@@ -97,6 +97,14 @@ beside it, and `FullscreenCoverEntrance` turns the pair into a scale and an offs
 nothing is swapped in at the end — and the close is the same move backwards. The move belongs to the
 player's own state, and the presentation flag is written without an animation.
 
+**One artwork, not two.** The flying card is a second view of the same artwork, and the bar's 36 pt
+thumbnail stayed visible underneath it — through the fade of the backdrop for the whole opening move,
+and in the bar while the cover flew back. The reader saw two copies overlap at the start and merge into
+one. The bar now hides its thumbnail while the cover stands in for it (`FullscreenCoverMotion`), from
+the frame the cover appears until the frame the overlay leaves after landing; the two swap in the same
+frame. The cover also starts with the bar thumbnail's 4 pt corner radius and no shadow (both come in
+with the progress), so the handoff has no visible seam.
+
 **Escape has one route.** The player's key monitor answers it; the declarative `onExitCommand` is not
 used. An exit command arriving from the window's own bookkeeping closed the player about a second after
 it opened, with no keystroke and no line from the monitor.
