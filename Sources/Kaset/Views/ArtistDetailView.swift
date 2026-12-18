@@ -343,7 +343,6 @@ struct ArtistDetailView: View {
                 self.playMix(playlistId: mixPlaylistId, startVideoId: nil)
             },
             onSubscribe: {
-                HapticService.toggle()
                 Task { await self.viewModel.toggleSubscription() }
             }
         )
@@ -442,6 +441,14 @@ struct ArtistDetailView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(.primary.opacity(0.06), lineWidth: 1)
         }
+        .contextMenu {
+            AlbumContextMenuContent(
+                album: release.album,
+                client: self.viewModel.client,
+                playerService: self.playerService,
+                showsViewAlbum: true
+            )
+        }
     }
 
     /// Plays the promoted release without leaving the page. Drawn on top of the card's navigation
@@ -461,7 +468,7 @@ struct ArtistDetailView: View {
                 .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 1))
                 .contentShape(.circle)
         }
-        .buttonStyle(.pressable(hapticFeedback: .playbackAction))
+        .buttonStyle(.pressable)
         .help("Play \(release.album.title)")
         .accessibilityLabel("Play \(release.album.title)")
     }

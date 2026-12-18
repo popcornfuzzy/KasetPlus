@@ -565,6 +565,18 @@ struct PlaylistDetailView: View {
             self.headerButtons(detail)
                 .padding(.leading, Self.artworkSize + 20)
         }
+        .modifier(AlbumHeaderContextMenu(
+            detail: detail,
+            album: self.makeFallbackAlbum(from: detail),
+            client: self.viewModel.client,
+            playerService: self.playerService,
+            library: detail.isAlbum && self.offersLibraryAction(for: detail)
+                ? AlbumContextMenuContent.LibraryAction(
+                    isInLibrary: self.isInLibrary || self.isAddedToLibrary,
+                    toggle: { self.toggleLibrary() }
+                )
+                : nil
+        ))
         .popover(isPresented: self.$showRenamePlaylistPopover, arrowEdge: .top) {
             self.renamePlaylistPopover
         }
@@ -1444,7 +1456,6 @@ struct PlaylistDetailView: View {
         // below reaches a playlist the library already holds, which is the case the action is kept for on a
         // page whose own ID the library cannot hold.
         let item = self.libraryPlaylist
-        HapticService.success()
         Task {
             let succeeded: Bool = if currentlyInLibrary {
                 await SongActionsHelper.removePlaylistFromLibrary(
@@ -2017,6 +2028,32 @@ private struct PlaylistToolbarControls: View {
         }
         .help(Text("Sort by \(detail.effectiveSortOrder.displayName). This order is saved to your YouTube Music account."))
         .disabled(self.viewModel.isChangingSortOrder)
+    }
+}
+
+/// Adds the album's right-click menu to the header on album pages only; a playlist header gets none.
+@available(macOS 26.0, *)
+private struct AlbumHeaderContextMenu: ViewModifier {
+    let detail: PlaylistDetail
+    let album: Album
+    let client: any YTMusicClientProtocol
+    let playerService: PlayerService
+    let library: AlbumContextMenuContent.LibraryAction?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if self.detail.isAlbum {
+            content.contextMenu {
+                AlbumContextMenuContent(
+                    album: self.album,
+                    client: self.client,
+                    playerService: self.playerService,
+                    library: self.library
+                )
+            }
+        } else {
+            content
+        }
     }
 }
 

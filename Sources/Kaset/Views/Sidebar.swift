@@ -129,11 +129,6 @@ struct Sidebar: View {
                 .clipShape(Rectangle())
                 .animation(nil, value: self.selection)
                 .accessibilityIdentifier(AccessibilityID.Sidebar.container)
-                .onChange(of: self.selection) { _, newValue in
-                    if newValue != nil {
-                        HapticService.navigation()
-                    }
-                }
             }
 
             Divider()

@@ -24,7 +24,6 @@ struct CastButton: View {
     /// The button and its popover, with no modifiers layered between them.
     private var deviceMenuButton: some View {
         Button {
-            HapticService.toggle()
             if self.castService == nil {
                 // Surfacing this here means a missing environment never looks like a dead button.
                 DiagnosticsLogger.cast.error("Cast button tapped, but CastService is not in the environment")
@@ -106,7 +105,6 @@ struct CastDevicePopover: View {
 
             if self.castService != nil {
                 Button {
-                    HapticService.toggle()
                     self.castService?.refresh()
                 } label: {
                     Image(systemName: "arrow.clockwise")
@@ -261,7 +259,6 @@ struct CastDevicePopover: View {
         let isActive = castService.activeDevice?.id == device.id
 
         return Button {
-            HapticService.toggle()
             castService.cast(to: device)
         } label: {
             HStack(spacing: 8) {
@@ -304,7 +301,6 @@ struct CastDevicePopover: View {
 
     private func stopButton(_ castService: CastService) -> some View {
         Button {
-            HapticService.toggle()
             castService.stopCasting()
             self.isPresented = false
         } label: {

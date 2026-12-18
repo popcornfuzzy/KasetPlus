@@ -554,7 +554,6 @@ struct PlayerBar: View {
         HStack(spacing: 16) {
             // Shuffle
             Button {
-                HapticService.toggle()
                 self.playerService.toggleShuffle()
             } label: {
                 Image(systemName: "shuffle")
@@ -627,7 +626,6 @@ struct PlayerBar: View {
 
             // Repeat
             Button {
-                HapticService.toggle()
                 self.playerService.cycleRepeatMode()
             } label: {
                 Image(systemName: self.repeatIcon)
@@ -727,10 +725,6 @@ struct PlayerBar: View {
             .onChange(of: self.volumeValue) { oldValue, newValue in
                 // Apply volume changes in real-time during dragging for immediate feedback
                 if self.isAdjustingVolume {
-                    // Haptic feedback at slider boundaries
-                    if (oldValue > 0 && newValue == 0) || (oldValue < 1 && newValue == 1) {
-                        HapticService.sliderBoundary()
-                    }
                     Task {
                         await self.playerService.setVolume(newValue)
                     }
@@ -809,7 +803,6 @@ struct PlayerBar: View {
                 // Lyrics button — the transcript's button on an episode, which has no lyrics to show:
                 // it opens the column's transcript page rather than the lyric sheet.
                 Button {
-                    HapticService.toggle()
                     withAnimation(AppAnimation.standard) {
                         if self.playerService.isNowPlayingSidebarEnabled {
                             self.playerService.toggleNowPlayingSidebar(
@@ -832,7 +825,6 @@ struct PlayerBar: View {
 
                 // Queue button
                 Button {
-                    HapticService.toggle()
                     withAnimation(AppAnimation.standard) {
                         if self.playerService.isNowPlayingSidebarEnabled {
                             self.playerService.toggleNowPlayingSidebar(page: .queue)
@@ -855,7 +847,6 @@ struct PlayerBar: View {
 
             // Fullscreen now-playing button
             Button {
-                HapticService.toggle()
                 DiagnosticsLogger.player.debug(
                     "Fullscreen button clicked, toggling showFullscreenNowPlaying from \(self.playerService.showFullscreenNowPlaying)"
                 )

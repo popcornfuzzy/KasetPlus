@@ -73,7 +73,6 @@ struct SearchSuggestionList: View {
         }
         .buttonStyle(.interactiveRow(
             cornerRadius: Self.rowCornerRadius,
-            hapticFeedback: .navigation,
             drawsBackground: false
         ))
         .onHover { hovering in

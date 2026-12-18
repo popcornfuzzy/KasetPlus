@@ -623,7 +623,6 @@ struct FullscreenNowPlayingView: View {
     private var canvasSwitch: some View {
         if self.canToggleCanvas {
             Button {
-                HapticService.toggle()
                 self.canvasService.toggleCanvasVisibility()
             } label: {
                 Color.clear.contentShape(.rect)
@@ -730,7 +729,7 @@ struct FullscreenNowPlayingView: View {
                 tint: self.playerService.shuffleEnabled ? .red : .white,
                 accessibilityLabel: String(localized: "Shuffle"),
                 accessibilityValue: self.playerService.shuffleEnabled ? String(localized: "On") : String(localized: "Off")
-            ) { HapticService.toggle(); self.playerService.toggleShuffle() }
+            ) { self.playerService.toggleShuffle() }
 
             self.transportButton(
                 systemImage: "backward.fill",
@@ -760,7 +759,7 @@ struct FullscreenNowPlayingView: View {
                 tint: self.playerService.repeatMode != .off ? .red : .white,
                 accessibilityLabel: String(localized: "Repeat"),
                 accessibilityValue: self.repeatAccessibilityValue
-            ) { HapticService.toggle(); self.playerService.cycleRepeatMode() }
+            ) { self.playerService.cycleRepeatMode() }
 
             self.transportButton(
                 systemImage: self.playerService.currentTrackLikeStatus == .like ? "hand.thumbsup.fill" : "hand.thumbsup",

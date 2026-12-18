@@ -15,9 +15,6 @@ struct InteractiveCardStyle: ButtonStyle {
     /// Scale factor when pressed.
     var pressScale: CGFloat = 0.98
 
-    /// Optional haptic feedback type to trigger on press.
-    var hapticFeedback: HapticService.FeedbackType?
-
     /// Whether the card answers the pointer.
     ///
     /// A horizontal row passes `false` for as long as it is being scrolled: cards travelling under a
@@ -46,11 +43,6 @@ struct InteractiveCardStyle: ButtonStyle {
             .onHover { hovering in
                 self.isHovering = hovering
             }
-            .onChange(of: configuration.isPressed) { _, isPressed in
-                if isPressed, let feedback = hapticFeedback {
-                    HapticService.perform(feedback)
-                }
-            }
     }
 }
 
@@ -64,9 +56,6 @@ struct InteractiveRowStyle: ButtonStyle {
 
     /// Hover background color.
     var hoverColor: Color = .primary.opacity(0.06)
-
-    /// Optional haptic feedback type to trigger on press.
-    var hapticFeedback: HapticService.FeedbackType?
 
     /// Whether the hover highlight is active. Lists that scroll rows under a stationary
     /// pointer set this to `false` while scrolling so every row passing beneath the cursor
@@ -102,11 +91,6 @@ struct InteractiveRowStyle: ButtonStyle {
             .onHover { hovering in
                 self.isPointerInside = hovering
             }
-            .onChange(of: configuration.isPressed) { _, isPressed in
-                if isPressed, let feedback = hapticFeedback {
-                    HapticService.perform(feedback)
-                }
-            }
     }
 }
 
@@ -118,19 +102,11 @@ struct PressableButtonStyle: ButtonStyle {
     /// Scale factor when pressed.
     var pressScale: CGFloat = 0.9
 
-    /// Optional haptic feedback type to trigger on press.
-    var hapticFeedback: HapticService.FeedbackType?
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? self.pressScale : 1.0)
             .opacity(configuration.isPressed ? 0.7 : 1.0)
             .animation(AppAnimation.quick, value: configuration.isPressed)
-            .onChange(of: configuration.isPressed) { _, isPressed in
-                if isPressed, let feedback = hapticFeedback {
-                    HapticService.perform(feedback)
-                }
-            }
     }
 }
 
@@ -170,14 +146,12 @@ extension ButtonStyle where Self == InteractiveCardStyle {
         showShadow: Bool = true,
         hoverScale: CGFloat = 1.02,
         pressScale: CGFloat = 0.98,
-        hapticFeedback: HapticService.FeedbackType? = nil,
         isHoverEnabled: Bool = true
     ) -> InteractiveCardStyle {
         InteractiveCardStyle(
             showShadow: showShadow,
             hoverScale: hoverScale,
             pressScale: pressScale,
-            hapticFeedback: hapticFeedback,
             isHoverEnabled: isHoverEnabled
         )
     }
@@ -190,20 +164,18 @@ extension ButtonStyle where Self == InteractiveRowStyle {
         InteractiveRowStyle()
     }
 
-    /// Interactive row style with custom corner radius and optional haptic feedback.
+    /// Interactive row style with custom corner radius.
     /// - Parameter isHoverEnabled: Pass `false` while a list is scrolling to keep rows
     ///   passing under the pointer from animating their hover highlight.
     /// - Parameter drawsBackground: Pass `false` when the row draws its own highlight across the
     ///   full width of the list; the style then only provides press feedback.
     static func interactiveRow(
         cornerRadius: CGFloat = 8,
-        hapticFeedback: HapticService.FeedbackType? = nil,
         isHoverEnabled: Bool = true,
         drawsBackground: Bool = true
     ) -> InteractiveRowStyle {
         InteractiveRowStyle(
             cornerRadius: cornerRadius,
-            hapticFeedback: hapticFeedback,
             isHoverEnabled: isHoverEnabled,
             drawsBackground: drawsBackground
         )
@@ -215,11 +187,6 @@ extension ButtonStyle where Self == PressableButtonStyle {
     /// Pressable button style with scale feedback.
     static var pressable: PressableButtonStyle {
         PressableButtonStyle()
-    }
-
-    /// Pressable button style with optional haptic feedback.
-    static func pressable(hapticFeedback: HapticService.FeedbackType?) -> PressableButtonStyle {
-        PressableButtonStyle(hapticFeedback: hapticFeedback)
     }
 }
 

@@ -136,7 +136,6 @@ struct AddToPlaylistPopoverButton: View {
 
     private var baseButton: some View {
         Button {
-            HapticService.toggle()
             self.isPresented.toggle()
         } label: {
             Image(systemName: self.icon)

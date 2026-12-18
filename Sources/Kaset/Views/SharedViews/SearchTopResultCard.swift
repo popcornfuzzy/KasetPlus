@@ -293,7 +293,7 @@ struct SearchTopResultCard: View {
             .padding(Self.rowInset)
             .contentShape(.rect(cornerRadius: Self.rowCornerRadius))
         }
-        .buttonStyle(.interactiveRow(cornerRadius: Self.rowCornerRadius, hapticFeedback: .navigation))
+        .buttonStyle(.interactiveRow(cornerRadius: Self.rowCornerRadius))
         .contextMenu { self.contextMenu(item) }
     }
 

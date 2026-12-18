@@ -505,7 +505,6 @@ struct CommandBarView: View {
             }
 
         case .queue:
-            HapticService.success()
             if intent.query == "__clear__" {
                 self.playerService.clearQueue()
                 self.resultMessage = "Queue cleared"
@@ -514,7 +513,6 @@ struct CommandBarView: View {
             }
 
         case .shuffle:
-            HapticService.toggle()
             if intent.shuffleScope == "queue" {
                 self.playerService.shuffleQueue()
                 self.resultMessage = "Queue shuffled"
@@ -555,7 +553,6 @@ struct CommandBarView: View {
             self.resultMessage = "Playing"
 
         case .search:
-            HapticService.success()
             // Switch to search view with the query
             self.fallbackToSearch()
         }

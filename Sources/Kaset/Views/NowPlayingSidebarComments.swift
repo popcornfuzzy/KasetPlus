@@ -197,7 +197,6 @@ struct NowPlayingSidebarCommentsPage: View {
             ForEach(self.commentsService.availableSorts) { option in
                 let isSelected = option == self.commentsService.sort
                 Button {
-                    HapticService.toggle()
                     Task { await self.commentsService.select(sort: option) }
                 } label: {
                     Text(option.title)
@@ -446,7 +445,6 @@ struct NowPlayingSidebarCommentRow: View {
         HStack(spacing: 12) {
             if comment.actions.canLike {
                 Button {
-                    HapticService.toggle()
                     Task { await self.commentsService.toggleLike(commentId: comment.id) }
                 } label: {
                     HStack(spacing: 3) {
@@ -475,7 +473,6 @@ struct NowPlayingSidebarCommentRow: View {
 
             if comment.actions.canReply {
                 Button {
-                    HapticService.toggle()
                     withAnimation(AppAnimation.standard) { self.isReplying.toggle() }
                 } label: {
                     Text(String(localized: "Reply"))
@@ -490,7 +487,6 @@ struct NowPlayingSidebarCommentRow: View {
 
             if comment.hasReplies {
                 Button {
-                    HapticService.toggle()
                     if !self.showsReplies, self.comment.replies.isEmpty {
                         self.onShowReplies?()
                     }
@@ -535,7 +531,6 @@ struct NowPlayingSidebarCommentRow: View {
 
             if self.comment.hasUnloadedReplies, self.showsReplies {
                 Button {
-                    HapticService.toggle()
                     self.onShowReplies?()
                 } label: {
                     HStack(spacing: 4) {

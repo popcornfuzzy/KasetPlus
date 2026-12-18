@@ -54,13 +54,6 @@ struct DiscordSettingsView: View {
         .formStyle(.grouped)
         .frame(minWidth: 400, minHeight: 320)
         .navigationTitle("Discord")
-        .onChange(of: self.presence.status) { _, status in
-            switch status {
-            case .connected: HapticService.success()
-            case .failed: HapticService.error()
-            default: break
-            }
-        }
     }
 
     // MARK: - Bindings
@@ -69,7 +62,6 @@ struct DiscordSettingsView: View {
         Binding(
             get: { self.settings.discordRichPresenceEnabled },
             set: { isEnabled in
-                HapticService.toggle()
                 self.settings.discordRichPresenceEnabled = isEnabled
                 Task {
                     if isEnabled {
@@ -166,7 +158,6 @@ struct DiscordSettingsView: View {
                     DiagnosticsLogger.discord.error("Could not open Discord: \(error.localizedDescription, privacy: .public)")
                 }
             }
-            HapticService.success()
         } else if let download = URL(string: "https://discord.com/download") {
             NSWorkspace.shared.open(download)
         }
@@ -196,7 +187,6 @@ struct DiscordSettingsView: View {
 
         case .failed:
             Button("Try Again") {
-                HapticService.toggle()
                 Task { await self.presence.ensureConnected() }
             }
 
@@ -208,7 +198,6 @@ struct DiscordSettingsView: View {
             // Turns the feature off rather than dropping just the socket: the switch is what keeps
             // it connected, so a bare disconnect would be undone by the next connection pass.
             Button("Turn Off") {
-                HapticService.toggle()
                 self.settings.discordRichPresenceEnabled = false
                 Task { await self.presence.shutdown() }
             }

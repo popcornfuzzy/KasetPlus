@@ -201,7 +201,6 @@ struct PodcastTranscriptView: View {
     /// A chapter heading that seeks to the start of its section when clicked.
     private func chapterHeader(_ chapter: PodcastChapter, isCurrent: Bool) -> some View {
         Button {
-            HapticService.toggle()
             self.onSeek(chapter.startTimeMs)
         } label: {
             HStack(spacing: 8) {

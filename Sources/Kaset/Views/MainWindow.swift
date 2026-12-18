@@ -671,7 +671,6 @@ struct MainWindow: View {
               let title = self.playerService.nowPlayingSidebarPage?.toolbarTitle
         else { return nil }
         return NowPlayingSidebarToolbarHeader(title: title) {
-            HapticService.toggle()
             withAnimation(AppAnimation.standard) {
                 self.playerService.setNowPlayingSidebarPage(.overview)
             }

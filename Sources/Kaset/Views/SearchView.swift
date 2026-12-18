@@ -176,7 +176,6 @@ struct SearchView: View {
                 .focused(self.$isSearchFieldFocused)
                 .accessibilityIdentifier(AccessibilityID.Search.searchField)
                 .onSubmit {
-                    HapticService.success()
                     self.submitFromField()
                 }
                 .onKeyPress(.downArrow) {
@@ -708,49 +707,12 @@ struct SearchView: View {
 
     @ViewBuilder
     private func albumContextMenu(_ album: Album) -> some View {
-        Button {
-            let playlist = Playlist(album: album)
-            self.navigationPath.append(playlist)
-        } label: {
-            Label("View Album", systemImage: "square.stack")
-        }
-
-        Divider()
-
-        // Play / Play Next / Add to Queue for albums
-        Button {
-            SongActionsHelper.playAlbum(
-                album,
-                client: self.viewModel.client,
-                playerService: self.playerService
-            )
-        } label: {
-            Label("Play", systemImage: "play.fill")
-        }
-
-        Button {
-            SongActionsHelper.addAlbumToQueueNext(
-                album,
-                client: self.viewModel.client,
-                playerService: self.playerService
-            )
-        } label: {
-            Label("Play Next", systemImage: "text.insert")
-        }
-
-        Button {
-            SongActionsHelper.addAlbumToQueueLast(
-                album,
-                client: self.viewModel.client,
-                playerService: self.playerService
-            )
-        } label: {
-            Label("Add to Queue", systemImage: "text.append")
-        }
-
-        Divider()
-
-        ShareContextMenu.menuItem(for: album)
+        AlbumContextMenuContent(
+            album: album,
+            client: self.viewModel.client,
+            playerService: self.playerService,
+            showsViewAlbum: true
+        )
     }
 
     @ViewBuilder

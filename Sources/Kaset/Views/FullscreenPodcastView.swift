@@ -297,7 +297,6 @@ struct FullscreenPodcastView: View {
         GlassEffectContainer(spacing: Layout.topBarGlassClusterSpacing) {
             HStack(spacing: Layout.topBarControlSpacing) {
                 Button {
-                    HapticService.toggle()
                     self.close()
                 } label: {
                     Image(systemName: "xmark")
@@ -314,7 +313,6 @@ struct FullscreenPodcastView: View {
                 .accessibilityIdentifier(AccessibilityID.FullscreenPodcast.closeButton)
 
                 Button {
-                    HapticService.toggle()
                     withAnimation(AppAnimation.standard) {
                         self.showsTranscript.toggle()
                     }
@@ -553,7 +551,6 @@ struct FullscreenPodcastView: View {
             HStack {
                 Spacer(minLength: 0)
                 Button {
-                    HapticService.toggle()
                     withAnimation(AppAnimation.standard) {
                         self.videoPreferences.isVideoEnabled.toggle()
                     }
@@ -613,7 +610,6 @@ struct FullscreenPodcastView: View {
         Menu {
             ForEach(Self.playbackRates, id: \.self) { rate in
                 Button {
-                    HapticService.toggle()
                     self.playerService.setPlaybackRate(rate)
                 } label: {
                     if abs(rate - self.playerService.playbackRate) < 0.01 {
@@ -727,7 +723,6 @@ struct FullscreenPodcastView: View {
                         transcript: self.transcriptService.transcript,
                         currentTimeMs: self.transcriptTimeMs,
                         onSeek: { timeMs in
-                            HapticService.toggle()
                             self.transcriptTimeMs = timeMs
                             Task { await self.playerService.seek(to: TimeInterval(timeMs) / 1000) }
                         }

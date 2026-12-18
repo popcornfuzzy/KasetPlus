@@ -1306,24 +1306,21 @@ struct NowPlayingSidebarView: View {
     /// Flips the artwork between the still cover and its animated canvas, the choice the fullscreen
     /// player shares.
     private func toggleCanvas() {
-        HapticService.toggle()
         self.canvasService.toggleCanvasVisibility()
     }
 
     /// Flips the media between the video and the artwork, the video toggle's own action.
     private func toggleVideo() {
-        HapticService.toggle()
         self.playerService.toggleSidebarVideo()
     }
 
     private func expand(to page: NowPlayingSidebarPage) {
         // A card is one click target whose own content also handles clicks, so one press can arrive
         // twice (the header's button and the card's gesture). Opening the page that is already open is
-        // the same page, so the second arrival is dropped rather than ticking the haptic again.
+        // the same page, so the second arrival is dropped.
         guard self.drawnPage != page else { return }
         // A move is already running: there is no card on screen to grow from any more.
         guard self.expansion == nil else { return }
-        HapticService.toggle()
         // The move is not begun here: the change is all this does, and `pageDidChange` prepares the
         // window in the same update — so the page's first frame already carries the card's shape.
         self.playerService.setNowPlayingSidebarPage(page)
@@ -1577,7 +1574,6 @@ struct NowPlayingSidebarView: View {
 
     /// Shows or hides the episode's transcript. Nothing is fetched while it is closed.
     private func toggleTranscript() {
-        HapticService.toggle()
         withAnimation(AppAnimation.standard) {
             self.isTranscriptOpen.toggle()
         }
