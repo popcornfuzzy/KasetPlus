@@ -447,7 +447,7 @@ struct SingerTurnsTests {
             minimumFrameInterval: nil,
             emphasis: 0,
             style: .appleMusic,
-            onTap: {}
+            seekAction: LyricsSeekAction { _ in }
         )
         return self.host(root)
     }

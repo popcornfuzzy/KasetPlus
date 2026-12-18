@@ -11,7 +11,6 @@ import SwiftUI
 /// the player had a second copy of all of it that differed only in these numbers.
 ///
 /// So the numbers are the parameter. A palette cannot change when a row changes, only how it looks.
-@MainActor
 struct LyricsSheetPalette: Equatable {
     /// The line being read, and its backing vocal.
     var leadColor: Color = .primary
@@ -62,8 +61,6 @@ struct LyricsSheetPalette: Equatable {
     /// cannot be vertically squeezed; the player never did, and its rows are free to compress.
     var fixesLineSize: Bool = true
 
-    /// How strongly a row away from the highlight recedes out of focus.
-    var surfaceBlur: CGFloat = 0
     /// Whether pointing at a row lifts it a step back towards the highlight. The player has the room
     /// and the pointer for it; the panel's sheet is read, not browsed.
     var highlightsHoveredRows: Bool = false
@@ -79,8 +76,8 @@ struct LyricsSheetPalette: Equatable {
     /// padded every line twice.
     static let lyricsPage = LyricsSheetPalette(horizontalPadding: 0)
 
-    /// The fullscreen player's sheet: white over artwork, at twice the size, with the rows receding
-    /// out of focus away from the line being sung.
+    /// The fullscreen player's sheet: white over artwork, at twice the size, with the rows stepping
+    /// back away from the line being sung.
     static let fullscreen = LyricsSheetPalette(
         leadColor: .white,
         backgroundVocalColor: .white.opacity(0.55),
@@ -104,10 +101,35 @@ struct LyricsSheetPalette: Equatable {
         dotsVerticalPadding: 13,
         alignsContentToSingerEdge: true,
         fixesLineSize: false,
-        surfaceBlur: 1.3,
         highlightsHoveredRows: true,
         startsLyricsPollOnAppear: false
     )
+}
+
+// MARK: - LyricsSeekAction
+
+/// The sheet's seek action, held by identity instead of by closure value.
+///
+/// A row carries a tap handler. A fresh closure on every sheet re-render makes every row a new
+/// value even when nothing it draws changed, so SwiftUI reevaluated each settled row's paused
+/// timeline on every 10 Hz playback sample — nine rows redrawing their settled frame ten times a
+/// second for no visible change. One box lives for the sheet's lifetime and only its handler is
+/// kept current, so an unchanged row compares equal and SwiftUI skips it.
+@MainActor
+final class LyricsSeekAction {
+    private var handler: (Int) -> Void
+
+    init(_ handler: @escaping (Int) -> Void) {
+        self.handler = handler
+    }
+
+    func update(_ handler: @escaping (Int) -> Void) {
+        self.handler = handler
+    }
+
+    func callAsFunction(_ timeMs: Int) {
+        self.handler(timeMs)
+    }
 }
 
 // MARK: - SyncedLyricsDisplayView
@@ -150,7 +172,7 @@ struct SyncedLyricsDisplayView: View {
     let onSeek: (Int) -> Void
 
     /// A lyric line at the size the panel and the fullscreen player draw it.
-    static let defaultLineFontSize: CGFloat = 16
+    nonisolated static let defaultLineFontSize: CGFloat = 16
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The word animation the reader chose, read here so a change of style reaches every row.
@@ -199,6 +221,8 @@ struct SyncedLyricsDisplayView: View {
     @State private var resumeScrollGeneration = 0
     /// The row the pointer is over, on a sheet whose palette highlights one.
     @State private var hoveredLineId: UUID?
+    /// One stable seek box for every row's tap, so rows compare equal across samples.
+    @State private var seekAction: LyricsSeekAction
 
     /// How this row draws this frame: whether it runs on the display clock at all, and how often it
     /// may redraw. One decision, taken in one place (`KaraokeFrameBudget.plan`), because the two
@@ -259,6 +283,7 @@ struct SyncedLyricsDisplayView: View {
         self.lineFontSize = lineFontSize
         self.palette = palette
         self.onSeek = onSeek
+        _seekAction = State(initialValue: LyricsSeekAction(onSeek))
 
         let changes = KaraokeFillModel.lineChanges(in: lyrics)
         _changes = State(initialValue: changes)
@@ -275,7 +300,8 @@ struct SyncedLyricsDisplayView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
+        let _ = self.seekAction.update(self.onSeek)
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: self.palette.rowSpacing) {
                     Spacer().frame(height: self.palette.topSpacer)
@@ -394,7 +420,6 @@ struct SyncedLyricsDisplayView: View {
     // sing follows the line above it (`SyncedLyrics.isTrailingAligned(at:)`).
     let isTrailingAligned = self.lyrics.isTrailingAligned(at: index)
     let alignment: Alignment = isTrailingAligned ? .trailing : .leading
-    let seek: () -> Void = { self.onSeek(line.timeInMs) }
     // Anchored on the line the sheet has travelled to, not the one still being
     // sung: the scale-in belongs to the scroll, the brightness waits for the
     // first word, and the row being sung loses the full look as soon as the sheet
@@ -404,7 +429,6 @@ struct SyncedLyricsDisplayView: View {
         forLineAt: index,
         status: status,
         focusIndex: self.scrollLineIndex ?? self.currentLineIndex,
-        surfaceBlur: self.palette.surfaceBlur,
         isHovered: self.hoveredLineId == line.id
     )
     // Reduce Motion keeps the brightness and drops the travel.
@@ -416,23 +440,19 @@ struct SyncedLyricsDisplayView: View {
         // When this silence began — asked of the line *above* it, and measured from
         // that line's own words — is settled once for the row, not once per frame:
         // only the dots' state is a function of the display position.
-        let interlude = self.lyrics.pauseInterlude(forLineAt: index)
-        KaraokeTimeSource(
+        SyncedPauseRowView(
             line: line,
             status: status,
+            interlude: self.lyrics.pauseInterlude(forLineAt: index),
             isLive: plan.isLive,
             clock: self.clock,
-            minimumFrameInterval: plan.minimumInterval
-        ) { displayTimeMs in
-            SyncedPauseDotsLineView(
-                dots: SyncedLyrics.PauseDots(interlude: interlude, at: Int(displayTimeMs)),
-                status: status,
-                lineEmphasis: lineEmphasis,
-                isTrailingAligned: isTrailingAligned,
-                palette: self.palette,
-                onTap: seek
-            )
-        }
+            minimumFrameInterval: plan.minimumInterval,
+            lineEmphasis: lineEmphasis,
+            isTrailingAligned: isTrailingAligned,
+            palette: self.palette,
+            seekAction: self.seekAction
+        )
+        .equatable()
         .frame(maxWidth: .infinity, alignment: alignment)
         .onHover { isHovered in self.hover(line.id, isHovered: isHovered, status: status) }
         .id(line.id)
@@ -450,10 +470,11 @@ struct SyncedLyricsDisplayView: View {
             emphasis: self.karaokeEmphasis,
             style: self.animationStyle ?? self.settings.lyricsAnimationStyle,
             richTiming: self.richTiming,
-                                            fontSize: self.lineFontSize ?? self.palette.lineFontSize,
+            fontSize: self.lineFontSize ?? self.palette.lineFontSize,
             palette: self.palette,
-            onTap: seek
+            seekAction: self.seekAction
         )
+        .equatable()
         .frame(maxWidth: .infinity, alignment: alignment)
         .onHover { isHovered in self.hover(line.id, isHovered: isHovered, status: status) }
         .id(line.id)
@@ -770,6 +791,9 @@ struct KaraokeTimeSource<Content: View>: View {
     /// settled frame — fully sung for a line that has finished, untouched for one that has
     /// not started — once it is not.
     private func position(at date: Date) -> Double {
+        #if DEBUG
+        KaraokeDrawProbe.record(isLive: self.isLive)
+        #endif
         guard self.isLive else {
             return KaraokeFillModel.staticTimeMs(for: self.status, words: self.words, line: self.line)
         }
@@ -800,7 +824,7 @@ struct KaraokeTimeSource<Content: View>: View {
 @available(macOS 26.0, *)
 struct LyricLineEmphasis: Equatable {
     /// The row being sung: full size, full brightness, in its slot.
-    static let current = LyricLineEmphasis(scale: 1, opacity: 1, drift: 0, blur: 0)
+    static let current = LyricLineEmphasis(scale: 1, opacity: 1, drift: 0)
 
     /// How many steps the falloff counts before it stops: a long sheet must not become a funnel.
     private static let depthLimit = 4
@@ -823,13 +847,10 @@ struct LyricLineEmphasis: Equatable {
     var opacity: Double
     /// Vertical offset from the row's slot: the falloff's air, widest next to the line in focus.
     var drift: CGFloat
-    /// The fullscreen player's recede, deeper the further a row is from the highlight. The panel
-    /// keeps every row sharp.
-    var blur: CGFloat
 
     /// The row with every movement dropped, for Reduce Motion: brightness stays, motion goes.
     var settled: LyricLineEmphasis {
-        LyricLineEmphasis(scale: 1, opacity: self.opacity, drift: 0, blur: 0)
+        LyricLineEmphasis(scale: 1, opacity: self.opacity, drift: 0)
     }
 
     /// The look for a row, which is `values(distance:)` except for the one row that is both being sung
@@ -840,18 +861,16 @@ struct LyricLineEmphasis: Equatable {
         forLineAt index: Int,
         status: SyncedLyrics.LineStatus,
         focusIndex: Int?,
-        surfaceBlur: CGFloat = 0,
         isHovered: Bool = false
     ) -> LyricLineEmphasis {
         let distance = index - (focusIndex ?? -1)
         if status == .current, distance == 0 { return .current }
-        return self.values(distance: distance, surfaceBlur: surfaceBlur, isHovered: isHovered)
+        return self.values(distance: distance, isHovered: isHovered)
     }
 
     /// - Parameters:
     ///   - distance: signed distance from the line the sheet is anchored on, in lines — negative
     ///     above it, positive below, `0` for the line it has travelled to.
-    ///   - surfaceBlur: this surface's recede strength, `0` for the panel.
     ///   - isHovered: the reader is pointing at the row, which lifts it a step back towards the
     ///     highlight.
     ///
@@ -859,12 +878,11 @@ struct LyricLineEmphasis: Equatable {
     /// model calls current as well, and that one does not come through here.
     static func values(
         distance: Int,
-        surfaceBlur: CGFloat = 0,
         isHovered: Bool = false
     ) -> LyricLineEmphasis {
         guard distance != 0 else {
             let opacity = isHovered ? min(0.92, Self.focusedOpacity + 0.08) : Self.focusedOpacity
-            return LyricLineEmphasis(scale: 1, opacity: opacity, drift: 0, blur: 0)
+            return LyricLineEmphasis(scale: 1, opacity: opacity, drift: 0)
         }
 
         let depth = CGFloat(min(abs(distance), Self.depthLimit))
@@ -876,8 +894,7 @@ struct LyricLineEmphasis: Equatable {
             // Concave on purpose: the air is spent fastest on the row next to the focus, so that gap
             // opens widest and the ones beyond it taper. A linear step moves every gap by the same
             // amount and reads as a rigid shift, which is why the old `1.5 pt` parallax never showed.
-            drift: direction * Self.driftReach * (1 - (1 / (depth + 1))),
-            blur: surfaceBlur * min(1, 0.45 + (0.22 * (depth - 1)))
+            drift: direction * Self.driftReach * (1 - (1 / (depth + 1)))
         )
 
         if isHovered {
@@ -886,7 +903,6 @@ struct LyricLineEmphasis: Equatable {
             values.scale = min(0.995, values.scale + Self.scaleStep)
             values.opacity = min(0.88, values.opacity + 0.2)
             values.drift *= 0.5
-            values.blur = 0
         }
 
         return values
@@ -961,9 +977,61 @@ struct SyncedPauseDotsLineView: View {
     }
 }
 
+// MARK: - SyncedPauseRowView
+
+/// A pause row: the three dots, driven by the row's timeline while the silence is playing.
+///
+/// Equatable so the sheet's 10 Hz playback samples do not re-evaluate the row's content when
+/// nothing on it changed (see `LyricsSeekAction`).
+@available(macOS 26.0, *)
+struct SyncedPauseRowView: View, @MainActor Equatable {
+    let line: SyncedLyricLine
+    let status: SyncedLyrics.LineStatus
+    let interlude: SyncedLyrics.PauseInterlude?
+    let isLive: Bool
+    let clock: LyricsPlaybackClock
+    let minimumFrameInterval: Double?
+    let lineEmphasis: LyricLineEmphasis
+    let isTrailingAligned: Bool
+    let palette: LyricsSheetPalette
+    let seekAction: LyricsSeekAction
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.line == rhs.line
+            && lhs.status == rhs.status
+            && lhs.interlude == rhs.interlude
+            && lhs.isLive == rhs.isLive
+            && lhs.clock === rhs.clock
+            && lhs.minimumFrameInterval == rhs.minimumFrameInterval
+            && lhs.lineEmphasis == rhs.lineEmphasis
+            && lhs.isTrailingAligned == rhs.isTrailingAligned
+            && lhs.palette == rhs.palette
+            && lhs.seekAction === rhs.seekAction
+    }
+
+    var body: some View {
+        KaraokeTimeSource(
+            line: self.line,
+            status: self.status,
+            isLive: self.isLive,
+            clock: self.clock,
+            minimumFrameInterval: self.minimumFrameInterval
+        ) { displayTimeMs in
+            SyncedPauseDotsLineView(
+                dots: SyncedLyrics.PauseDots(interlude: self.interlude, at: Int(displayTimeMs)),
+                status: self.status,
+                lineEmphasis: self.lineEmphasis,
+                isTrailingAligned: self.isTrailingAligned,
+                palette: self.palette,
+                onTap: { self.seekAction(self.line.timeInMs) }
+            )
+        }
+    }
+}
+
 // MARK: - SyncedLineView
 
-struct SyncedLineView: View {
+struct SyncedLineView: View, @MainActor Equatable {
     let line: SyncedLyricLine
     /// Index of this line, so the pause-dot lookup never scans the whole lyric sheet.
     let lineIndex: Int
@@ -990,7 +1058,28 @@ struct SyncedLineView: View {
     var fontSize: CGFloat = SyncedLyricsDisplayView.defaultLineFontSize
     /// The surface's colours and metrics (see ``LyricsSheetPalette``).
     var palette: LyricsSheetPalette = .panel
-    let onTap: () -> Void
+    let seekAction: LyricsSeekAction
+
+    /// Equality of everything a row draws, so SwiftUI skips a row whose inputs did not change.
+    /// The clock and layout cache are compared by identity; the seek box too, so its handler can
+    /// change without making every row a new value.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.line == rhs.line
+            && lhs.lineIndex == rhs.lineIndex
+            && lhs.isTrailingAligned == rhs.isTrailingAligned
+            && lhs.status == rhs.status
+            && lhs.lineEmphasis == rhs.lineEmphasis
+            && lhs.isLive == rhs.isLive
+            && lhs.clock === rhs.clock
+            && lhs.layoutCache === rhs.layoutCache
+            && lhs.minimumFrameInterval == rhs.minimumFrameInterval
+            && lhs.emphasis == rhs.emphasis
+            && lhs.style == rhs.style
+            && lhs.richTiming == rhs.richTiming
+            && lhs.fontSize == rhs.fontSize
+            && lhs.palette == rhs.palette
+            && lhs.seekAction === rhs.seekAction
+    }
 
     var body: some View {
         // Measured once per line, not once per frame or per sheet re-render: a frame of
@@ -1019,8 +1108,6 @@ struct SyncedLineView: View {
         // from its own side rather than sliding across the panel.
         .scaleEffect(self.lineEmphasis.scale, anchor: self.alignment == .trailing ? .trailing : .leading)
         .offset(y: self.lineEmphasis.drift)
-        // Distant lines recede out of focus on a surface that asks for it (`surfaceBlur`).
-        .blur(radius: self.lineEmphasis.blur)
         .padding(.vertical, self.palette.rowVerticalPadding)
         // Keyed to the resolved emphasis rather than to the status, so the row moves both when it
         // takes or gives the baton and when the highlight moves anywhere else in the column. Never
@@ -1029,7 +1116,7 @@ struct SyncedLineView: View {
         .animation(AppAnimation.lyricEmphasis, value: self.lineEmphasis)
         .contentShape(Rectangle())
         .onTapGesture {
-            self.onTap()
+            self.seekAction(self.line.timeInMs)
         }
     }
 

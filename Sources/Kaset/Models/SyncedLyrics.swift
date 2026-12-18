@@ -270,7 +270,7 @@ struct SyncedLyrics: Equatable, Codable, Sendable {
     }
 
 
-    enum LineStatus {
+    enum LineStatus: Equatable {
         case previous, current, upcoming
     }
 

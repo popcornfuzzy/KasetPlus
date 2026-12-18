@@ -41,7 +41,6 @@ struct LyricsSheetPaletteTests {
             dotsVerticalPadding: 7,
             alignsContentToSingerEdge: false,
             fixesLineSize: true,
-            surfaceBlur: 0,
             highlightsHoveredRows: false,
             startsLyricsPollOnAppear: true
         )
@@ -76,7 +75,6 @@ struct LyricsSheetPaletteTests {
             dotsVerticalPadding: 13,
             alignsContentToSingerEdge: true,
             fixesLineSize: false,
-            surfaceBlur: 1.3,
             highlightsHoveredRows: true,
             startsLyricsPollOnAppear: false
         )
@@ -135,9 +133,7 @@ struct LyricsSheetPaletteTests {
         #expect(panel.dotColor == .primary)
         #expect(player.dotColor == .white)
 
-        // Depth, pointer and the two alignment rules the shared row used to get wrong.
-        #expect(panel.surfaceBlur == 0)
-        #expect(player.surfaceBlur == 1.3)
+        // Pointer and the two alignment rules the shared row used to get wrong.
         #expect(panel.highlightsHoveredRows == false)
         #expect(player.highlightsHoveredRows == true)
         #expect(panel.alignsContentToSingerEdge == false)

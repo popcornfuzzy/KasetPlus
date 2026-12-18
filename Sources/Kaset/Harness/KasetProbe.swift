@@ -30,6 +30,15 @@ enum KasetProbe {
         NSApp.setActivationPolicy(.prohibited)
 
         let arguments = Array(CommandLine.arguments.drop { $0 != "--probe" }.dropFirst())
+
+        // The lyrics probe measures CPU and hosts its own sheet, so it skips the app window
+        // (whose feed and animations would mix into the measurement).
+        if arguments.first == "lyrics" {
+            let report = LyricsProbe.report(mode: arguments.dropFirst().first)
+            self.emit(report)
+            exit(0)
+        }
+
         let harness = KasetHarness()
         harness.mount()
 
@@ -133,6 +142,7 @@ enum KasetProbe {
       open <route>                   home|explore|library|search|radios|moods|newReleases|podcasts|likedMusic
       render <path.png> [width]      draw the window to a PNG offscreen
       player <directory>             open and close the fullscreen player, draw it, report the layout
+      lyrics                         offscreen lyric sheet: draw counts and CPU per 2 s of samples
       scenario feed|draws            run a check and exit non-zero when it fails
     """
 }
