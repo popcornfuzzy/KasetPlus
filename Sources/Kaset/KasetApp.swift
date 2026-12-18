@@ -229,8 +229,10 @@ struct KasetApp: App {
                 // Fetch accounts after login check (for account switcher)
                 await self.accountService.fetchAccounts()
 
-                // Warm up Foundation Models in background
-                await FoundationModelsService.shared.warmup()
+                // Warm up Foundation Models in background, only when AI is enabled.
+                if !FoundationModelsService.shared.isDisabledByUser {
+                    await FoundationModelsService.shared.warmup()
+                }
             }
     }
 
@@ -396,11 +398,7 @@ struct KasetApp: App {
                 }
                 .keyboardShortcut("f", modifiers: .command)
 
-                // Command Bar - ⌘K
-                Button("Command Bar") {
-                    self.ui.showCommandBar = true
-                }
-                .keyboardShortcut("k", modifiers: .command)
+                // Command Bar (⌘K) is disabled while AI is off by default.
             }
 
             // Window menu - show main window
@@ -479,10 +477,8 @@ struct SettingsView: View {
                     Label("Lyrics", systemImage: "music.note")
                 }
 
-            IntelligenceSettingsView()
-                .tabItem {
-                    Label("Intelligence", systemImage: "sparkles")
-                }
+            // The Intelligence tab is hidden while AI is off by default.
+            // Add `IntelligenceSettingsView()` back here to show it again.
 
             ScrobblingSettingsView()
                 .environment(self.scrobblingCoordinator)

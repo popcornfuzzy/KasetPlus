@@ -79,7 +79,13 @@ final class FoundationModelsService {
     // MARK: - Initialization
 
     private init() {
-        self.isDisabledByUser = UserDefaults.standard.bool(forKey: Self.disabledKey)
+        // AI is off by default: only an explicit saved value turns it on.
+        // Re-enable with `defaults write <bundle-id> intelligence.disabled -bool NO`.
+        if let saved = UserDefaults.standard.object(forKey: Self.disabledKey) as? Bool {
+            self.isDisabledByUser = saved
+        } else {
+            self.isDisabledByUser = true
+        }
     }
 
     // MARK: - Public Methods
