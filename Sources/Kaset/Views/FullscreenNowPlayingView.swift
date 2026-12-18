@@ -76,7 +76,7 @@ struct FullscreenNowPlayingView: View {
     /// The track text, the lyrics and the close button follow the cover in, a beat later.
     @State private var chromeProgress: CGFloat = 0
     /// The backdrop's own fade: 0 is the page, 1 is the song's art. It fades in with the cover and out
-    /// with it, and it never moves.
+    /// with it.
     @State private var backdropProgress: CGFloat = 0
     /// A presentation whose move is waiting for the two frames it needs.
     @State private var entranceWaiting = false
@@ -223,39 +223,19 @@ struct FullscreenNowPlayingView: View {
     /// scaled to the window's shape instead, which reads as a stretched backdrop.
     private func backgroundLayer(size: CGSize) -> some View {
         ZStack {
-            if let thumbnailURL = self.playerService.currentTrack?.thumbnailURL?.highQualityThumbnailURL {
-                CachedAsyncImage(
-                    url: thumbnailURL,
-                    fallbackURL: self.playerService.currentTrack?.thumbnailURL,
-                    identity: self.playerService.currentTrack?.videoId,
-                    // Same decode target as the artwork card: the two views share one fetch per URL, so
-                    // matching targets keeps that shared decode at the size the card needs.
-                    targetSize: CGSize(
-                        width: FullscreenArtworkGeometry.maxSide,
-                        height: FullscreenArtworkGeometry.maxSide
-                    )
-                ) { image in
-                    image.resizable()
-                        .scaledToFill()
-                        // Blurred at 1.5× the window and then cropped to it, with an **opaque** blur: a
-                        // plain blur leaves a soft alpha ramp at the border of what it blurs, and over a
-                        // window that ramp is the page showing through the player — reported as "the
-                        // background is half transparent". The ramp now falls outside the window.
-                        .frame(width: size.width * 1.5, height: size.height * 1.5)
-                        .blur(radius: 68, opaque: true)
-                        .frame(width: size.width, height: size.height)
-                        .clipped()
-                } placeholder: { Rectangle().fill(.black) }
-                .saturation(1.25)
-            } else {
-                // Opaque, like the blurred art: a translucent fallback let the page show through the player
-                // while a track had no artwork.
-                LinearGradient(
-                    colors: [.black, Color(white: 0.22), .black],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            }
+            // The cover's colours flow, warp and cycle through a Metal shader. It loads its own
+            // artwork, so the backdrop stays independent of the player bar and the artwork card.
+            WarpedArtworkBackdrop(
+                url: self.playerService.currentTrack?.thumbnailURL?.highQualityThumbnailURL,
+                fallbackURL: self.playerService.currentTrack?.thumbnailURL,
+                identity: self.playerService.currentTrack?.videoId,
+                targetSize: CGSize(
+                    width: FullscreenArtworkGeometry.maxSide,
+                    height: FullscreenArtworkGeometry.maxSide
+                ),
+                isPresented: self.playerService.showFullscreenNowPlaying,
+                reduceMotion: self.reduceMotion
+            )
             // Apple Music lets the cover's colour carry the backdrop: only enough darkening here to
             // keep white text readable where the art is pale.
             Rectangle().fill(.black.opacity(0.14))
@@ -293,6 +273,9 @@ struct FullscreenNowPlayingView: View {
                             self.artworkRestFrame = frame
                         }
                 }
+                // The clear marker is flexible; without this the ZStack grows to eat the column's
+                // spare height and pushes the scrubber, title and transport to the bottom.
+                .frame(width: mediaWidth, height: mediaWidth)
 
                 self.progressScrubber
                     .frame(width: mediaWidth)

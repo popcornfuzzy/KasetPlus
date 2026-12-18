@@ -101,6 +101,25 @@ player's own state, and the presentation flag is written without an animation.
 used. An exit command arriving from the window's own bookkeeping closed the player about a second after
 it opened, with no keystroke and no line from the monitor.
 
+## Real fullscreen: the bar is hidden for the player only
+
+In a native macOS fullscreen Space AppKit hosts the titlebar (the bar with the toolbar and the traffic lights)
+in a detached fullscreen titlebar window of its own, above the app's window, and keeps it visible by default.
+In the fullscreen player the toolbar's **view** is hidden, so that bar is empty with no buttons — the dark bar
+the reader reported above the player. Reordering the player above the theme frame's titlebar container did
+nothing, because the bar is not in the app's window at all.
+
+`WindowShellController` now hides that detached titlebar window (`alphaValue = 0`, clicks ignored) while a
+player is presented and the window is in fullscreen. The window is found through the close button's own
+window (`window.standardWindowButton(.closeButton)?.window`), which is the detached window in fullscreen. The
+shell owns the reveal: a local `mouseMoved` monitor reveals the bar when the pointer reaches the top 4 pt of
+the screen and hides it again when the pointer drops below the revealed bar (90 pt). AppKit itself sets the
+titlebar's alpha back to 1 on a top-edge hover, so the shell observes the window's `alphaValue` (KVO) and
+re-asserts its own revealed/hidden decision. The window is restored when the player closes, the window leaves
+the Space, or the view disappears. `.autoHideToolbar` in `willUseFullScreenPresentationOptions` was tried
+first but hides the toolbar for the whole fullscreen session, not only while the player is open; changing
+`NSApp.presentationOptions` while already fullscreen did not take effect.
+
 ## What was removed
 
 - The player's own window over the app, its clear titlebar and its red-button handling.

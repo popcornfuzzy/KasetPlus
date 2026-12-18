@@ -334,6 +334,12 @@ if [[ -f "$SDEF_PATH" ]]; then
   cp "$SDEF_PATH" "$APP_BUNDLE/Contents/Resources/Kaset.sdef"
 fi
 
+# Copy third-party license notices (Kawarp and webgl-noise, MIT)
+NOTICES_PATH="$ROOT/THIRD-PARTY-NOTICES.md"
+if [[ -f "$NOTICES_PATH" ]]; then
+  cp "$NOTICES_PATH" "$APP_BUNDLE/Contents/Resources/THIRD-PARTY-NOTICES.md"
+fi
+
 # Copy app icon (.icon bundle for macOS 26+ Liquid Glass, .icns as fallback)
 ICON_SOURCE="$ROOT/Sources/Kaset/Resources/kaset.png"
 if [[ -d "$ICON_SOURCE" ]]; then

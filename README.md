@@ -54,6 +54,8 @@ We welcome AI-assisted contributions! You can submit traditional PRs or **prompt
 
 Kaset+ is licensed under the [GNU General Public License v3.0](LICENSE) (or any later version). It is a fork of [Kaset](https://github.com/sozercan/kaset); the original MIT notice for the code inherited from it is retained at the end of the [LICENSE](LICENSE) file, and the fork's own copyright is stated at the top of it.
 
+Third-party code included under its own license is listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), including the MIT-licensed [Kawarp](https://github.com/better-lyrics/kawarp) shader pipeline ported for the fullscreen player's animated backdrop.
+
 ## Disclaimer
 Kaset is an unofficial application and not affiliated with YouTube or Google Inc. in any way. "YouTube", "YouTube Music" and the "YouTube Logo" are registered trademarks of Google Inc.
 

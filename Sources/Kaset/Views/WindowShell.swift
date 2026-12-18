@@ -433,6 +433,14 @@ final class WindowShellController: NSSplitViewController {
     private var toolbarObservation: NSKeyValueObservation?
     /// A title view AppKit left in the row is being worked around (see `checkTitleSlot`).
     private var pendingTitleSlotRepair: Task<Void, Never>?
+    /// The detached fullscreen titlebar window hidden while a player covers a fullscreen window, and
+    /// the state that reveals it again when the pointer reaches the top edge.
+    private weak var playerHiddenTitlebarWindow: NSWindow?
+    private var hiddenTitlebarAlphaObservation: NSKeyValueObservation?
+    private var titlebarPointerMonitor: Any?
+    private var isTitlebarRevealed = false
+    private weak var observedFullscreenWindow: NSWindow?
+    private var fullscreenObservers: [any NSObjectProtocol] = []
 
     #if DEBUG
     // MARK: - Diagnostics state
@@ -527,6 +535,12 @@ final class WindowShellController: NSSplitViewController {
         super.viewDidDisappear()
         self.pendingTitleSlotRepair?.cancel()
         self.pendingTitleSlotRepair = nil
+        for observer in self.fullscreenObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        self.fullscreenObservers = []
+        self.observedFullscreenWindow = nil
+        self.restorePlayerHiddenTitlebar()
         self.barBackdrop.remove()
         // The player's host stays in the theme frame. Closing the window only hides it
         // (`AppDelegate.windowShouldClose` orders it out), and taking the player out here tore the
@@ -540,16 +554,136 @@ final class WindowShellController: NSSplitViewController {
     /// Puts the player in the window and keeps it there. Idempotent: called from every layout pass.
     private func installPlayerOverlayIfNeeded() {
         guard let window = self.view.window, let themeFrame = window.contentView?.superview else { return }
+        self.observeFullscreenIfNeeded(of: window)
         if self.playerHostWindow !== window || self.playerHost.superview !== themeFrame {
             self.adoptPlayerOverlay(in: window, themeFrame: themeFrame)
         }
         self.playerHost.frame = themeFrame.bounds
         self.playerHost.presented = self.playerPresented
         self.raisePlayerOverlayAboveBarSurface(in: themeFrame, window: window)
-        self.applyPlayerToolbarVisibility(in: themeFrame)
+        self.applyPlayerToolbarVisibility(in: themeFrame, window: window)
         // The app's own glass under the toolbar goes with the row: the music player covers it, the podcast
         // player is drawn below it and would show it across its top band.
         self.barBackdrop.setCovered(self.isBarCovered)
+        self.updatePlayerTitlebarVisibility(for: window)
+    }
+
+    /// Watches real fullscreen transitions while a player is up, so the detached fullscreen titlebar is
+    /// hidden for the player only and comes back as soon as the player closes or the window leaves the
+    /// Space. Normal fullscreen browsing keeps AppKit's always-visible bar.
+    private func observeFullscreenIfNeeded(of window: NSWindow) {
+        guard self.observedFullscreenWindow !== window else { return }
+        for observer in self.fullscreenObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        self.observedFullscreenWindow = window
+        let center = NotificationCenter.default
+        self.fullscreenObservers = [
+            center.addObserver(
+                forName: NSWindow.didEnterFullScreenNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.installPlayerOverlayIfNeeded()
+                }
+            },
+            center.addObserver(
+                forName: NSWindow.didExitFullScreenNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.installPlayerOverlayIfNeeded()
+                }
+            },
+        ]
+    }
+
+    /// In a native fullscreen Space AppKit hosts the titlebar bar in a detached window of its own, above
+    /// the app's window, and keeps it visible. While a player covers the fullscreen window that window is
+    /// hidden (alpha 0), and shown again only when the pointer reaches the top edge — the same reveal the
+    /// system's own auto-hide toolbar gives, but scoped to the player. Normal fullscreen browsing never
+    /// touches it.
+    private func updatePlayerTitlebarVisibility(for window: NSWindow) {
+        let titlebarWindow = self.isBarCovered && window.styleMask.contains(.fullScreen)
+            ? Self.detachedFullscreenTitlebarWindow(of: window)
+            : nil
+        guard self.playerHiddenTitlebarWindow !== titlebarWindow else { return }
+        self.restorePlayerHiddenTitlebar()
+        guard let titlebarWindow else { return }
+        self.playerHiddenTitlebarWindow = titlebarWindow
+        self.isTitlebarRevealed = false
+        if let screen = window.screen ?? NSScreen.main {
+            self.isTitlebarRevealed = NSEvent.mouseLocation.y >= screen.frame.maxY - Self.titlebarRevealEdge
+        }
+        self.applyPlayerTitlebarVisibility()
+        // AppKit sets the detached titlebar's alpha back to 1 when the pointer reaches the top edge (and,
+        // with auto-hide off, leaves it visible). Re-state our own decision whenever it does that.
+        self.hiddenTitlebarAlphaObservation = titlebarWindow.observe(\.alphaValue, options: [.new]) { [weak self] window, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.playerHiddenTitlebarWindow === window else { return }
+                self.applyPlayerTitlebarVisibility()
+            }
+        }
+        self.titlebarPointerMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
+            MainActor.assumeIsolated {
+                self?.pointerMovedForTitlebarReveal()
+            }
+            return event
+        }
+        DiagnosticsLogger.ui.notice("Fullscreen player: titlebar under player control")
+    }
+
+    /// How close to the top edge the pointer must get to reveal the hidden titlebar, and how far down the
+    /// revealed bar it may travel before it hides again.
+    private static let titlebarRevealEdge: CGFloat = 4
+    private static let titlebarRevealStay: CGFloat = 90
+
+    private func pointerMovedForTitlebarReveal() {
+        guard let window = self.view.window,
+              let screen = window.screen ?? NSScreen.main else { return }
+        let top = screen.frame.maxY
+        let y = NSEvent.mouseLocation.y
+        let revealed = self.isTitlebarRevealed
+            ? y >= top - Self.titlebarRevealStay
+            : y >= top - Self.titlebarRevealEdge
+        guard revealed != self.isTitlebarRevealed else { return }
+        self.isTitlebarRevealed = revealed
+        self.applyPlayerTitlebarVisibility()
+    }
+
+    private func applyPlayerTitlebarVisibility() {
+        guard let titlebarWindow = self.playerHiddenTitlebarWindow else { return }
+        let alpha: CGFloat = self.isTitlebarRevealed ? 1 : 0
+        if titlebarWindow.alphaValue != alpha {
+            titlebarWindow.alphaValue = alpha
+        }
+        if titlebarWindow.ignoresMouseEvents == self.isTitlebarRevealed {
+            titlebarWindow.ignoresMouseEvents = !self.isTitlebarRevealed
+        }
+    }
+
+    /// Stops controlling the titlebar and gives it back to AppKit, fully visible and clickable.
+    private func restorePlayerHiddenTitlebar() {
+        self.hiddenTitlebarAlphaObservation = nil
+        if let monitor = self.titlebarPointerMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        self.titlebarPointerMonitor = nil
+        self.isTitlebarRevealed = false
+        guard let titlebarWindow = self.playerHiddenTitlebarWindow else { return }
+        self.playerHiddenTitlebarWindow = nil
+        titlebarWindow.alphaValue = 1
+        titlebarWindow.ignoresMouseEvents = false
+    }
+
+    /// The fullscreen titlebar window, when AppKit has detached it from the app's window.
+    private static func detachedFullscreenTitlebarWindow(of window: NSWindow) -> NSWindow? {
+        guard let titlebarWindow = window.standardWindowButton(.closeButton)?.window,
+              titlebarWindow !== window
+        else { return nil }
+        return titlebarWindow
     }
 
     /// Whether a fullscreen player is covering the bar's region.
@@ -564,23 +698,33 @@ final class WindowShellController: NSSplitViewController {
     /// view leaves the row and the buttons exactly where they are, and the row draws nothing over the
     /// player. Measured in the probe: the toolbar row, the three buttons, the split view and the page's
     /// scroll position are identical with the view hidden.
-    private func applyPlayerToolbarVisibility(in themeFrame: NSView) {
-        guard let toolbarView = Self.toolbarView(in: themeFrame) else { return }
+    private func applyPlayerToolbarVisibility(in themeFrame: NSView, window: NSWindow) {
         let covered = self.isBarCovered
-        guard toolbarView.isHidden != covered else { return }
-        toolbarView.isHidden = covered
-        let message = "Fullscreen player: toolbar view hidden=\(covered)"
-        DiagnosticsLogger.ui.notice("\(message, privacy: .public)")
+        // In a fullscreen Space AppKit moves the toolbar's view into the detached titlebar window, so
+        // a view hidden before entering fullscreen has to be found there to be put back.
+        var roots = [themeFrame]
+        if let titlebarContent = Self.detachedFullscreenTitlebarWindow(of: window)?.contentView {
+            roots.append(titlebarContent)
+        }
+        for root in roots {
+            for toolbarView in Self.toolbarViews(in: root) where toolbarView.isHidden != covered {
+                toolbarView.isHidden = covered
+                let message = "Fullscreen player: toolbar view hidden=\(covered)"
+                DiagnosticsLogger.ui.notice("\(message, privacy: .public)")
+            }
+        }
     }
 
-    /// The toolbar's own view, wherever AppKit put it in the theme frame.
-    private static func toolbarView(in root: NSView) -> NSView? {
+    /// The toolbar's own views, wherever AppKit put them (the theme frame or the detached fullscreen
+    /// titlebar window).
+    private static func toolbarViews(in root: NSView) -> [NSView] {
+        var found: [NSView] = []
         var pending = [root]
         while let view = pending.popLast() {
-            if String(describing: type(of: view)).contains("ToolbarView") { return view }
+            if String(describing: type(of: view)).contains("ToolbarView") { found.append(view) }
             pending.append(contentsOf: view.subviews)
         }
-        return nil
+        return found
     }
 
     /// Adopts the window's theme frame. The host is added last below the titlebar, so it covers the panes,
