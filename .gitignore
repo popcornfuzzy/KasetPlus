@@ -64,3 +64,4 @@ build/
 .releases/
 releases/
 /.freebuff
+Scripts/push-release.sh
