@@ -3,6 +3,19 @@
     <channel>
         <title>Kaset</title>
         <item>
+            <title>0.9.5</title>
+            <pubDate>Sat, 19 Dec 2026 10:43:03 +0000</pubDate>
+            <link>https://github.com/popcornfuzzy/KasetPlus/releases</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/popcornfuzzy/KasetPlus/releases/tag/v0.9.5</sparkle:fullReleaseNotesLink>
+            <sparkle:version>34</sparkle:version>
+            <sparkle:shortVersionString>0.9.5</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/popcornfuzzy/KasetPlus/releases/download/v0.9.5/kaset-v0.9.5.dmg" length="13913376" type="application/octet-stream" sparkle:edSignature="llB2eahilS3SAcq8ziKBKow7XKepHUfCknbJJwQjVeCLpCwO2oiUnGnxk0n0bsaXCgg9ykLp8gQ4TPIoqyIADw=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/popcornfuzzy/KasetPlus/releases/download/v0.9.5/Kaset34-33.delta" sparkle:deltaFrom="33" length="2878746" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="976448" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="DpTwrkiPezimV6zOGlRoq7INwAVDE0Nwv+cSFxuYUJpRUwq82DWHb8BPfJNxDJHhuHyI4n9S+uX2EEkxaCyvCA=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>0.9.4</title>
             <pubDate>Sun, 13 Dec 2026 12:46:35 +0000</pubDate>
             <link>https://github.com/popcornfuzzy/KasetPlus/releases</link>
@@ -10,7 +23,7 @@
             <sparkle:version>33</sparkle:version>
             <sparkle:shortVersionString>0.9.4</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/popcornfuzzy/KasetPlus/releases/download/v0.9.4/kaset-v0.9.4.dmg" length="13677389" type="application/octet-stream" sparkle:edSignature="TgpI+jXu00sdcBUqRPkwlYLqr59xjWEO46zDUGi1P9SrqoOc7ZU/C0lcDz5w/JCS6WJ8Yk8K6vge33wjkeJvBA=="/>
+            <enclosure url="https://github.com/popcornfuzzy/KasetPlus/releases/download/v0.9.5/kaset-v0.9.4.dmg" length="13677389" type="application/octet-stream" sparkle:edSignature="TgpI+jXu00sdcBUqRPkwlYLqr59xjWEO46zDUGi1P9SrqoOc7ZU/C0lcDz5w/JCS6WJ8Yk8K6vge33wjkeJvBA=="/>
         </item>
         <item>
             <title>0.9.3</title>
