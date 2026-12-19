@@ -5,6 +5,8 @@ import SwiftUI
 struct MoodsAndGenresView: View {
     @State var viewModel: MoodsAndGenresViewModel
     @Environment(PlayerService.self) private var playerService
+    @Environment(SongLikeStatusManager.self) private var likeStatusManager
+    @Environment(LibraryViewModel.self) private var libraryViewModel: LibraryViewModel?
     @Environment(AccountService.self) private var accountService: AccountService?
     @State private var navigationPath = NavigationPath()
     @State private var networkMonitor = NetworkMonitor.shared
@@ -68,42 +70,23 @@ struct MoodsAndGenresView: View {
                     description: Text("Content may not be available in your region.")
                 )
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 32) {
-                        ForEach(self.viewModel.sections) { section in
-                            self.sectionView(section)
-                        }
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 20)
-                }
+                // The shelves, as one native collection view — the same shape Home and Radios use
+                // (ADR-0046).
+                HomeFeedCollectionView(
+                    sections: self.viewModel.sections,
+                    client: self.viewModel.client,
+                    playerService: self.playerService,
+                    likeStatusManager: self.likeStatusManager,
+                    libraryViewModel: self.libraryViewModel,
+                    onSelect: { item in self.playItem(item) }
+                )
             }
-        }
-    }
-
-    private func sectionView(_ section: HomeSection) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(section.title)
-                .font(.title2)
-                .fontWeight(.semibold)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 16) {
-                    ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
-                        HomeSectionItemCard(item: item) {
-                            self.playItem(item, in: section, at: index)
-                        }
-                    }
-                }
-            }
-            .scrollClipDisabled()
-            .horizontalRowEdgeFade()
         }
     }
 
     // MARK: - Actions
 
-    private func playItem(_ item: HomeSectionItem, in _: HomeSection, at _: Int) {
+    private func playItem(_ item: HomeSectionItem) {
         item.performDefaultAction(
             playerService: self.playerService,
             openPlaylist: { self.navigationPath.append($0) },

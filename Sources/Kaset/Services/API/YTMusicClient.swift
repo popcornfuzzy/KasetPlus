@@ -27,6 +27,16 @@ enum PaginatedContentType: String, Hashable {
     }
 }
 
+// MARK: - JSONPayload
+
+/// A parsed JSON body handed from the nonisolated network task to the main actor.
+///
+/// The dictionary is only read after it is parsed, so moving it across is safe and lets the JSON
+/// decode run off the main thread instead of blocking the page that is opening.
+struct JSONPayload: @unchecked Sendable {
+    let value: [String: Any]
+}
+
 // MARK: - YTMusicClient
 
 /// Client for making authenticated requests to YouTube Music's internal API.
@@ -102,10 +112,12 @@ final class YTMusicClient: YTMusicClientProtocol {
         ]
 
         let data = try await request("browse", body: body, ttl: ttl)
-        let response = HomeResponseParser.parse(data)
+        // The parse walks a large JSON body: run it off the main actor so the page does not block.
+        let (response, token) = await Self.parseOffMain(JSONPayload(value: data)) { payload in
+            (HomeResponseParser.parse(payload), HomeResponseParser.extractContinuationToken(from: payload))
+        }
 
         // Store continuation token for progressive loading
-        let token = HomeResponseParser.extractContinuationToken(from: data)
         self.continuationTokens[type] = token
 
         let hasMore = token != nil
@@ -125,8 +137,13 @@ final class YTMusicClient: YTMusicClientProtocol {
 
         do {
             let continuationData = try await requestContinuation(token)
-            let additionalSections = HomeResponseParser.parseContinuation(continuationData)
-            self.continuationTokens[type] = HomeResponseParser.extractContinuationTokenFromContinuation(continuationData)
+            let (additionalSections, nextToken) = await Self.parseOffMain(JSONPayload(value: continuationData)) { payload in
+                (
+                    HomeResponseParser.parseContinuation(payload),
+                    HomeResponseParser.extractContinuationTokenFromContinuation(payload)
+                )
+            }
+            self.continuationTokens[type] = nextToken
             let hasMore = self.continuationTokens[type] != nil
 
             self.logger.info("\(type.displayName.capitalized) continuation loaded: \(additionalSections.count) sections, hasMore: \(hasMore)")
@@ -183,12 +200,17 @@ final class YTMusicClient: YTMusicClientProtocol {
     /// feed's shelf of the same name. The radios are the stations each artist in the account's
     /// library carries, read from the library's artists listing.
     func getRadios() async throws -> HomeResponse {
+        // Both requests are independent: ask for them together so the page waits for the slower
+        // one, not for the sum of the two.
+        async let mixes = self.fetchPersonalMixes()
+        async let artistRadios = self.fetchArtistRadios()
+
         var sections: [HomeSection] = []
-        if let mixes = try await self.fetchPersonalMixes() {
-            sections.append(mixes)
+        if let mixesSection = try await mixes {
+            sections.append(mixesSection)
         }
-        if let artistRadios = await self.fetchArtistRadios() {
-            sections.append(artistRadios)
+        if let radiosSection = await artistRadios {
+            sections.append(radiosSection)
         }
         self.logger.info("Radios page loaded: \(sections.count) sections")
         return HomeResponse(sections: sections)
@@ -207,9 +229,9 @@ final class YTMusicClient: YTMusicClientProtocol {
         let data = try await self.request("browse", body: body, ttl: APICache.TTL.home)
 
         // The grid has no header of its own; the page names it.
-        let items = HomeResponseParser.parse(data)
-            .sections
-            .flatMap(\.items)
+        let items = await Self.parseOffMain(JSONPayload(value: data)) { payload in
+            HomeResponseParser.parse(payload).sections.flatMap(\.items)
+        }
             .filter { item in
                 // Liked Music is an auto playlist, not a mix.
                 guard case let .playlist(playlist) = item else { return true }
@@ -236,7 +258,9 @@ final class YTMusicClient: YTMusicClientProtocol {
                 body: ["browseId": "FEmusic_library_corpus_track_artists"],
                 ttl: APICache.TTL.library
             )
-            let items = RadioParser.parseArtistRadios(data)
+            let items = await Self.parseOffMain(JSONPayload(value: data)) { payload in
+                RadioParser.parseArtistRadios(payload)
+            }
             guard !items.isEmpty else { return nil }
 
             let title = String(localized: "Artist radios")
@@ -307,10 +331,11 @@ final class YTMusicClient: YTMusicClientProtocol {
         ]
 
         let data = try await request("browse", body: body, ttl: APICache.TTL.home)
-        let sections = PodcastParser.parseDiscovery(data)
+        let (sections, token) = await Self.parseOffMain(JSONPayload(value: data)) { payload in
+            (PodcastParser.parseDiscovery(payload), HomeResponseParser.extractContinuationToken(from: payload))
+        }
 
         // Store continuation token for progressive loading
-        let token = HomeResponseParser.extractContinuationToken(from: data)
         self.continuationTokens[.podcasts] = token
 
         let hasMore = token != nil
@@ -329,8 +354,13 @@ final class YTMusicClient: YTMusicClientProtocol {
 
         do {
             let continuationData = try await requestContinuation(token)
-            let additionalSections = PodcastParser.parseContinuation(continuationData)
-            self.continuationTokens[.podcasts] = HomeResponseParser.extractContinuationTokenFromContinuation(continuationData)
+            let (additionalSections, nextToken) = await Self.parseOffMain(JSONPayload(value: continuationData)) { payload in
+                (
+                    PodcastParser.parseContinuation(payload),
+                    HomeResponseParser.extractContinuationTokenFromContinuation(payload)
+                )
+            }
+            self.continuationTokens[.podcasts] = nextToken
             let hasMore = self.continuationTokens[.podcasts] != nil
 
             self.logger.info("Podcasts continuation loaded: \(additionalSections.count) sections, hasMore: \(hasMore)")
@@ -397,9 +427,11 @@ final class YTMusicClient: YTMusicClientProtocol {
             "query": query,
         ]
 
-        let data = try await request("search", body: body, ttl: nil)
+        let data = try await request("search", body: body, ttl: APICache.TTL.search)
         try self.validateSearchResponse(data, query: query)
-        let response = SearchResponseParser.parse(data)
+        let response = await Self.parseOffMain(JSONPayload(value: data)) { payload in
+            SearchResponseParser.parse(payload)
+        }
         self.logger.info("Search found \(response.songs.count) songs, \(response.albums.count) albums, \(response.artists.count) artists, \(response.playlists.count) playlists")
         return response
     }
@@ -417,9 +449,11 @@ final class YTMusicClient: YTMusicClientProtocol {
             "params": songsFilterParams,
         ]
 
-        let data = try await request("search", body: body, ttl: nil)
+        let data = try await request("search", body: body, ttl: APICache.TTL.search)
         try self.validateSearchResponse(data, query: query)
-        let songs = SearchResponseParser.parseSongsOnly(data)
+        let songs = await Self.parseOffMain(JSONPayload(value: data)) { payload in
+            SearchResponseParser.parseSongsOnly(payload)
+        }
         self.logger.info("Songs search found \(songs.count) songs")
         return songs
     }
@@ -499,7 +533,7 @@ final class YTMusicClient: YTMusicClientProtocol {
     private func filteredSearch(
         query: String,
         params: String,
-        parse: ([String: Any]) -> SearchResponse
+        parse: @Sendable @escaping ([String: Any]) -> SearchResponse
     ) async throws -> SearchResponse {
         self.logger.info("Searching with a filter for: \(query)")
 
@@ -508,10 +542,10 @@ final class YTMusicClient: YTMusicClientProtocol {
             "params": params,
         ]
 
-        let data = try await self.request("search", body: body, ttl: nil)
+        let data = try await self.request("search", body: body, ttl: APICache.TTL.search)
         try self.validateSearchResponse(data, query: query)
 
-        let response = parse(data)
+        let response = await Self.parseOffMain(JSONPayload(value: data), parse)
         self.searchContinuationToken = response.continuationToken
         return response
     }
@@ -528,7 +562,9 @@ final class YTMusicClient: YTMusicClientProtocol {
 
         let data = try await request("search", body: body, ttl: APICache.TTL.search)
         try self.validateSearchResponse(data, query: query)
-        let (songs, token) = SearchResponseParser.parseSongsWithContinuation(data)
+        let (songs, token) = await Self.parseOffMain(JSONPayload(value: data)) { payload in
+            SearchResponseParser.parseSongsWithContinuation(payload)
+        }
         self.searchContinuationToken = token
 
         self.logger.info("Songs search found \(songs.count) songs, hasMore: \(token != nil)")
@@ -547,7 +583,9 @@ final class YTMusicClient: YTMusicClientProtocol {
 
         do {
             let continuationData = try await requestContinuation(token, ttl: nil)
-            let response = SearchResponseParser.parseContinuation(continuationData)
+            let response = await Self.parseOffMain(JSONPayload(value: continuationData)) { payload in
+                SearchResponseParser.parseContinuation(payload)
+            }
             self.searchContinuationToken = response.continuationToken
 
             self.logger.info("Search continuation loaded: \(response.allItems.count) items, hasMore: \(response.hasMore)")
@@ -1113,11 +1151,10 @@ final class YTMusicClient: YTMusicClientProtocol {
         request.httpBody = try JSONSerialization.data(withJSONObject: fullBody)
 
         switch try await Self.performNetworkRequest(request: request, session: self.session) {
-        case let .success(data):
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                throw YTMusicError.parseError(message: "Response is not a JSON object")
-            }
-            return json
+        case let .success(payload):
+            return payload.value
+        case .parseError:
+            throw YTMusicError.parseError(message: "Response is not a JSON object")
         case let .authError(statusCode):
             // This request carries no account credentials, so a rejection here says nothing
             // about the session and must not sign the user out.
@@ -1990,15 +2027,10 @@ final class YTMusicClient: YTMusicClientProtocol {
 
         // Handle errors back on main actor
         switch result {
-        case let .success(data):
-            // Parse JSON synchronously - JSONSerialization is highly optimized
-            // and typically completes in <5ms even for large responses.
-            // The actual response parsing (in Parsers/) is more expensive
-            // but must happen on MainActor anyway for @Observable updates.
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                throw YTMusicError.parseError(message: "Response is not a JSON object")
-            }
-            return json
+        case let .success(payload):
+            return payload.value
+        case .parseError:
+            throw YTMusicError.parseError(message: "Response is not a JSON object")
         case let .authError(statusCode):
             self.logger.error("Auth error: HTTP \(statusCode)")
             self.authService.sessionExpired()
@@ -2017,12 +2049,20 @@ final class YTMusicClient: YTMusicClientProtocol {
     // MARK: - Nonisolated Network Helper
 
     /// Result type for network request to avoid throwing across actor boundaries.
-    /// Uses Data (which is Sendable) instead of parsed JSON.
-    private enum NetworkResult {
-        case success(Data)
+    private enum NetworkResult: Sendable {
+        case success(JSONPayload)
+        case parseError
         case authError(statusCode: Int)
         case httpError(statusCode: Int, reason: String)
         case networkError(Error)
+    }
+
+    /// Runs a response parse off the main actor, so a large body does not block the page opening.
+    private nonisolated static func parseOffMain<Value: Sendable>(
+        _ payload: JSONPayload,
+        _ parse: @Sendable ([String: Any]) -> Value
+    ) async -> Value {
+        parse(payload.value)
     }
 
     // Performs network request off the main thread.
@@ -2051,7 +2091,10 @@ final class YTMusicClient: YTMusicClientProtocol {
                 )
             }
 
-            return .success(data)
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return .parseError
+            }
+            return .success(JSONPayload(value: json))
         } catch {
             return .networkError(error)
         }

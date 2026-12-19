@@ -23,6 +23,10 @@ final class NewReleasesViewModel {
     /// nonisolated(unsafe) required for deinit access; Swift 6.2 warning is expected.
     nonisolated(unsafe) private var backgroundLoadTask: Task<Void, Never>?
 
+    /// Persisted copy of this page, so the page opens on the sections it held last time while the
+    /// fresh copy loads behind it.
+    private let cache: FeedPageCache?
+
     /// Bumped by every refresh. A response requested before the bump belongs to the feed the
     /// reader has already left behind — after an account switch, the previous channel's — and
     /// must not be able to land on screen once the new request has started.
@@ -34,8 +38,9 @@ final class NewReleasesViewModel {
     /// Maximum continuations to load in background.
     private static let maxContinuations = 4
 
-    init(client: any YTMusicClientProtocol) {
+    init(client: any YTMusicClientProtocol, cache: FeedPageCache? = .shared) {
         self.client = client
+        self.cache = cache
     }
 
     deinit {
@@ -59,6 +64,10 @@ final class NewReleasesViewModel {
         self.hasMoreSections = true
         self.continuationsLoaded = 0
         self.loadingState = .idle
+        if let stored = self.cache?.load(page: "newReleases", accountID: accountID), !stored.isEmpty {
+            self.sections = stored
+            self.loadingState = .loaded
+        }
         await self.load()
     }
 
@@ -67,7 +76,9 @@ final class NewReleasesViewModel {
         guard self.loadingState != .loading else { return }
 
         let generation = self.loadGeneration
-        self.loadingState = .loading
+        if self.sections.isEmpty {
+            self.loadingState = .loading
+        }
         self.logger.info("Loading new releases content")
 
         do {
@@ -79,6 +90,7 @@ final class NewReleasesViewModel {
             self.sections = response.sections
             self.hasMoreSections = self.client.hasMoreNewReleasesSections
             self.loadingState = .loaded
+            self.cache?.save(response.sections, page: "newReleases", accountID: self.accountID)
             self.continuationsLoaded = 0
             let sectionCount = self.sections.count
             self.logger.info("New releases content loaded: \(sectionCount) sections")
@@ -89,11 +101,13 @@ final class NewReleasesViewModel {
             // Task was cancelled (e.g., user navigated away) — reset to idle so it can retry
             guard generation == self.loadGeneration else { return }
             self.logger.debug("New releases load cancelled")
-            self.loadingState = .idle
+            if self.sections.isEmpty { self.loadingState = .idle }
         } catch {
             guard generation == self.loadGeneration else { return }
             self.logger.error("Failed to load new releases: \(error.localizedDescription)")
-            self.loadingState = .error(LoadingError(from: error))
+            if self.sections.isEmpty {
+                self.loadingState = .error(LoadingError(from: error))
+            }
         }
     }
 

@@ -3,7 +3,30 @@ import SwiftUI
 /// View displaying an artist's full discography behind an Albums-shelf "See all".
 @available(macOS 26.0, *)
 struct ArtistDiscographyView: View {
-    @State var viewModel: ArtistDiscographyViewModel
+    /// Keeps the page's model across the view values the window builds while the page opens.
+    @State private var modelBox = PageModelBox<ArtistDiscographyViewModel>()
+    /// Makes the page's model the first time the page is evaluated.
+    private let makeViewModel: () -> ArtistDiscographyViewModel
+
+    /// The page's model. Built once, on the first evaluation, and kept in `modelBox`.
+    private var viewModel: ArtistDiscographyViewModel {
+        if let existing = self.modelBox.model {
+            return existing
+        }
+        let model = self.makeViewModel()
+        self.modelBox.model = model
+        return model
+    }
+
+    init(viewModel: ArtistDiscographyViewModel) {
+        self.makeViewModel = { viewModel }
+    }
+
+    init(destination: ArtistSeeAllDestination, client: any YTMusicClientProtocol) {
+        self.makeViewModel = {
+            ArtistDiscographyViewModel(destination: destination, client: client)
+        }
+    }
 
     var body: some View {
         Group {

@@ -11,7 +11,7 @@ struct RadiosViewModelTests {
 
     init() {
         self.mockClient = MockYTMusicClient()
-        self.viewModel = RadiosViewModel(client: self.mockClient)
+        self.viewModel = RadiosViewModel(client: self.mockClient, cache: nil)
     }
 
     // MARK: - Initial State Tests

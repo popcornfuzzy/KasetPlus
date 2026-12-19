@@ -24,6 +24,10 @@ final class MoodsAndGenresViewModel {
     /// nonisolated(unsafe) required for deinit access; Swift 6.2 warning is expected.
     nonisolated(unsafe) private var backgroundLoadTask: Task<Void, Never>?
 
+    /// Persisted copy of this page, so the page opens on the sections it held last time while the
+    /// fresh copy loads behind it.
+    private let cache: FeedPageCache?
+
     /// Bumped by every refresh. A response requested before the bump belongs to the feed the
     /// reader has already left behind — after an account switch, the previous channel's — and
     /// must not be able to land on screen once the new request has started.
@@ -35,8 +39,9 @@ final class MoodsAndGenresViewModel {
     /// Maximum continuations to load in background.
     private static let maxContinuations = 4
 
-    init(client: any YTMusicClientProtocol) {
+    init(client: any YTMusicClientProtocol, cache: FeedPageCache? = .shared) {
         self.client = client
+        self.cache = cache
     }
 
     deinit {
@@ -60,6 +65,10 @@ final class MoodsAndGenresViewModel {
         self.hasMoreSections = true
         self.continuationsLoaded = 0
         self.loadingState = .idle
+        if let stored = self.cache?.load(page: "moodsAndGenres", accountID: accountID), !stored.isEmpty {
+            self.sections = stored
+            self.loadingState = .loaded
+        }
         await self.load()
     }
 
@@ -68,7 +77,9 @@ final class MoodsAndGenresViewModel {
         guard self.loadingState != .loading else { return }
 
         let generation = self.loadGeneration
-        self.loadingState = .loading
+        if self.sections.isEmpty {
+            self.loadingState = .loading
+        }
         self.logger.info("Loading moods and genres content")
 
         do {
@@ -80,6 +91,7 @@ final class MoodsAndGenresViewModel {
             self.sections = response.sections
             self.hasMoreSections = self.client.hasMoreMoodsAndGenresSections
             self.loadingState = .loaded
+            self.cache?.save(response.sections, page: "moodsAndGenres", accountID: self.accountID)
             self.continuationsLoaded = 0
             let sectionCount = self.sections.count
             self.logger.info("Moods and genres content loaded: \(sectionCount) sections")
@@ -90,11 +102,13 @@ final class MoodsAndGenresViewModel {
             // Task was cancelled (e.g., user navigated away) — reset to idle so it can retry
             guard generation == self.loadGeneration else { return }
             self.logger.debug("Moods and genres load cancelled")
-            self.loadingState = .idle
+            if self.sections.isEmpty { self.loadingState = .idle }
         } catch {
             guard generation == self.loadGeneration else { return }
             self.logger.error("Failed to load moods and genres: \(error.localizedDescription)")
-            self.loadingState = .error(LoadingError(from: error))
+            if self.sections.isEmpty {
+                self.loadingState = .error(LoadingError(from: error))
+            }
         }
     }
 

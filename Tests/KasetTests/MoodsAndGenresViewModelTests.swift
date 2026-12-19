@@ -10,7 +10,7 @@ struct MoodsAndGenresViewModelTests {
 
     init() {
         self.mockClient = MockYTMusicClient()
-        self.viewModel = MoodsAndGenresViewModel(client: self.mockClient)
+        self.viewModel = MoodsAndGenresViewModel(client: self.mockClient, cache: nil)
     }
 
     // MARK: - Initial State Tests
@@ -167,7 +167,7 @@ struct MoodsAndGenresViewModelAccountSwitchTests {
     @Test("Activate discards a feed requested for the previous account")
     func activateDiscardsInFlightLoad() async {
         let mockClient = MockYTMusicClient()
-        let viewModel = MoodsAndGenresViewModel(client: mockClient)
+        let viewModel = MoodsAndGenresViewModel(client: mockClient, cache: nil)
         mockClient.moodsAndGenresResponse = HomeResponse(sections: [TestFixtures.makeHomeSection(title: "Previous channel")])
         mockClient.moodsAndGenresResponseDelay = .milliseconds(200)
 

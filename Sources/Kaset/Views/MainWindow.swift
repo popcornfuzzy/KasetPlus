@@ -304,6 +304,11 @@ struct MainWindow: View {
         .task {
             NowPlayingManager.shared.configure(playerService: self.playerService)
         }
+        // Seeds History with its stored page as soon as the account is known, so the page opens on
+        // that content in its first frame instead of after its own task runs.
+        .task(id: self.accountService.currentAccount?.id) {
+            self.historyViewModel?.prepare(accountID: self.accountService.currentAccount?.id)
+        }
         .onChange(of: self.settings.nowPlayingSidebarEnabled) { _, isEnabled in
             self.handleSidebarStyleChange(isNowPlayingSidebarEnabled: isEnabled)
         }
@@ -786,11 +791,8 @@ struct MainWindow: View {
                 DetailNavigationStack(id: "artist-\(artist.id)") { path in
                     ArtistDetailView(
                         artist: artist,
-                        viewModel: ArtistDetailViewModel(
-                            artist: artist,
-                            client: self.client,
-                            libraryViewModel: self.libraryViewModel
-                        )
+                        client: self.client,
+                        libraryViewModel: self.libraryViewModel
                     )
                     .navigationDestinations(client: self.client, artistPath: path)
                 }

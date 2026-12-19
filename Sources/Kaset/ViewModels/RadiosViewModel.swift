@@ -17,13 +17,16 @@ final class RadiosViewModel {
     /// The account whose mixes and radios are on screen.
     private(set) var accountID: String?
     private let logger = DiagnosticsLogger.api
+    /// Persisted copy of this page, so the page opens on its sections while the fresh copy loads.
+    private let cache: FeedPageCache?
 
     /// Bumped by every refresh. A response requested before the bump belongs to the account the
     /// reader has already left behind and must not land once the new request has started.
     private var loadGeneration: UInt64 = 0
 
-    init(client: any YTMusicClientProtocol) {
+    init(client: any YTMusicClientProtocol, cache: FeedPageCache? = .shared) {
         self.client = client
+        self.cache = cache
     }
 
     /// Points the page at the account whose radios it should show, loading them the first time.
@@ -40,6 +43,10 @@ final class RadiosViewModel {
         self.loadGeneration &+= 1
         self.sections = []
         self.loadingState = .idle
+        if let stored = self.cache?.load(page: "radios", accountID: accountID), !stored.isEmpty {
+            self.sections = stored
+            self.loadingState = .loaded
+        }
         await self.load()
     }
 
@@ -63,6 +70,7 @@ final class RadiosViewModel {
             }
             self.sections = response.sections
             self.loadingState = .loaded
+            self.cache?.save(response.sections, page: "radios", accountID: self.accountID)
             let sectionCount = self.sections.count
             self.logger.info("Radios content loaded: \(sectionCount) sections")
         } catch is CancellationError {

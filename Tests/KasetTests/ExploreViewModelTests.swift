@@ -11,7 +11,7 @@ struct ExploreViewModelTests {
 
     init() {
         self.mockClient = MockYTMusicClient()
-        self.viewModel = ExploreViewModel(client: self.mockClient)
+        self.viewModel = ExploreViewModel(client: self.mockClient, cache: nil)
     }
 
     @Test("Initial state is idle with empty sections")
@@ -87,7 +87,7 @@ struct ExploreViewModelAccountSwitchTests {
     @Test("Activate discards a feed requested for the previous account")
     func activateDiscardsInFlightLoad() async {
         let mockClient = MockYTMusicClient()
-        let viewModel = ExploreViewModel(client: mockClient)
+        let viewModel = ExploreViewModel(client: mockClient, cache: nil)
         mockClient.exploreResponse = HomeResponse(sections: [TestFixtures.makeHomeSection(title: "Previous channel")])
         mockClient.exploreResponseDelay = .milliseconds(200)
 

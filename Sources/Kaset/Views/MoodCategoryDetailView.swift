@@ -8,8 +8,31 @@ import SwiftUI
 /// to leverage the parent's navigation context.
 @available(macOS 26.0, *)
 struct MoodCategoryDetailView: View {
-    @State var viewModel: MoodCategoryViewModel
+    /// Keeps the page's model across the view values the window builds while the page opens.
+    @State private var modelBox = PageModelBox<MoodCategoryViewModel>()
+    /// Makes the page's model the first time the page is evaluated.
+    private let makeViewModel: () -> MoodCategoryViewModel
     @Environment(PlayerService.self) private var playerService
+
+    /// The page's model. Built once, on the first evaluation, and kept in `modelBox`.
+    private var viewModel: MoodCategoryViewModel {
+        if let existing = self.modelBox.model {
+            return existing
+        }
+        let model = self.makeViewModel()
+        self.modelBox.model = model
+        return model
+    }
+
+    init(viewModel: MoodCategoryViewModel) {
+        self.makeViewModel = { viewModel }
+    }
+
+    init(category: MoodCategory, client: any YTMusicClientProtocol) {
+        self.makeViewModel = {
+            MoodCategoryViewModel(category: category, client: client)
+        }
+    }
 
     var body: some View {
         Group {

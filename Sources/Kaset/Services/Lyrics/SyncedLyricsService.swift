@@ -224,12 +224,12 @@ final class SyncedLyricsService {
         // The search runs directly in the caller's task; the shared flight lets
         // a concurrent caller for the same track await the same result instead
         // of launching a second search.
-        let resolved = await Self.searchProviders(providers: providers, info: info) { [weak self] resolved in
+        let resolved = await Self.searchProviders(providers: providers, info: info) { [weak self] resolved, remainingCapability in
             self?.applySearchResult(
                 resolved,
+                remainingCapability: remainingCapability,
                 videoId: info.videoId,
-                requestID: requestID,
-                providers: providers
+                requestID: requestID
             )
         }
         await flight.fulfill(resolved)
@@ -413,49 +413,81 @@ final class SyncedLyricsService {
     /// Applies a provider result the moment it arrives during a concurrent
     /// search. The first valid result is displayed immediately; a later result
     /// replaces it only when it is strictly better (word > line > plain).
+    ///
+    /// Runs on every provider completion, not only on upgrades: the caption
+    /// depends on which providers are still running, so it has to drop when the
+    /// last provider that could beat the shown result answers.
     private func applySearchResult(
         _ resolved: ResolvedLyrics,
+        remainingCapability: LyricsCapability?,
         videoId: String,
-        requestID: Int,
-        providers: [LyricsProvider]
+        requestID: Int
     ) {
-        guard requestID == self.fetchGeneration, resolved.result.isAvailable else { return }
+        guard requestID == self.fetchGeneration else { return }
 
-        let displayedRank = self.currentLyricsVideoId == videoId ? self.currentLyrics.capabilityRank : -1
-        guard resolved.capability.rawValue > displayedRank else { return }
+        if resolved.result.isAvailable {
+            let displayedRank = self.currentLyricsVideoId == videoId ? self.currentLyrics.capabilityRank : -1
+            if resolved.capability.rawValue > displayedRank {
+                self.apply(resolved.result, provider: resolved.providerName, videoId: videoId, requestID: requestID)
+            }
+        }
 
-        self.apply(resolved.result, provider: resolved.providerName, videoId: videoId, requestID: requestID)
-
-        let maxCapability = providers.map(\.capability).max() ?? .plain
-        self.searchingForBetterLyrics = providers.count > 1 && resolved.capability < maxCapability
+        // The caption means a still-running provider can answer with higher
+        // fidelity than what is on screen. A pending line-only provider cannot
+        // replace a line result, and a missing answer cannot replace anything.
+        guard self.currentLyricsVideoId == videoId, self.currentLyrics.isAvailable else {
+            self.searchingForBetterLyrics = false
+            return
+        }
+        let displayedRank = self.currentLyrics.capabilityRank
+        self.searchingForBetterLyrics = remainingCapability.map { $0.rawValue > displayedRank } ?? false
     }
 
     /// Searches every provider concurrently. Valid results are reported as they
     /// arrive so the first one can be displayed immediately; the returned value
     /// is the highest-fidelity result found across all providers.
+    ///
+    /// The callback also receives the highest declared capability among the
+    /// providers that have not answered yet, so the caller can tell whether a
+    /// higher-fidelity result is still possible.
     @MainActor
     private static func searchProviders(
         providers: [LyricsProvider],
         info: LyricsSearchInfo,
-        onResult: @MainActor (ResolvedLyrics) -> Void
+        onResult: @MainActor (ResolvedLyrics, LyricsCapability?) -> Void
     ) async -> ResolvedLyrics {
         var best: ResolvedLyrics?
+        var pendingCapabilities: [LyricsCapability: Int] = [:]
+        for provider in providers {
+            pendingCapabilities[provider.capability, default: 0] += 1
+        }
 
-        await withTaskGroup(of: ResolvedLyrics.self) { group in
+        await withTaskGroup(of: (capability: LyricsCapability, resolved: ResolvedLyrics).self) { group in
             for provider in providers {
                 group.addTask {
                     let result = await provider.search(info: info)
-                    return ResolvedLyrics(
-                        result: result,
-                        providerName: provider.name,
-                        capability: result.capability
+                    return (
+                        capability: provider.capability,
+                        resolved: ResolvedLyrics(
+                            result: result,
+                            providerName: provider.name,
+                            capability: result.capability
+                        )
                     )
                 }
             }
 
-            for await resolved in group {
+            for await (capability, resolved) in group {
+                if let count = pendingCapabilities[capability] {
+                    if count > 1 {
+                        pendingCapabilities[capability] = count - 1
+                    } else {
+                        pendingCapabilities.removeValue(forKey: capability)
+                    }
+                }
+                onResult(resolved, pendingCapabilities.keys.max())
+
                 guard resolved.result.isAvailable else { continue }
-                onResult(resolved)
                 if let currentBest = best {
                     if resolved.capability > currentBest.capability {
                         best = resolved

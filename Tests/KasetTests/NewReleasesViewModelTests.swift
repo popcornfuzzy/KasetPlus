@@ -10,7 +10,7 @@ struct NewReleasesViewModelTests {
 
     init() {
         self.mockClient = MockYTMusicClient()
-        self.viewModel = NewReleasesViewModel(client: self.mockClient)
+        self.viewModel = NewReleasesViewModel(client: self.mockClient, cache: nil)
     }
 
     // MARK: - Initial State Tests
@@ -167,7 +167,7 @@ struct NewReleasesViewModelAccountSwitchTests {
     @Test("Activate discards a feed requested for the previous account")
     func activateDiscardsInFlightLoad() async {
         let mockClient = MockYTMusicClient()
-        let viewModel = NewReleasesViewModel(client: mockClient)
+        let viewModel = NewReleasesViewModel(client: mockClient, cache: nil)
         mockClient.newReleasesResponse = HomeResponse(sections: [TestFixtures.makeHomeSection(title: "Previous channel")])
         mockClient.newReleasesResponseDelay = .milliseconds(200)
 

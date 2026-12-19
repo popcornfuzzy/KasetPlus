@@ -6,6 +6,7 @@ import SwiftUI
 struct HistoryView: View {
     @State var viewModel: HistoryViewModel
     @Environment(PlayerService.self) private var playerService
+    @Environment(AccountService.self) private var accountService: AccountService?
     @State private var navigationPath = NavigationPath()
     @State private var networkMonitor = NetworkMonitor.shared
 
@@ -39,14 +40,9 @@ struct HistoryView: View {
                 PlayerBar.reservedBand
             }
         }
-        .task {
-            if self.viewModel.loadingState == .idle {
-                await self.viewModel.load()
-                self.viewModel.syncObservedPlayback(videoId: self.playerService.currentTrack?.videoId)
-            }
-        }
-        .onAppear {
-            self.viewModel.schedulePlaybackRefreshIfNeeded(for: self.playerService.currentTrack?.videoId)
+        .task(id: self.accountService?.currentAccount?.id) {
+            await self.viewModel.activate(accountID: self.accountService?.currentAccount?.id)
+            self.viewModel.syncObservedPlayback(videoId: self.playerService.currentTrack?.videoId)
         }
         .onChange(of: self.playerService.currentTrack?.videoId) { _, newVideoId in
             self.viewModel.schedulePlaybackRefreshIfNeeded(for: newVideoId)
@@ -110,39 +106,46 @@ struct HistoryView: View {
         self.scrollingContent
     }
 
+    /// The rows are an AppKit-backed `List`, whose rows are laid out and reused by NSTableView.
+    /// A `ScrollView` + `LazyVStack` re-measures and re-renders the realised page on every scroll
+    /// frame, which made the page's cost proportional to its rows' view-tree size (ADR-0014).
     private var scrollingContent: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                self.headerView
-                    .padding(.horizontal, 24)
-                    .padding(.top, 8)
-                    .padding(.bottom, 16)
+        List {
+            self.headerView
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 8, leading: 24, bottom: 16, trailing: 24))
+                .listRowBackground(Color.clear)
 
-                ForEach(self.viewModel.sections) { section in
-                    Text(section.title)
-                        .font(.title3)
-                        .fontWeight(.semibold)
-                        .padding(.horizontal, 24)
-                        .padding(.top, 20)
-                        .padding(.bottom, 8)
+            ForEach(self.viewModel.sections) { section in
+                Text(section.title)
+                    .font(.title3)
+                    .fontWeight(.semibold)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 20, leading: 24, bottom: 8, trailing: 24))
+                    .listRowBackground(Color.clear)
 
-                    let songs = section.items.compactMap { item -> Song? in
-                        if case let .song(song) = item { return song }
-                        return nil
-                    }
+                let songs = section.items.compactMap { item -> Song? in
+                    if case let .song(song) = item { return song }
+                    return nil
+                }
 
-                    ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
-                        self.songRow(song, allSongs: songs, index: index)
-                            .id("\(section.id)-\(index)")
-                        if index < songs.count - 1 {
-                            Divider()
-                                .padding(.leading, 72)
+                ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
+                    self.songRow(song, allSongs: songs, index: index)
+                        .id("\(section.id)-\(index)")
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .overlay(alignment: .bottom) {
+                            if index < songs.count - 1 {
+                                Divider()
+                                    .padding(.leading, 72)
+                            }
                         }
-                    }
                 }
             }
-            .padding(.vertical, 20)
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         .accessibilityIdentifier(AccessibilityID.History.scrollView)
     }
 
@@ -157,7 +160,8 @@ struct HistoryView: View {
             HStack(spacing: 12) {
                 CachedAsyncImage(
                     url: song.thumbnailURL?.highQualityThumbnailURL,
-                    fallbackURL: song.thumbnailURL
+                    fallbackURL: song.thumbnailURL,
+                    targetSize: CGSize(width: 48, height: 48)
                 ) { image in
                     image
                         .resizable()

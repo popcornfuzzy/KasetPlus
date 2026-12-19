@@ -11,7 +11,7 @@ struct HistoryViewModelTests {
 
     init() {
         self.mockClient = MockYTMusicClient()
-        self.viewModel = HistoryViewModel(client: self.mockClient)
+        self.viewModel = HistoryViewModel(client: self.mockClient, cache: nil)
         HistoryViewModel.playbackRefreshDelay = .seconds(3)
         HistoryViewModel.playbackRefreshRetryDelay = .seconds(2)
     }

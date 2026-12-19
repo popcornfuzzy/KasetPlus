@@ -24,6 +24,10 @@ final class ExploreViewModel {
     /// nonisolated(unsafe) required for deinit access; Swift 6.2 warning is expected.
     nonisolated(unsafe) private var backgroundLoadTask: Task<Void, Never>?
 
+    /// Persisted copy of this page, so the page opens on the sections it held last time while the
+    /// fresh copy loads behind it.
+    private let cache: FeedPageCache?
+
     /// Bumped by every refresh. A response requested before the bump belongs to the feed the
     /// reader has already left behind — after an account switch, the previous channel's — and
     /// must not be able to land on screen once the new request has started.
@@ -35,8 +39,9 @@ final class ExploreViewModel {
     /// Maximum continuations to load in background.
     private static let maxContinuations = 4
 
-    init(client: any YTMusicClientProtocol) {
+    init(client: any YTMusicClientProtocol, cache: FeedPageCache? = .shared) {
         self.client = client
+        self.cache = cache
     }
 
     deinit {
@@ -60,6 +65,10 @@ final class ExploreViewModel {
         self.hasMoreSections = true
         self.continuationsLoaded = 0
         self.loadingState = .idle
+        if let stored = self.cache?.load(page: "explore", accountID: accountID), !stored.isEmpty {
+            self.sections = stored
+            self.loadingState = .loaded
+        }
         await self.load()
     }
 
@@ -68,7 +77,9 @@ final class ExploreViewModel {
         guard self.loadingState != .loading else { return }
 
         let generation = self.loadGeneration
-        self.loadingState = .loading
+        if self.sections.isEmpty {
+            self.loadingState = .loading
+        }
         self.logger.info("Loading explore content")
 
         do {
@@ -80,6 +91,7 @@ final class ExploreViewModel {
             self.sections = response.sections
             self.hasMoreSections = self.client.hasMoreExploreSections
             self.loadingState = .loaded
+            self.cache?.save(response.sections, page: "explore", accountID: self.accountID)
             self.continuationsLoaded = 0
             let sectionCount = self.sections.count
             self.logger.info("Explore content loaded: \(sectionCount) sections")
@@ -90,11 +102,14 @@ final class ExploreViewModel {
             // Task was cancelled (e.g., user navigated away) — reset to idle so it can retry
             guard generation == self.loadGeneration else { return }
             self.logger.debug("Explore load cancelled")
-            self.loadingState = .idle
+            if self.sections.isEmpty { self.loadingState = .idle }
         } catch {
             guard generation == self.loadGeneration else { return }
             self.logger.error("Failed to load explore: \(error.localizedDescription)")
-            self.loadingState = .error(LoadingError(from: error))
+            // A feed already on screen (a stored copy or the last one) stays there.
+            if self.sections.isEmpty {
+                self.loadingState = .error(LoadingError(from: error))
+            }
         }
     }
 

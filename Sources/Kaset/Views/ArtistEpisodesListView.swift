@@ -5,8 +5,31 @@ import SwiftUI
 /// performances, etc.
 @available(macOS 26.0, *)
 struct ArtistEpisodesListView: View {
-    @State var viewModel: ArtistEpisodesListViewModel
+    /// Keeps the page's model across the view values the window builds while the page opens.
+    @State private var modelBox = PageModelBox<ArtistEpisodesListViewModel>()
+    /// Makes the page's model the first time the page is evaluated.
+    private let makeViewModel: () -> ArtistEpisodesListViewModel
     @Environment(PlayerService.self) private var playerService
+
+    /// The page's model. Built once, on the first evaluation, and kept in `modelBox`.
+    private var viewModel: ArtistEpisodesListViewModel {
+        if let existing = self.modelBox.model {
+            return existing
+        }
+        let model = self.makeViewModel()
+        self.modelBox.model = model
+        return model
+    }
+
+    init(viewModel: ArtistEpisodesListViewModel) {
+        self.makeViewModel = { viewModel }
+    }
+
+    init(destination: ArtistSeeAllDestination, client: any YTMusicClientProtocol) {
+        self.makeViewModel = {
+            ArtistEpisodesListViewModel(destination: destination, client: client)
+        }
+    }
 
     var body: some View {
         Group {

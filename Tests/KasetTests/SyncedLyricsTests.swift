@@ -633,6 +633,78 @@ struct SyncedLyricsServiceTests {
         #expect(store.load(for: "video-cancelled") == nil, "a cancelled search is not a miss to remember")
     }
 
+    @Test("a pending line-only provider does not keep the still-searching caption up")
+    func lineOnlyPendingProviderHidesShimmer() async {
+        let gate = SearchGate()
+        let lrclibLyrics = Self.makeSyncedLyrics(source: "LRCLIB", lineText: "LRCLIB line")
+        let kugouLyrics = Self.makeSyncedLyrics(source: "KuGo", lineText: "KuGo line")
+        let lrclib = MockLyricsProvider(name: "LRCLIB", result: .synced(lrclibLyrics))
+        let kugou = MockLyricsProvider(name: "KuGo", result: .synced(kugouLyrics), gate: gate)
+        let service = SyncedLyricsService(providers: [lrclib, kugou])
+
+        let task = Task { @MainActor in
+            await service.fetchLyrics(for: Self.makeSearchInfo(videoId: "video-line-only-pending"))
+        }
+
+        // LRCLIB's line result is on screen while KuGo is still pending. KuGo
+        // can only return line-synced lyrics, so it cannot upgrade the sheet.
+        await gate.waitUntilStarted()
+        while !service.currentLyrics.isAvailable { await Task.yield() }
+
+        #expect(service.currentLyrics == .synced(lrclibLyrics))
+        #expect(service.searchingForBetterLyrics == false)
+
+        await gate.release()
+        await task.value
+
+        #expect(service.currentLyrics == .synced(lrclibLyrics))
+        #expect(service.searchingForBetterLyrics == false)
+    }
+
+    @Test("the still-searching caption drops when the last word-capable provider answers with nothing")
+    func shimmerDropsWhenWordCapableProviderMisses() async {
+        let betterGate = SearchGate()
+        let kugoGate = SearchGate()
+        let lrclibLyrics = Self.makeSyncedLyrics(source: "LRCLIB", lineText: "LRCLIB line")
+        let kugouLyrics = Self.makeSyncedLyrics(source: "KuGo", lineText: "KuGo line")
+        let lrclib = MockLyricsProvider(name: "LRCLIB", result: .synced(lrclibLyrics))
+        // BetterLyrics can produce word-synced lyrics, but this search comes back empty.
+        let betterLyrics = MockLyricsProvider(name: "BetterLyrics", capability: .word) { _ in
+            await betterGate.markStarted()
+            await betterGate.waitUntilReleased()
+            return .unavailable
+        }
+        let kugou = MockLyricsProvider(name: "KuGo", result: .synced(kugouLyrics), gate: kugoGate)
+        let service = SyncedLyricsService(providers: [lrclib, betterLyrics, kugou])
+
+        let task = Task { @MainActor in
+            await service.fetchLyrics(for: Self.makeSearchInfo(videoId: "video-word-miss"))
+        }
+
+        // The line result is shown while a word-capable provider is still running.
+        await betterGate.waitUntilStarted()
+        await kugoGate.waitUntilStarted()
+        while !service.currentLyrics.isAvailable { await Task.yield() }
+
+        #expect(service.currentLyrics == .synced(lrclibLyrics))
+        #expect(service.searchingForBetterLyrics)
+
+        // BetterLyrics answers with nothing. Only line-only KuGo is left, so the
+        // caption drops even though the search is not finished yet.
+        await betterGate.release()
+        for _ in 0 ..< 200 {
+            if !service.searchingForBetterLyrics { break }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(service.currentLyrics == .synced(lrclibLyrics))
+        #expect(service.searchingForBetterLyrics == false)
+
+        await kugoGate.release()
+        await task.value
+
+        #expect(service.searchingForBetterLyrics == false)
+    }
+
     @Test("a single provider never shows the still-searching shimmer")
     func singleProviderHasNoShimmer() async {
         let synced = Self.makeSyncedLyrics(source: "Only Source", lineText: "Only line")

@@ -182,7 +182,17 @@ struct ArtistTopSongLayout {
 @available(macOS 26.0, *)
 struct ArtistDetailView: View {
     let artist: Artist
-    @State var viewModel: ArtistDetailViewModel
+    /// Keeps the page's model across the view values the window builds while the page opens.
+    @State private var modelBox = PageModelBox<ArtistDetailViewModel>()
+    /// Makes the page's model the first time the page is evaluated.
+    private let makeViewModel: () -> ArtistDetailViewModel
+    /// Whether the first frame is the loading view while the real page is built on the next pass, so
+    /// the push and its slide do not wait for the full page to lay out.
+    private let defersContentUntilOnScreen: Bool
+    /// True once the page has appeared; before that the page draws the loading view when it defers.
+    @State private var hasAppeared = false
+    /// True once the loading view has been taken away, so its fade runs after the page is laid out.
+    @State private var loadingOverlayDismissed: Bool
     @Environment(PlayerService.self) private var playerService
     @Environment(SongLikeStatusManager.self) private var likeStatusManager
     @Environment(LibraryViewModel.self) private var libraryViewModel: LibraryViewModel?
@@ -191,23 +201,96 @@ struct ArtistDetailView: View {
     @State private var artistLogoImage: NSImage?
     /// Whether the wordmark is a single-colour drawing, which the header tints to stay visible.
     @State private var artistLogoIsMonochrome = false
-    var body: some View {
-        Group {
-            switch self.viewModel.loadingState {
-            case .idle, .loading:
-                LoadingView(String(localized: "Loading artist..."))
-            case .loaded, .loadingMore:
-                if let detail = viewModel.artistDetail {
-                    self.contentView(detail)
-                } else {
-                    ErrorView(title: String(localized: "Unable to load artist"), message: String(localized: "Artist not found")) {
-                        Task { await self.viewModel.load() }
-                    }
-                }
-            case let .error(error):
-                ErrorView(error: error) {
+
+    /// The page's model. Built once, on the first evaluation, and kept in `modelBox`.
+    private var viewModel: ArtistDetailViewModel {
+        if let existing = self.modelBox.model {
+            return existing
+        }
+        let model = self.makeViewModel()
+        self.modelBox.model = model
+        return model
+    }
+
+    init(
+        artist: Artist,
+        viewModel: ArtistDetailViewModel
+    ) {
+        self.artist = artist
+        self.makeViewModel = { viewModel }
+        self.defersContentUntilOnScreen = false
+        _loadingOverlayDismissed = State(initialValue: true)
+    }
+
+    init(
+        artist: Artist,
+        client: any YTMusicClientProtocol,
+        libraryViewModel: LibraryViewModel?
+    ) {
+        self.artist = artist
+        self.makeViewModel = {
+            ArtistDetailViewModel(artist: artist, client: client, libraryViewModel: libraryViewModel)
+        }
+        self.defersContentUntilOnScreen = true
+        _loadingOverlayDismissed = State(initialValue: false)
+    }
+
+    /// Whether the page shows its loading view rather than its content.
+    private var isShowingLoading: Bool {
+        if self.defersContentUntilOnScreen, !self.hasAppeared { return true }
+        switch self.viewModel.loadingState {
+        case .idle, .loading: return true
+        case .loaded, .loadingMore, .error: return false
+        }
+    }
+
+    /// The short fade that takes the loading view away once the page is on screen.
+    private var loadingFade: Animation? {
+        AccessibilityMotion.shared.reduceMotion ? nil : .easeOut(duration: 0.12)
+    }
+
+    /// The page itself, once there is something to show.
+    @ViewBuilder
+    private var loadedContent: some View {
+        switch self.viewModel.loadingState {
+        case .idle, .loading:
+            EmptyView()
+        case .loaded, .loadingMore:
+            if let detail = viewModel.artistDetail {
+                self.contentView(detail)
+            } else {
+                ErrorView(title: String(localized: "Unable to load artist"), message: String(localized: "Artist not found")) {
                     Task { await self.viewModel.load() }
                 }
+            }
+        case let .error(error):
+            ErrorView(error: error) {
+                Task { await self.viewModel.load() }
+            }
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            if !self.isShowingLoading {
+                self.loadedContent
+                    // The page is drawn and on screen now: fade the loading view away over it.
+                    .onAppear {
+                        withAnimation(self.loadingFade) {
+                            self.loadingOverlayDismissed = true
+                        }
+                    }
+            }
+
+            if !self.loadingOverlayDismissed || self.isShowingLoading {
+                LoadingView(String(localized: "Loading artist..."))
+                    .allowsHitTesting(self.isShowingLoading)
+                    .transition(.opacity)
+            }
+        }
+        .onChange(of: self.isShowingLoading) { _, isLoading in
+            if isLoading {
+                self.loadingOverlayDismissed = false
             }
         }
         .accentBackground(from: self.viewModel.artistDetail?.thumbnailURL?.highQualityThumbnailURL)
@@ -216,6 +299,8 @@ struct ArtistDetailView: View {
             PlayerBar.reservedBand
         }
         .task {
+            // The page is on screen now: let it draw the real page (header, rows) on the next pass.
+            self.hasAppeared = true
             if self.viewModel.loadingState == .idle {
                 await self.viewModel.load()
             }

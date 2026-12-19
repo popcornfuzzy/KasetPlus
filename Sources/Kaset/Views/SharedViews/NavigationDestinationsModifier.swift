@@ -34,10 +34,8 @@ struct NavigationDestinationsModifier: ViewModifier {
                             title: playlist.title
                         )
                         MoodCategoryDetailView(
-                            viewModel: MoodCategoryViewModel(
-                                category: category,
-                                client: self.client
-                            )
+                            category: category,
+                            client: self.client
                         )
                     } else {
                         // Fallback - shouldn't happen
@@ -59,27 +57,22 @@ struct NavigationDestinationsModifier: ViewModifier {
             }
             .navigationDestination(for: MoodCategory.self) { (category: MoodCategory) in
                 MoodCategoryDetailView(
-                    viewModel: MoodCategoryViewModel(
-                        category: category,
-                        client: self.client
-                    )
+                    category: category,
+                    client: self.client
                 )
             }
             .navigationDestination(for: Artist.self) { artist in
                 ArtistDetailView(
                     artist: artist,
-                    viewModel: ArtistDetailViewModel(
-                        artist: artist,
-                        client: self.client,
-                        libraryViewModel: self.libraryViewModel
-                    )
+                    client: self.client,
+                    libraryViewModel: self.libraryViewModel
                 )
             }
             .navigationDestination(for: TopSongsDestination.self) { destination in
-                TopSongsView(viewModel: TopSongsViewModel(
+                TopSongsView(
                     destination: destination,
                     client: self.client
-                ))
+                )
             }
             .navigationDestination(for: PodcastShow.self) { [libraryViewModel] show in
                 PodcastShowView(
@@ -102,15 +95,15 @@ struct NavigationDestinationsModifier: ViewModifier {
             .navigationDestination(for: ArtistSeeAllDestination.self) { destination in
                 switch destination.endpoint.pageType {
                 case .discography:
-                    ArtistDiscographyView(viewModel: ArtistDiscographyViewModel(
+                    ArtistDiscographyView(
                         destination: destination,
                         client: self.client
-                    ))
+                    )
                 case .artist:
-                    ArtistEpisodesListView(viewModel: ArtistEpisodesListViewModel(
+                    ArtistEpisodesListView(
                         destination: destination,
                         client: self.client
-                    ))
+                    )
                 case .playlist:
                     // Playlist destinations route through the `Playlist` value
                     // instead of `ArtistSeeAllDestination`, so this branch is

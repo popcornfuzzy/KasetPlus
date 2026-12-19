@@ -2789,6 +2789,473 @@ func exploreMusicComments(_ videoId: String, verbose: Bool = false, outputFile: 
     }
 }
 
+// MARK: - Lyrics Provider Probe
+
+struct LyricsProbeInfo: Sendable {
+    let title: String
+    let artist: String
+    let album: String?
+    let duration: Double?
+    let videoId: String?
+}
+
+struct LyricsProbeOutcome: Sendable {
+    let provider: String
+    let capability: String
+    let detail: String
+    let latencyMs: Int
+    var rank: Int {
+        switch self.capability {
+        case "word": 2
+        case "line": 1
+        case "plain": 0
+        default: -1
+        }
+    }
+    var isAvailable: Bool { self.rank >= 0 }
+}
+
+struct LPUnisonEntry: Decodable {
+    let format: String?
+    let syncType: String?
+    let lyrics: String?
+    let song: String?
+    let artist: String?
+}
+
+private func lpFrame(_ request: URLRequest) -> URLRequest {
+    var request = request
+    request.timeoutInterval = 15
+    return request
+}
+
+private func lpStripBrackets(_ text: String) -> String {
+    var result = text
+    for pattern in [#"\(.*\)"#, #"\[.*\]"#, #"（.*）"#] {
+        result = result.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+    }
+    return result.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+private func lpKey(_ text: String) -> String {
+    var key = lpStripBrackets(text)
+        .folding(options: [.diacriticInsensitive, .widthInsensitive], locale: .current)
+        .lowercased()
+    key = key.replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: " ", options: .regularExpression)
+    return key.trimmingCharacters(in: .whitespaces)
+}
+
+private func lpClassifyTTML(_ ttml: String) -> String {
+    if ttml.contains("itunes:timing=\"Word\"") || ttml.range(of: #"<span[^>]*\bbegin="#, options: .regularExpression) != nil {
+        return "word"
+    }
+    if ttml.contains("itunes:timing=\"Line\"") || ttml.range(of: #"<p[^>]*\bbegin="#, options: .regularExpression) != nil {
+        return "line"
+    }
+    return "plain"
+}
+
+private func probeBetterLyrics(_ info: LyricsProbeInfo) async throws -> (String, String) {
+    var components = URLComponents(string: "https://lyrics-api.boidu.dev/getLyrics")!
+    var items = [
+        URLQueryItem(name: "s", value: info.title),
+        URLQueryItem(name: "a", value: info.artist),
+    ]
+    if let duration = info.duration, duration > 0 {
+        items.append(URLQueryItem(name: "d", value: String(Int(duration.rounded()))))
+    }
+    if let album = info.album, !album.isEmpty {
+        items.append(URLQueryItem(name: "al", value: album))
+    }
+    components.queryItems = items
+    var request = URLRequest(url: components.url!)
+    request.setValue("Kaset/1.0", forHTTPHeaderField: "User-Agent")
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    let (data, response) = try await URLSession.shared.data(for: lpFrame(request))
+    guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
+        return ("miss", "HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)")
+    }
+    struct Response: Decodable { let ttml: String? }
+    let decoded = try JSONDecoder().decode(Response.self, from: data)
+    guard let ttml = decoded.ttml, !ttml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        return ("miss", "no ttml")
+    }
+    return (lpClassifyTTML(ttml), "ttml \(ttml.count) chars")
+}
+
+private func probeUnison(_ info: LyricsProbeInfo) async throws -> (String, String) {
+    func fetch(_ items: [URLQueryItem]) async throws -> LPUnisonEntry? {
+        var components = URLComponents(string: "https://unison.boidu.dev/lyrics")!
+        components.queryItems = items
+        var request = URLRequest(url: components.url!)
+        request.setValue("Kaset/1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: lpFrame(request))
+        guard let http = response as? HTTPURLResponse else { return nil }
+        if http.statusCode == 404 { return nil }
+        guard (200 ..< 300).contains(http.statusCode) else { return nil }
+        struct Envelope: Decodable { let success: Bool; let data: LPUnisonEntry? }
+        let envelope = try JSONDecoder().decode(Envelope.self, from: data)
+        return envelope.success ? envelope.data : nil
+    }
+
+    var entry: LPUnisonEntry?
+    if let videoId = info.videoId, !videoId.isEmpty {
+        entry = try await fetch([URLQueryItem(name: "v", value: videoId)])
+    }
+    if entry == nil {
+        var items = [
+            URLQueryItem(name: "song", value: info.title),
+            URLQueryItem(name: "artist", value: info.artist),
+        ]
+        if let album = info.album, !album.isEmpty { items.append(URLQueryItem(name: "album", value: album)) }
+        if let duration = info.duration, duration > 0 { items.append(URLQueryItem(name: "duration", value: String(Int(duration.rounded())))) }
+        entry = try await fetch(items)
+    }
+    guard let entry, let lyrics = entry.lyrics, !lyrics.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        return ("miss", "no record")
+    }
+    let format = (entry.format ?? "plain").lowercased()
+    let capability: String
+    switch format {
+    case "ttml":
+        capability = lpClassifyTTML(lyrics)
+    case "lrc":
+        capability = "line"
+    default:
+        capability = (entry.syncType ?? "").lowercased() == "richsync" ? "word" : "plain"
+    }
+    return (capability, "format \(format), sync \(entry.syncType ?? "?"), \(lyrics.count) chars")
+}
+
+private func probeLRCLib(_ info: LyricsProbeInfo) async throws -> (String, String) {
+    var components = URLComponents(string: "https://lrclib.net/api/search")!
+    components.queryItems = [
+        URLQueryItem(name: "track_name", value: lpStripBrackets(info.title)),
+        URLQueryItem(name: "artist_name", value: info.artist),
+    ]
+    var request = URLRequest(url: components.url!)
+    request.setValue("Kaset/1.0", forHTTPHeaderField: "User-Agent")
+    let (data, response) = try await URLSession.shared.data(for: lpFrame(request))
+    guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+        return ("miss", "HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)")
+    }
+    struct Entry: Decodable {
+        let trackName: String?
+        let duration: TimeInterval?
+        let instrumental: Bool?
+        let plainLyrics: String?
+        let syncedLyrics: String?
+    }
+    let results = try JSONDecoder().decode([Entry].self, from: data)
+    let matched = results.filter { entry in
+        guard entry.instrumental != true else { return false }
+        guard entry.syncedLyrics != nil || entry.plainLyrics != nil else { return false }
+        guard lpKey(entry.trackName ?? "") == lpKey(info.title) else { return false }
+        if let duration = info.duration, let entryDuration = entry.duration,
+           abs(entryDuration - duration) > 10
+        {
+            return false
+        }
+        return true
+    }
+    guard !matched.isEmpty else {
+        return ("miss", "\(results.count) hits, none matched")
+    }
+    if let synced = matched.first(where: { $0.syncedLyrics != nil }) {
+        return ("line", "\(matched.count) matched, synced \(synced.syncedLyrics?.count ?? 0) chars")
+    }
+    return ("plain", "\(matched.count) matched, plain only")
+}
+
+private func probeKuGo(_ info: LyricsProbeInfo) async throws -> (String, String) {
+    func get(_ url: URL, query: [URLQueryItem]) async throws -> Data {
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        components.queryItems = query
+        var request = URLRequest(url: components.url!)
+        request.setValue("Kaset/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: lpFrame(request))
+        guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        return data
+    }
+
+    let titleKey = lpKey(info.title)
+    let artistTokens = Set(info.artist.lowercased().components(separatedBy: CharacterSet(charactersIn: ",&/")).flatMap { $0.split(separator: " ").map(String.init) }.filter { $0.count > 1 })
+    let keyword = "\(lpStripBrackets(info.title)) - \(info.artist)"
+
+    struct SongSearch: Decodable {
+        let data: DataField?
+        struct DataField: Decodable { let info: [Song]? }
+        struct Song: Decodable { let hash: String?; let duration: Int?; let songname: String?; let singername: String? }
+    }
+    struct LyricsSearch: Decodable {
+        let candidates: [Candidate]?
+        struct Candidate: Decodable {
+            let id: Int64?
+            let accesskey: String?
+            let song: String?
+            let singer: String?
+            private enum CodingKeys: String, CodingKey { case id, accesskey, song, singer }
+            init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                if let number = try? container.decode(Int64.self, forKey: .id) {
+                    self.id = number
+                } else if let text = try? container.decode(String.self, forKey: .id) {
+                    self.id = Int64(text)
+                } else {
+                    self.id = nil
+                }
+                self.accesskey = try? container.decode(String.self, forKey: .accesskey)
+                self.song = try? container.decode(String.self, forKey: .song)
+                self.singer = try? container.decode(String.self, forKey: .singer)
+            }
+        }
+    }
+    struct Download: Decodable { let content: String? }
+
+    func matches(_ song: String?, _ singer: String?) -> Bool {
+        guard let song, let singer else { return false }
+        guard lpKey(song) == titleKey else { return false }
+        if artistTokens.isEmpty { return true }
+        let singerLower = singer.lowercased()
+        return artistTokens.contains { singerLower.contains($0) }
+    }
+
+    let songData = try await get(
+        URL(string: "https://mobileservice.kugou.com/api/v3/search/song")!,
+        query: [
+            URLQueryItem(name: "version", value: "9108"),
+            URLQueryItem(name: "plat", value: "0"),
+            URLQueryItem(name: "pagesize", value: "8"),
+            URLQueryItem(name: "showtype", value: "0"),
+            URLQueryItem(name: "keyword", value: keyword),
+        ]
+    )
+    let songs = try JSONDecoder().decode(SongSearch.self, from: songData).data?.info ?? []
+    let matchingSongs = songs.filter { matches($0.songname, $0.singername) }
+    var candidate: LyricsSearch.Candidate?
+    for song in matchingSongs {
+        guard let hash = song.hash, !hash.isEmpty else { continue }
+        let data = try await get(
+            URL(string: "https://lyrics.kugou.com/search")!,
+            query: [
+                URLQueryItem(name: "ver", value: "1"),
+                URLQueryItem(name: "man", value: "yes"),
+                URLQueryItem(name: "client", value: "pc"),
+                URLQueryItem(name: "hash", value: hash),
+            ]
+        )
+        if let first = try JSONDecoder().decode(LyricsSearch.self, from: data).candidates?.first {
+            candidate = first
+            break
+        }
+    }
+    if candidate == nil {
+        var query = [
+            URLQueryItem(name: "ver", value: "1"),
+            URLQueryItem(name: "man", value: "yes"),
+            URLQueryItem(name: "client", value: "pc"),
+            URLQueryItem(name: "keyword", value: keyword),
+        ]
+        if let duration = info.duration { query.append(URLQueryItem(name: "duration", value: "\(Int(duration) * 1000)")) }
+        let data = try await get(URL(string: "https://lyrics.kugou.com/search")!, query: query)
+        candidate = try JSONDecoder().decode(LyricsSearch.self, from: data).candidates?.first { matches($0.song, $0.singer) }
+    }
+    guard let candidate, let id = candidate.id, let accessKey = candidate.accesskey else {
+        return ("miss", "\(songs.count) songs, no lyrics match")
+    }
+    let downloadData = try await get(
+        URL(string: "https://lyrics.kugou.com/download")!,
+        query: [
+            URLQueryItem(name: "fmt", value: "lrc"),
+            URLQueryItem(name: "charset", value: "utf8"),
+            URLQueryItem(name: "client", value: "pc"),
+            URLQueryItem(name: "ver", value: "1"),
+            URLQueryItem(name: "id", value: "\(id)"),
+            URLQueryItem(name: "accesskey", value: accessKey),
+        ]
+    )
+    guard let content = try JSONDecoder().decode(Download.self, from: downloadData).content,
+          let decoded = Data(base64Encoded: content.components(separatedBy: .whitespacesAndNewlines).joined()),
+          let text = String(data: decoded, encoding: .utf8),
+          !text.isEmpty
+    else {
+        return ("miss", "empty download")
+    }
+    let hasTags = text.range(of: #"(?m)^\[\d{2}:\d{2}\.\d{2,3}\]"#, options: .regularExpression) != nil
+    return hasTags ? ("line", "lrc \(text.count) chars") : ("miss", "lrc without timestamps")
+}
+
+private func probePaxsenix(_ info: LyricsProbeInfo) async throws -> (String, String) {
+    let browserUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:95.0) Gecko/20100101 Firefox/95.0"
+    func regexMatch(_ string: String, _ pattern: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: string, range: NSRange(string.startIndex..., in: string))
+        else { return nil }
+        let target = match.numberOfRanges > 1 ? match.range(at: 1) : match.range
+        guard let range = Range(target, in: string) else { return nil }
+        return String(string[range])
+    }
+
+    // Apple Music web token: page -> index js -> bearer token.
+    var pageRequest = URLRequest(url: URL(string: "https://beta.music.apple.com")!)
+    pageRequest.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+    let (pageData, _) = try await URLSession.shared.data(for: lpFrame(pageRequest))
+    let page = String(data: pageData, encoding: .utf8) ?? ""
+    guard let jsPath = regexMatch(page, #"/assets/index~[^/]+\.js"#) else {
+        return ("miss", "token: no js path (page \(pageData.count) bytes, starts \(page.prefix(40).replacingOccurrences(of: "\n", with: " ")))")
+    }
+    var scriptRequest = URLRequest(url: URL(string: "https://beta.music.apple.com" + jsPath)!)
+    scriptRequest.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+    let (scriptData, _) = try await URLSession.shared.data(for: lpFrame(scriptRequest))
+    let script = String(data: scriptData, encoding: .utf8) ?? ""
+    guard let token = regexMatch(script, #"eyJ[A-Za-z0-9\-_=]+\.[A-Za-z0-9\-_=]+\.[A-Za-z0-9\-_=]+"#) else {
+        return ("miss", "token: no bearer")
+    }
+
+    var searchComponents = URLComponents(string: "https://amp-api.music.apple.com/v1/catalog/us/search")!
+    searchComponents.queryItems = [
+        URLQueryItem(name: "term", value: "\(lpStripBrackets(info.title)) \(info.artist)"),
+        URLQueryItem(name: "types", value: "songs"),
+        URLQueryItem(name: "limit", value: "25"),
+        URLQueryItem(name: "l", value: "en-US"),
+        URLQueryItem(name: "platform", value: "web"),
+    ]
+    var searchRequest = URLRequest(url: searchComponents.url!)
+    searchRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    searchRequest.setValue("https://music.apple.com", forHTTPHeaderField: "Origin")
+    searchRequest.setValue("https://music.apple.com/", forHTTPHeaderField: "Referer")
+    searchRequest.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+    searchRequest.setValue("application/json", forHTTPHeaderField: "Accept")
+    let (searchData, searchResponse) = try await URLSession.shared.data(for: lpFrame(searchRequest))
+    guard let searchHTTP = searchResponse as? HTTPURLResponse, (200 ..< 300).contains(searchHTTP.statusCode) else {
+        return ("miss", "apple search HTTP \((searchResponse as? HTTPURLResponse)?.statusCode ?? -1)")
+    }
+    let searchJSON = (try? JSONSerialization.jsonObject(with: searchData)) as? [String: Any]
+    let results = searchJSON?["results"] as? [String: Any]
+    let songs = results?["songs"] as? [String: Any]
+    let dataArray = songs?["data"] as? [[String: Any]] ?? []
+    let resources = searchJSON?["resources"] as? [String: Any]
+    let resourceSongs = resources?["songs"] as? [String: Any]
+
+    var scored: [(id: String, score: Double)] = []
+    for ref in dataArray {
+        guard let id = ref["id"] as? String else { continue }
+        let attributes = (resourceSongs?[id] as? [String: Any])?["attributes"] as? [String: Any]
+            ?? ref["attributes"] as? [String: Any]
+        guard let attributes, let name = attributes["name"] as? String else { continue }
+        let artistName = attributes["artistName"] as? String ?? ""
+        let durationMs = attributes["durationInMillis"] as? Double
+        var score = 0.0
+        if let durationMs, let duration = info.duration {
+            let diff = abs(durationMs / 1000 - duration)
+            if diff <= 2 { score += 100 } else if diff <= 5 { score += 50 } else if diff <= 10 { score += 10 } else { score -= 50 }
+        }
+        let nameKey = lpKey(name)
+        let titleKey = lpKey(info.title)
+        if nameKey == titleKey { score += 80 } else if nameKey.contains(titleKey) || titleKey.contains(nameKey) { score += 40 }
+        if artistName.lowercased().contains(info.artist.lowercased()) { score += 50 }
+        if score > 0 { scored.append((id, score)) }
+    }
+    scored.sort { $0.score > $1.score }
+    guard let track = scored.first else { return ("miss", "apple search: no match") }
+
+    var lyricsComponents = URLComponents(string: "https://lyrics.paxsenix.org/apple-music/lyrics")!
+    lyricsComponents.queryItems = [URLQueryItem(name: "id", value: track.id)]
+    var lyricsRequest = URLRequest(url: lyricsComponents.url!)
+    lyricsRequest.setValue("Kaset/1.0", forHTTPHeaderField: "User-Agent")
+    let (lyricsData, lyricsResponse) = try await URLSession.shared.data(for: lpFrame(lyricsRequest))
+    guard let lyricsHTTP = lyricsResponse as? HTTPURLResponse, (200 ..< 300).contains(lyricsHTTP.statusCode) else {
+        return ("miss", "lyrics HTTP \((lyricsResponse as? HTTPURLResponse)?.statusCode ?? -1)")
+    }
+    let json = (try? JSONSerialization.jsonObject(with: lyricsData)) as? [String: Any] ?? [:]
+    if let ttml = json["ttmlContent"] as? String, !ttml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        return (lpClassifyTTML(ttml), "ttml \(ttml.count) chars")
+    }
+    for key in ["elrcMultiPerson", "elrc"] {
+        if let elrc = json[key] as? String, !elrc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let isWord = elrc.range(of: #"^<[^>]*\|[^>]*>$"#, options: [.regularExpression, .anchored]) != nil
+            return (isWord ? "word" : "line", "\(key) \(elrc.count) chars")
+        }
+    }
+    if let plain = json["plain"] as? String, !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        return ("plain", "plain \(plain.count) chars")
+    }
+    if let content = json["content"] as? [[String: Any]], !content.isEmpty {
+        let type = json["type"] as? String
+        return (type == "Syllable" ? "word" : "plain", "content \(content.count) lines")
+    }
+    return ("miss", "no lyrics fields")
+}
+
+private func lpOutcome(_ name: String, _ work: @Sendable () async throws -> (String, String)) async -> LyricsProbeOutcome {
+    let start = Date()
+    let result: (String, String)
+    do {
+        result = try await work()
+    } catch {
+        result = ("miss", "error: \(error.localizedDescription)")
+    }
+    return LyricsProbeOutcome(
+        provider: name,
+        capability: result.0,
+        detail: result.1,
+        latencyMs: Int(Date().timeIntervalSince(start) * 1000)
+    )
+}
+
+func exploreLyricsProbe(title: String, artist: String, duration: Double?, album: String?, videoId: String?) async {
+    let info = LyricsProbeInfo(title: title, artist: artist, album: album, duration: duration, videoId: videoId)
+    let started = Date()
+    let outcomes = await withTaskGroup(of: LyricsProbeOutcome.self) { group in
+        group.addTask { await lpOutcome("BetterLyrics") { try await probeBetterLyrics(info) } }
+        group.addTask { await lpOutcome("Paxsenix") { try await probePaxsenix(info) } }
+        group.addTask { await lpOutcome("Unison") { try await probeUnison(info) } }
+        group.addTask { await lpOutcome("KuGo") { try await probeKuGo(info) } }
+        group.addTask { await lpOutcome("LRCLIB") { try await probeLRCLib(info) } }
+        var collected: [LyricsProbeOutcome] = []
+        for await outcome in group { collected.append(outcome) }
+        return collected
+    }
+
+    let durationText = duration.map { String(format: "%.0fs", $0) }.map { " (\($0))" } ?? ""
+    print("🎵 \(title) — \(artist)\(durationText)")
+    let sorted = outcomes.sorted { $0.latencyMs < $1.latencyMs }
+    for outcome in sorted {
+        let name = outcome.provider.padding(toLength: 13, withPad: " ", startingAt: 0)
+        let cap = outcome.capability.padding(toLength: 6, withPad: " ", startingAt: 0)
+        let ms = String(outcome.latencyMs).padding(toLength: 6, withPad: " ", startingAt: 0)
+        print("   \(name) \(cap) \(ms) ms  \(outcome.detail)")
+    }
+
+    let available = sorted.filter(\.isAvailable)
+    let totalMs = Int(Date().timeIntervalSince(started) * 1000)
+    guard let first = available.first else {
+        print("   → no lyrics from any provider (all done in \(totalMs) ms)\n")
+        return
+    }
+    let maxRank = available.map(\.rank).max() ?? -1
+    let best = available.first { $0.rank == maxRank } ?? first
+    let declaredMax = 2 // the default chain includes word-capable providers
+    let shimmerShows = outcomes.count > 1 && first.rank < declaredMax
+    let upgraded = best.rank > first.rank
+    let firstTime = first.latencyMs
+    let wordArrival = available.first { $0.rank == declaredMax }?.latencyMs
+    let allDone = sorted.map(\.latencyMs).max() ?? firstTime
+    let shimmerEnd = min(wordArrival ?? Int.max, allDone)
+    print("   → first shown: \(first.provider) (\(first.capability)) at \(firstTime) ms")
+    print("   → best result: \(best.provider) (\(best.capability)) at \(best.latencyMs) ms")
+    if shimmerShows {
+        print("   → shimmer: YES for \(max(0, shimmerEnd - firstTime)) ms; result \(upgraded ? "UPGRADED" : "did NOT change") (all done \(totalMs) ms)")
+    } else {
+        print("   → shimmer: NO; result \(upgraded ? "upgraded" : "unchanged") (all done \(totalMs) ms)")
+    }
+    print("")
+}
+
 func listEndpoints() {
     print("""
     ╔══════════════════════════════════════════════════════════════════════════════╗
@@ -2964,6 +3431,8 @@ func showHelp() {
       transcript <videoId>           Explore the transcript (caption) flow for a video
       chapters <videoId>             Explore where a video's chapters live in the payloads
       comments <videoId>             Explore where a video's or episode's comments live
+      lyrics <title>|<artist> [durationSec] [album] [videoId]
+                                     Time all lyrics providers for a track and compare fidelity
       list                           List all known endpoints
       auth                           Check authentication status
       accounts                       Discover available accounts (via authuser)
@@ -3149,6 +3618,18 @@ func runMain() async {
             return
         }
         await exploreMusicComments(filteredArgs[1], verbose: verbose, outputFile: outputFile)
+
+    case "lyrics":
+        guard filteredArgs.count >= 2 else {
+            print("❌ Usage: lyrics \"<title>\" \"<artist>\" [durationSec] [album] [videoId]")
+            return
+        }
+        let title = filteredArgs[1]
+        let artist = filteredArgs.count >= 3 ? filteredArgs[2] : ""
+        let duration = filteredArgs.count >= 4 ? Double(filteredArgs[3]) : nil
+        let album = filteredArgs.count >= 5 ? filteredArgs[4] : nil
+        let videoId = filteredArgs.count >= 6 ? filteredArgs[5] : nil
+        await exploreLyricsProbe(title: title, artist: artist, duration: duration, album: album, videoId: videoId)
 
     case "list":
         listEndpoints()

@@ -9,6 +9,7 @@ struct SearchView: View {
     @Environment(PlayerService.self) private var playerService
     @Environment(SongLikeStatusManager.self) private var likeStatusManager
     @Environment(LibraryViewModel.self) private var libraryViewModel: LibraryViewModel?
+    @Environment(AccountService.self) private var accountService: AccountService?
     @State private var navigationPath = NavigationPath()
     @State private var networkMonitor = NetworkMonitor.shared
 
@@ -25,9 +26,6 @@ struct SearchView: View {
 
     /// Recently searched queries, persisted across launches.
     @State private var searchHistory = SearchHistoryStore.shared
-
-    /// Recently played, loaded only for the empty page's "Jump back in" shelf.
-    @State private var recentHistoryViewModel: HistoryViewModel?
 
     /// Initializes SearchView with optional focus trigger binding.
     init(viewModel: SearchViewModel, focusTrigger: Binding<Bool> = .constant(false)) {
@@ -323,11 +321,12 @@ struct SearchView: View {
                         self.recentSearchesSection
                     }
 
-                    if let items = self.recentlyPlayedItems, !items.isEmpty {
+                    let items = self.viewModel.recentlyPlayedItems
+                    if !items.isEmpty {
                         self.jumpBackInSection(items)
                     }
 
-                    if self.searchHistory.queries.isEmpty, (self.recentlyPlayedItems?.isEmpty ?? true) {
+                    if self.searchHistory.queries.isEmpty, items.isEmpty {
                         ContentUnavailableView {
                             Label(String(localized: "Search for your favorite music"), systemImage: "magnifyingglass")
                         } description: {
@@ -341,8 +340,8 @@ struct SearchView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(24)
         }
-        .task {
-            await self.loadRecentHistoryIfNeeded()
+        .task(id: self.accountService?.currentAccount?.id) {
+            await self.viewModel.loadRecentHistoryIfNeeded(accountID: self.accountService?.currentAccount?.id)
         }
     }
 
@@ -447,33 +446,6 @@ struct SearchView: View {
         }
     }
 
-    /// The most recently played songs, one row per video, for the empty page's shelf.
-    private var recentlyPlayedItems: [HomeSectionItem]? {
-        guard let viewModel = self.recentHistoryViewModel, viewModel.loadingState == .loaded else {
-            return nil
-        }
-
-        var seen = Set<String>()
-        var items: [HomeSectionItem] = []
-        for section in viewModel.sections {
-            for item in section.items {
-                guard case .song = item, seen.insert(item.id).inserted else { continue }
-                items.append(item)
-                if items.count == 8 {
-                    return items
-                }
-            }
-        }
-        return items
-    }
-
-    private func loadRecentHistoryIfNeeded() async {
-        guard self.recentHistoryViewModel == nil else { return }
-        let viewModel = HistoryViewModel(client: self.viewModel.client)
-        self.recentHistoryViewModel = viewModel
-        await viewModel.load()
-    }
-
     private var noResultsView: some View {
         ContentUnavailableView {
             Label(String(localized: "No results found"), systemImage: "magnifyingglass")
@@ -491,40 +463,51 @@ struct SearchView: View {
 
     private var resultsView: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    // YouTube Music's own page opens with a top-result card; the rows below it start
-                    // after the card, so the result the card shows is not drawn twice.
-                    if self.viewModel.selectedFilter == .all,
-                       let topResult = SearchResultRanker.topResult(self.viewModel.results)
-                    {
-                        SearchTopResultCard(
-                            topResult: topResult,
-                            onSelect: { self.handleItemTap($0) },
-                            onQuickAction: { item, action in
-                                self.handleQuickAction(action, on: item)
-                            },
-                            contextMenu: { item in AnyView(self.contextMenuItems(for: item)) }
-                        )
-                        .padding(.horizontal, 24)
-                        .padding(.top, 10)
-                        .padding(.bottom, 14)
-                    }
-
-                    ForEach(self.viewModel.filteredItems) { item in
-                        self.resultRow(item, isSelected: item.id == self.selectedResultID)
-                            .id(item.id)
-                        Divider()
-                            .padding(.leading, 72)
-                    }
-
-                    // Load more indicator / button
-                    if self.viewModel.hasMoreResults {
-                        self.loadMoreView
-                    }
+            // An AppKit-backed `List`, whose rows are reused by NSTableView (ADR-0014).
+            List {
+                // YouTube Music's own page opens with a top-result card; the rows below it start
+                // after the card, so the result the card shows is not drawn twice.
+                if self.viewModel.selectedFilter == .all,
+                   let topResult = SearchResultRanker.topResult(self.viewModel.results)
+                {
+                    SearchTopResultCard(
+                        topResult: topResult,
+                        onSelect: { self.handleItemTap($0) },
+                        onQuickAction: { item, action in
+                            self.handleQuickAction(action, on: item)
+                        },
+                        contextMenu: { item in AnyView(self.contextMenuItems(for: item)) }
+                    )
+                    .padding(.horizontal, 24)
+                    .padding(.top, 10)
+                    .padding(.bottom, 14)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
                 }
-                .padding(.vertical, 8)
+
+                ForEach(self.viewModel.filteredItems) { item in
+                    self.resultRow(item, isSelected: item.id == self.selectedResultID)
+                        .id(item.id)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .overlay(alignment: .bottom) {
+                            Divider()
+                                .padding(.leading, 72)
+                        }
+                }
+
+                // Load more indicator / button
+                if self.viewModel.hasMoreResults {
+                    self.loadMoreView
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .onChange(of: self.selectedResultID) { _, newValue in
                 guard let newValue else { return }
                 withAnimation(.easeInOut(duration: 0.15)) {
@@ -572,7 +555,10 @@ struct SearchView: View {
         } label: {
             HStack(spacing: 12) {
                 // Thumbnail
-                CachedAsyncImage(url: item.thumbnailURL?.highQualityThumbnailURL) { image in
+                CachedAsyncImage(
+                    url: item.thumbnailURL?.highQualityThumbnailURL,
+                    targetSize: CGSize(width: 48, height: 48)
+                ) { image in
                     image
                         .resizable()
                         .aspectRatio(contentMode: .fill)

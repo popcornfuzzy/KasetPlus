@@ -24,7 +24,7 @@ final class SearchViewModel {
             guard !self.query.isEmpty else {
                 self.suggestionsTask?.cancel()
                 self.suggestions = []
-                self.results = .empty
+                self.setResults(.empty)
                 self.loadingState = .idle
                 self.lastSearchedQuery = nil
                 self.client.clearSearchContinuation()
@@ -104,8 +104,17 @@ final class SearchViewModel {
     }
 
     /// Filtered results based on selected filter.
+    ///
+    /// Ranked once per result set and filter: the page reads this on every body evaluation, and
+    /// re-ranking hundreds of results for every redraw is work the page does not need.
     var filteredItems: [SearchResultItem] {
-        switch self.selectedFilter {
+        if let cached = self.cachedFiltered,
+           cached.filter == self.selectedFilter,
+           cached.generation == self.resultsGeneration
+        {
+            return cached.items
+        }
+        let items: [SearchResultItem] = switch self.selectedFilter {
         case .all:
             SearchResultRanker.ranked(self.results)
         case .songs:
@@ -119,10 +128,26 @@ final class SearchViewModel {
         case .podcasts:
             self.results.podcastShows.map { .podcastShow($0) }
         }
+        self.cachedFiltered = (self.selectedFilter, self.resultsGeneration, items)
+        return items
+    }
+
+    /// Replaces the results and drops the cached ranking.
+    private func setResults(_ response: SearchResponse) {
+        self.results = response
+        self.resultsGeneration &+= 1
+        self.cachedFiltered = nil
     }
 
     let client: any YTMusicClientProtocol
+    /// The recent-history model behind the empty page's "Jump back in" shelf.
+    ///
+    /// Owned here, not by the view: the page is re-created on every switch, and a fresh model per
+    /// open fetched the history again each time and rebuilt the page when it arrived.
+    private(set) var recentHistory: HistoryViewModel?
     private let logger = DiagnosticsLogger.api
+    @ObservationIgnored private var resultsGeneration = 0
+    @ObservationIgnored private var cachedFiltered: (filter: SearchFilter, generation: Int, items: [SearchResultItem])?
     /// Tasks for search operations, cancelled in deinit.
     /// nonisolated(unsafe) required for deinit access; Swift 6.2 warning is expected.
     nonisolated(unsafe) private var searchTask: Task<Void, Never>?
@@ -212,7 +237,7 @@ final class SearchViewModel {
 
         let term = Self.term(from: self.query)
         guard !term.isEmpty else {
-            self.results = .empty
+            self.setResults(.empty)
             self.loadingState = .idle
             return
         }
@@ -244,7 +269,7 @@ final class SearchViewModel {
                 return
             }
 
-            self.results = searchResults
+            self.setResults(searchResults)
             self.lastSearchedQuery = term
             self.loadingState = .loaded
             self.logger.info("Search complete: \(searchResults.allItems.count) results, hasMore: \(searchResults.hasMore)")
@@ -260,6 +285,35 @@ final class SearchViewModel {
     /// Requests the results for one query and filter.
     private func results(for term: String, filter: SearchFilter) async throws -> SearchResponse {
         try await self.client.search(query: term, filter: filter)
+    }
+
+    /// The most recently played songs, one row per video, for the empty page's shelf.
+    var recentlyPlayedItems: [HomeSectionItem] {
+        guard let viewModel = self.recentHistory, viewModel.loadingState == .loaded else {
+            return []
+        }
+
+        var seen = Set<String>()
+        var items: [HomeSectionItem] = []
+        for section in viewModel.sections {
+            for item in section.items {
+                guard case .song = item, seen.insert(item.id).inserted else { continue }
+                items.append(item)
+                if items.count == 8 {
+                    return items
+                }
+            }
+        }
+        return items
+    }
+
+    /// Seeds the shelf from the stored history page, then loads the first page once per session.
+    func loadRecentHistoryIfNeeded(accountID: String?) async {
+        let model = self.recentHistory ?? HistoryViewModel(client: self.client)
+        self.recentHistory = model
+        model.prepare(accountID: accountID)
+        guard !model.hasLoadedFreshPage else { return }
+        await model.loadFirstPageOnly()
     }
 
     /// Loads more search results via continuation.
@@ -295,7 +349,7 @@ final class SearchViewModel {
                 orderedItems: self.results.allItems + continuation.allItems
             )
 
-            self.results = mergedResults
+            self.setResults(mergedResults)
             self.loadingState = .loaded
             self.logger.info("Loaded more results: now \(mergedResults.allItems.count) total, hasMore: \(mergedResults.hasMore)")
         } catch {
@@ -309,7 +363,7 @@ final class SearchViewModel {
         self.searchTask?.cancel()
         self.suggestionsTask?.cancel()
         self.query = ""
-        self.results = .empty
+        self.setResults(.empty)
         self.suggestions = []
         self.isSuggestionListDismissed = false
         self.lastSearchedQuery = nil

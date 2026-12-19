@@ -118,11 +118,8 @@ struct LibraryView: View {
             .navigationDestination(for: Artist.self) { artist in
                 ArtistDetailView(
                     artist: artist,
-                    viewModel: ArtistDetailViewModel(
-                        artist: artist,
-                        client: self.viewModel.client,
-                        libraryViewModel: self.viewModel
-                    )
+                    client: self.viewModel.client,
+                    libraryViewModel: self.viewModel
                 )
             }
             .navigationDestination(for: PodcastShow.self) { show in

@@ -3,10 +3,33 @@ import SwiftUI
 /// View displaying all top songs for an artist.
 @available(macOS 26.0, *)
 struct TopSongsView: View {
-    @State var viewModel: TopSongsViewModel
+    /// Keeps the page's model across the view values the window builds while the page opens.
+    @State private var modelBox = PageModelBox<TopSongsViewModel>()
+    /// Makes the page's model the first time the page is evaluated.
+    private let makeViewModel: () -> TopSongsViewModel
     @Environment(PlayerService.self) private var playerService
     @Environment(SongLikeStatusManager.self) private var likeStatusManager
     @Environment(LibraryViewModel.self) private var libraryViewModel: LibraryViewModel?
+
+    /// The page's model. Built once, on the first evaluation, and kept in `modelBox`.
+    private var viewModel: TopSongsViewModel {
+        if let existing = self.modelBox.model {
+            return existing
+        }
+        let model = self.makeViewModel()
+        self.modelBox.model = model
+        return model
+    }
+
+    init(viewModel: TopSongsViewModel) {
+        self.makeViewModel = { viewModel }
+    }
+
+    init(destination: TopSongsDestination, client: any YTMusicClientProtocol) {
+        self.makeViewModel = {
+            TopSongsViewModel(destination: destination, client: client)
+        }
+    }
 
     var body: some View {
         Group {

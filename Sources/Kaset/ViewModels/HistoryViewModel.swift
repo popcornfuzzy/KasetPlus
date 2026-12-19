@@ -20,6 +20,10 @@ final class HistoryViewModel {
 
     /// The API client (exposed for navigation to detail views).
     let client: any YTMusicClientProtocol
+    /// The account whose history is on screen.
+    private(set) var accountID: String?
+    /// Persisted copy of this page, so the page opens on its sections while the fresh copy loads.
+    private let cache: FeedPageCache?
     private let logger = DiagnosticsLogger.history
     /// Task for background loading, cancelled in deinit.
     nonisolated(unsafe) private var backgroundLoadTask: Task<Void, Never>?
@@ -38,14 +42,21 @@ final class HistoryViewModel {
     /// Last playback video ID observed while History was mounted.
     private var lastSeenPlaybackVideoId: String?
 
+    /// Whether the stored copy has been prepared for the current account.
+    private var hasPrepared = false
+
+    /// Whether a fresh page has been loaded (or refreshed) for the current account.
+    private(set) var hasLoadedFreshPage = false
+
     /// Delay before refreshing after playback changes to allow history to propagate.
     static var playbackRefreshDelay: Duration = .seconds(3)
 
     /// Retry delay when the first playback refresh does not update the first page.
     static var playbackRefreshRetryDelay: Duration = .seconds(2)
 
-    init(client: any YTMusicClientProtocol) {
+    init(client: any YTMusicClientProtocol, cache: FeedPageCache? = .shared) {
         self.client = client
+        self.cache = cache
     }
 
     deinit {
@@ -53,11 +64,53 @@ final class HistoryViewModel {
         self.playbackRefreshTask?.cancel()
     }
 
+    /// Seeds the page with its stored copy for the account, without a network request.
+    ///
+    /// Called before the page is shown (the window prepares History when the account is known),
+    /// so the first frame is the stored page instead of a loading view.
+    func prepare(accountID: String?) {
+        if self.hasPrepared, self.accountID == accountID { return }
+
+        self.accountID = accountID
+        self.hasPrepared = true
+        self.hasLoadedFreshPage = false
+        self.backgroundLoadTask?.cancel()
+        self.playbackRefreshTask?.cancel()
+        self.sections = []
+        self.initialSections = []
+        self.hasMoreSections = true
+        self.continuationsLoaded = 0
+        self.loadingState = .idle
+        if let stored = self.cache?.load(page: "history", accountID: accountID), !stored.isEmpty {
+            self.sections = stored
+            self.initialSections = stored
+            self.loadingState = .loaded
+        }
+    }
+
+    /// Points the page at the account whose history it should show, loading it the first time.
+    ///
+    /// History is per account, so a change of account discards what is displayed rather than
+    /// letting the other channel's history stand while the new request is out.
+    func activate(accountID: String?) async {
+        if self.hasPrepared, self.accountID == accountID {
+            if !self.hasLoadedFreshPage || self.loadingState == .idle {
+                await self.load()
+            }
+            return
+        }
+
+        self.prepare(accountID: accountID)
+        await self.load()
+    }
+
     /// Loads history content with fast initial load.
     func load() async {
         guard self.loadingState != .loading else { return }
 
-        self.loadingState = .loading
+        if self.sections.isEmpty {
+            self.loadingState = .loading
+        }
         self.logger.info("Loading history content")
 
         do {
@@ -67,16 +120,50 @@ final class HistoryViewModel {
             self.hasMoreSections = self.client.hasMoreHistorySections
             self.loadingState = .loaded
             self.continuationsLoaded = 0
+            self.cache?.save(response.sections, page: "history", accountID: self.accountID)
+            self.hasLoadedFreshPage = true
             let sectionCount = self.sections.count
             self.logger.info("History content loaded: \(sectionCount) sections")
 
             self.startBackgroundLoading()
         } catch is CancellationError {
             self.logger.debug("History load cancelled")
-            self.loadingState = .idle
+            if self.sections.isEmpty { self.loadingState = .idle }
         } catch {
             self.logger.error("Failed to load history: \(error.localizedDescription)")
-            self.loadingState = .error(LoadingError(from: error))
+            if self.sections.isEmpty {
+                self.loadingState = .error(LoadingError(from: error))
+            }
+        }
+    }
+
+    /// Loads only the first page, with no background continuations.
+    ///
+    /// Used by Search's "Jump back in" shelf: it wants the most recent songs, not the whole
+    /// history page, and should not start four more requests while the search field opens.
+    func loadFirstPageOnly() async {
+        guard self.loadingState != .loading else { return }
+
+        let hadContent = !self.sections.isEmpty
+        if !hadContent {
+            self.loadingState = .loading
+        }
+        do {
+            let response = try await self.client.getHistory()
+            self.initialSections = response.sections
+            self.sections = response.sections
+            self.hasMoreSections = false
+            self.continuationsLoaded = 0
+            self.loadingState = .loaded
+            self.hasLoadedFreshPage = true
+            self.cache?.save(response.sections, page: "history", accountID: self.accountID)
+        } catch is CancellationError {
+            if !hadContent { self.loadingState = .idle }
+        } catch {
+            self.logger.error("Failed to load recent history: \(error.localizedDescription)")
+            if !hadContent {
+                self.loadingState = .error(LoadingError(from: error))
+            }
         }
     }
 
@@ -84,6 +171,9 @@ final class HistoryViewModel {
     func reset() {
         self.backgroundLoadTask?.cancel()
         self.playbackRefreshTask?.cancel()
+        self.accountID = nil
+        self.hasPrepared = false
+        self.hasLoadedFreshPage = false
         self.loadingState = .idle
         self.sections = []
         self.initialSections = []
@@ -95,6 +185,8 @@ final class HistoryViewModel {
     /// Records the currently observed playback without scheduling a refresh.
     /// Used to establish a baseline after the initial history load completes.
     func syncObservedPlayback(videoId: String?) {
+        // A pending playback refresh was scheduled for a track that is no longer new to the page.
+        self.playbackRefreshTask?.cancel()
         self.lastSeenPlaybackVideoId = videoId
     }
 
@@ -210,6 +302,7 @@ final class HistoryViewModel {
                 self.initialSections = response.sections
                 self.hasMoreSections = self.client.hasMoreHistorySections
                 self.loadingState = .loaded
+                self.hasLoadedFreshPage = true
 
                 if shouldPreservePaginatedSections {
                     self.logger.debug("History first page unchanged, preserving paginated sections")
@@ -230,6 +323,8 @@ final class HistoryViewModel {
             self.hasMoreSections = self.client.hasMoreHistorySections
             self.loadingState = .loaded
             self.continuationsLoaded = 0
+            self.hasLoadedFreshPage = true
+            self.cache?.save(response.sections, page: "history", accountID: self.accountID)
             self.logger.info("History refreshed: \(response.sections.count) sections")
             self.startBackgroundLoading()
             return true

@@ -241,14 +241,29 @@ struct PodcastShowView: View {
 
     /// The page's state: the show it was opened with, its first page of episodes and its subscription.
     ///
-    /// The model is built in `init`, not in `.task`, so the header the navigation carried is on screen
-    /// in the page's first frame instead of after the request — the shape `PlaylistDetailView` and
-    /// `ArtistDetailView` already use.
-    @State private var viewModel: PodcastShowViewModel
+    /// Keeps the page's model across the view values the window builds while the page opens.
+    @State private var modelBox = PageModelBox<PodcastShowViewModel>()
+    /// Makes the page's model the first time the page is evaluated.
+    private let makeViewModel: () -> PodcastShowViewModel
+    /// True once the page has appeared; before that the page draws the loading view so the push and
+    /// its slide do not wait for the full page to lay out.
+    @State private var hasAppeared = false
+    /// True once the loading view has been taken away, so its fade runs after the page is laid out.
+    @State private var loadingOverlayDismissed = false
     @State private var isScrolling = false
 
     /// Edge length of the header artwork, shared with the playlist and artist headers.
     private static let artworkSize: CGFloat = 180
+
+    /// The page's model. Built once, on the first evaluation, and kept in `modelBox`.
+    private var viewModel: PodcastShowViewModel {
+        if let existing = self.modelBox.model {
+            return existing
+        }
+        let model = self.makeViewModel()
+        self.modelBox.model = model
+        return model
+    }
 
     init(
         show: PodcastShow,
@@ -258,17 +273,42 @@ struct PodcastShowView: View {
         self.show = show
         self.client = client
         self.onShowAllEpisodes = onShowAllEpisodes
-        _viewModel = State(initialValue: PodcastShowViewModel(show: show, client: client))
+        self.makeViewModel = {
+            PodcastShowViewModel(show: show, client: client)
+        }
+    }
+
+    /// The short fade that takes the loading view away once the page is on screen.
+    private var loadingFade: Animation? {
+        AccessibilityMotion.shared.reduceMotion ? nil : .easeOut(duration: 0.12)
     }
 
     var body: some View {
-        self.contentView
+        ZStack {
+            if self.hasAppeared {
+                self.contentView
+                    // The page is drawn and on screen now: fade the loading view away over it.
+                    .onAppear {
+                        withAnimation(self.loadingFade) {
+                            self.loadingOverlayDismissed = true
+                        }
+                    }
+            }
+
+            if !self.loadingOverlayDismissed {
+                LoadingView(String(localized: "Loading podcast..."))
+                    .allowsHitTesting(!self.hasAppeared)
+                    .transition(.opacity)
+            }
+        }
             .accentBackground(from: self.viewModel.show.thumbnailURL)
             .pageTitle(id: "podcast-\(self.show.id)", title: self.viewModel.show.title)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 PlayerBar.reservedBand
             }
             .task {
+                // The page is on screen now: let it draw the real page (header, rows) on the next pass.
+                self.hasAppeared = true
                 await self.viewModel.load()
             }
             // Rows decode at their 64 pt slot, so the page warms the artwork it is about to draw rather
