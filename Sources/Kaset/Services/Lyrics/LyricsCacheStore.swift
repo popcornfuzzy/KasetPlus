@@ -67,17 +67,22 @@ struct LyricsCacheStore: Sendable {
         let url = self.fileURL(for: videoId)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
 
+        let data: Data
         do {
-            let data = try Data(contentsOf: url)
+            data = try Data(contentsOf: url)
+        } catch {
+            self.logger.error("Failed to load cached lyrics for \\(videoId): \\(error.localizedDescription)")
+            return nil
+        }
+
+        do {
             let file = try JSONDecoder().decode(CacheFile.self, from: data)
             guard file.version == Self.schemaVersion else { return nil }
             if let searchText, file.searchText != searchText { return nil }
             return file.result
         } catch {
             // A readable file in the pre-versioned format is also stale.
-            if let data = try? Data(contentsOf: url),
-               (try? JSONDecoder().decode(LyricResult.self, from: data)) != nil
-            {
+            if (try? JSONDecoder().decode(LyricResult.self, from: data)) != nil {
                 return nil
             }
             self.logger.error("Failed to load cached lyrics for \\(videoId): \\(error.localizedDescription)")
