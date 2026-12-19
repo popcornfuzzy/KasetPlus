@@ -128,7 +128,10 @@ struct NowPlayingSidebarBackground: View {
     let identity: String?
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var artwork: NSImage?
+    /// Identity of the image on screen, so a new cover crossfades in over the old one.
+    @State private var artworkIdentity: String?
 
     var body: some View {
         // The plain color is what sizes the wash. The artwork is an *overlay* on it, never a stack
@@ -138,18 +141,24 @@ struct NowPlayingSidebarBackground: View {
         // column, which read as a huge empty band beside the content.
         Color(nsColor: .windowBackgroundColor)
             .overlay {
-                if let artwork {
-                    Image(nsImage: artwork)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .blur(radius: 42)
-                        // Flipped vertically (and zoomed past the blur's soft edges, so the wash
-                        // reaches every corner instead of fading out into the window background at
-                        // the sides). The hero artwork dissolves downward, so the wash's *top* edge
-                        // continues the cover's bottom edge rather than repeating its top: the
-                        // picture and its color meet along the same seam.
-                        .scaleEffect(x: 1.3, y: -1.3)
-                        .opacity(self.colorScheme == .dark ? 0.9 : 0.6)
+                ZStack {
+                    if let artwork {
+                        Image(nsImage: artwork)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .blur(radius: 42)
+                            // Flipped vertically (and zoomed past the blur's soft edges, so the wash
+                            // reaches every corner instead of fading out into the window background at
+                            // the sides). The hero artwork dissolves downward, so the wash's *top* edge
+                            // continues the cover's bottom edge rather than repeating its top: the
+                            // picture and its color meet along the same seam.
+                            .scaleEffect(x: 1.3, y: -1.3)
+                            .opacity(self.colorScheme == .dark ? 0.9 : 0.6)
+                            // A new cover is a new view, so the old and the new crossfade instead of
+                            // the blur popping when the async load finishes.
+                            .id(self.artworkIdentity)
+                            .transition(.opacity)
+                    }
                 }
             }
             // A scrim over the wash, so the title, the lyric window and the queue stay legible
@@ -163,7 +172,6 @@ struct NowPlayingSidebarBackground: View {
             // click and scroll that landed on those controls: the visual artifact was gone but the
             // invisible layer stayed.
             .allowsHitTesting(false)
-        .animation(.easeInOut(duration: 0.5), value: self.identity)
         .animation(.easeInOut(duration: 0.3), value: self.colorScheme)
         .task(id: self.identity ?? self.artworkURL?.absoluteString) {
             await self.loadArtwork()
@@ -197,8 +205,9 @@ struct NowPlayingSidebarBackground: View {
     }
 
     private func loadArtwork() async {
+        let identity = self.identity ?? self.artworkURL?.absoluteString
         guard let url = self.artworkURL else {
-            self.artwork = nil
+            self.setArtwork(nil, identity: nil)
             return
         }
 
@@ -210,7 +219,23 @@ struct NowPlayingSidebarBackground: View {
         ) else { return }
         guard !Task.isCancelled else { return }
 
-        self.artwork = image
+        self.setArtwork(image, identity: identity)
+    }
+
+    /// Swaps the wash's artwork in one animated step: the old cover fades out while the new one fades
+    /// in, so a track change never shows the blur pop. The swap is animated here rather than through
+    /// `.animation(value: identity)` because the image arrives after the async load, in its own
+    /// transaction.
+    private func setArtwork(_ image: NSImage?, identity: String?) {
+        if self.reduceMotion {
+            self.artwork = image
+            self.artworkIdentity = identity
+        } else {
+            withAnimation(AppAnimation.ambient) {
+                self.artwork = image
+                self.artworkIdentity = identity
+            }
+        }
     }
 }
 
