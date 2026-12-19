@@ -19,6 +19,8 @@ KASET_SU_FEED_URL_EXPORTED="${KASET_SU_FEED_URL:-}"
 APP_IDENTITY_EXPORTED="${APP_IDENTITY:-}"
 ARCHES_EXPORTED="${ARCHES:-}"
 SPARKLE_PUBLIC_KEY_EXPORTED="${SPARKLE_PUBLIC_KEY:-}"
+KASET_STRIP_BINARIES_EXPORTED="${KASET_STRIP_BINARIES:-}"
+KASET_SAVE_DSYM_EXPORTED="${KASET_SAVE_DSYM:-}"
 
 # Load optional local environment overrides (kept out of git).
 if [[ -f "$ROOT/Scripts/.env" ]]; then
@@ -34,12 +36,56 @@ if [[ -n "$KASET_SU_FEED_URL_EXPORTED" ]]; then KASET_SU_FEED_URL="$KASET_SU_FEE
 if [[ -n "$APP_IDENTITY_EXPORTED" ]]; then APP_IDENTITY="$APP_IDENTITY_EXPORTED"; fi
 if [[ -n "$ARCHES_EXPORTED" ]]; then ARCHES="$ARCHES_EXPORTED"; fi
 if [[ -n "$SPARKLE_PUBLIC_KEY_EXPORTED" ]]; then SPARKLE_PUBLIC_KEY="$SPARKLE_PUBLIC_KEY_EXPORTED"; fi
+if [[ -n "$KASET_STRIP_BINARIES_EXPORTED" ]]; then KASET_STRIP_BINARIES="$KASET_STRIP_BINARIES_EXPORTED"; fi
+if [[ -n "$KASET_SAVE_DSYM_EXPORTED" ]]; then KASET_SAVE_DSYM="$KASET_SAVE_DSYM_EXPORTED"; fi
 
 # Load version info
 source "$ROOT/version.env"
 
 # Configuration
-CONF=${1:-release}
+CONF="release"
+CONF_SET=0
+STRIP_BINARIES="${KASET_STRIP_BINARIES:-1}"
+SAVE_DSYM="${KASET_SAVE_DSYM:-0}"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    release|debug)
+      CONF="$1"
+      CONF_SET=1
+      shift
+      ;;
+    --no-strip)
+      STRIP_BINARIES=0
+      shift
+      ;;
+    --save-dsym)
+      SAVE_DSYM=1
+      shift
+      ;;
+    -h|--help)
+      cat <<'USAGE'
+Usage: Scripts/build-app.sh [release|debug] [options]
+
+Options:
+  --no-strip          Skip stripping local/debug symbols from release binaries
+  --save-dsym         Extract .dSYM bundles into .build/app/dSYMs before stripping
+USAGE
+      exit 0
+      ;;
+    *)
+      if [[ "$CONF_SET" == "0" ]]; then
+        CONF="$1"
+        CONF_SET=1
+        shift
+      else
+        echo "ERROR: Unknown argument: $1" >&2
+        exit 64
+      fi
+      ;;
+  esac
+done
+
 SIGNING_MODE=${KASET_SIGNING:-dev}
 APP_NAME="Kaset"
 # The one identifier Kaset ships under, and the only correct value for a build anyone
@@ -78,16 +124,28 @@ if [[ ${#ARCH_LIST[@]} -eq 0 ]]; then
   esac
 fi
 
+SWIFT_BUILD_EXTRA_ARGS=()
+if [[ "$CONF" == "release" ]]; then
+  # Dead-strip unreferenced functions and data sections at link time.
+  SWIFT_BUILD_EXTRA_ARGS+=(-Xlinker -dead_strip)
+fi
+
 echo "🔨 Building $APP_NAME ($CONF) for ${ARCH_LIST[*]}..."
+if [[ "$CONF" == "release" ]]; then
+  echo "   Optimizations: dead_strip=on, strip=$([[ "$STRIP_BINARIES" == "1" ]] && echo "on" || echo "off")"
+fi
 
 # Clean previous build
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
 
-# Build for each architecture
+# Build only the packaged products (skips compiling the standalone api-explorer CLI).
 for ARCH in "${ARCH_LIST[@]}"; do
-  echo "  → Building for $ARCH..."
-  swift build -c "$CONF" --arch "$ARCH"
+  echo "  → Building Kaset and KasetPresenceBridge for $ARCH..."
+  swift build -c "$CONF" --arch "$ARCH" --product "$APP_NAME" \
+    ${SWIFT_BUILD_EXTRA_ARGS[@]+"${SWIFT_BUILD_EXTRA_ARGS[@]}"}
+  swift build -c "$CONF" --arch "$ARCH" --product KasetPresenceBridge \
+    ${SWIFT_BUILD_EXTRA_ARGS[@]+"${SWIFT_BUILD_EXTRA_ARGS[@]}"}
 done
 
 # Create app bundle structure
@@ -133,6 +191,28 @@ compile_asset_catalog() {
   fi
 }
 
+# Strip debug and non-global symbols from release Mach-O executables before signing.
+strip_release_binary() {
+  local binary="$1"
+  local name="$2"
+  [[ "$CONF" == "release" && "$STRIP_BINARIES" == "1" ]] || return 0
+
+  if [[ "$SAVE_DSYM" == "1" ]] && command -v dsymutil &>/dev/null; then
+    mkdir -p "$BUILD_DIR/dSYMs"
+    dsymutil "$binary" -o "$BUILD_DIR/dSYMs/${name}.dSYM" 2>/dev/null || true
+  fi
+
+  if command -v strip &>/dev/null; then
+    local before_size after_size
+    before_size=$(stat -f%z "$binary" 2>/dev/null || echo 0)
+    strip -S -x "$binary"
+    after_size=$(stat -f%z "$binary" 2>/dev/null || echo 0)
+    if [[ "$before_size" -gt 0 && "$after_size" -gt 0 ]]; then
+      echo "  → Stripped ${name}: $((before_size / 1024)) KB → $((after_size / 1024)) KB"
+    fi
+  fi
+}
+
 # Install binary (handles universal builds)
 install_binary() {
   local name="$1"
@@ -154,6 +234,7 @@ install_binary() {
   fi
   chmod +x "$dest"
   verify_binary_arches "$dest" "${ARCH_LIST[@]}"
+  strip_release_binary "$dest" "$name"
 }
 
 # Copy executable

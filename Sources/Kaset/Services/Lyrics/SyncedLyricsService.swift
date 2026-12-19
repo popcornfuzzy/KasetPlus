@@ -461,6 +461,7 @@ final class SyncedLyricsService {
         for provider in providers {
             pendingCapabilities[provider.capability, default: 0] += 1
         }
+        let maxCapability = providers.map(\.capability).max() ?? .plain
 
         await withTaskGroup(of: (capability: LyricsCapability, resolved: ResolvedLyrics).self) { group in
             for provider in providers {
@@ -495,6 +496,13 @@ final class SyncedLyricsService {
                 } else {
                     best = resolved
                 }
+
+                // No remaining provider can strictly outrank the highest possible capability.
+                // Cancel lingering slower HTTP requests immediately.
+                if let currentBest = best, currentBest.capability >= maxCapability {
+                    group.cancelAll()
+                    break
+                }
             }
         }
 
@@ -511,9 +519,13 @@ final class SyncedLyricsService {
         self.apply(result, provider: lyrics.source, videoId: videoId, requestID: self.fetchGeneration)
     }
 
+    /// Maximum entries kept in the in-memory lyrics dictionary (disk cache retains older songs).
+    private static let maxMemoryCacheEntries = 200
+
     private func cachedResult(for videoId: String, searchText: String) -> LyricResult? {
         let result = self.cache[videoId] ?? self.cacheStore?.load(for: videoId, searchText: searchText)
         guard let result else { return nil }
+        self.pruneMemoryCacheIfNeeded(keeping: videoId)
         self.cache[videoId] = result
         return result
     }
@@ -526,8 +538,16 @@ final class SyncedLyricsService {
     }
 
     private func store(_ result: LyricResult, for videoId: String) {
+        self.pruneMemoryCacheIfNeeded(keeping: videoId)
         self.cache[videoId] = result
         self.cacheStore?.save(result, for: videoId, searchText: self.searchedTexts[videoId])
+    }
+
+    private func pruneMemoryCacheIfNeeded(keeping videoId: String) {
+        guard self.cache.count >= Self.maxMemoryCacheEntries else { return }
+        let currentId = self.currentLyricsVideoId
+        self.cache = self.cache.filter { $0.key == videoId || $0.key == currentId }
+        self.searchedTexts = self.searchedTexts.filter { $0.key == videoId || $0.key == currentId }
     }
 
     private func apply(_ result: LyricResult, provider: String?, videoId: String, requestID: Int) {
