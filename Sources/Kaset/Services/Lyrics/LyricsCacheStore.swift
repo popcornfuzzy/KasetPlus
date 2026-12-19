@@ -23,8 +23,10 @@ struct LyricsCacheStore: Sendable {
     ///
     /// Version 4 records the words each result was found with (see ``save(_:for:searchText:)``),
     /// and entries written before that carry none. Version 5 followed the provider match gate
-    /// (ADR-0059), which made results chosen from another song's submission stale.
-    static let schemaVersion = 5
+    /// (ADR-0059), which made results chosen from another song's submission stale. Version 6
+    /// followed Paxsenix's gate: candidates chosen by duration alone (or by title without the
+    /// artist) were another song's lyrics cached under the track's video id.
+    static let schemaVersion = 6
 
     /// Directory that holds one file per cached song.
     let directoryURL: URL

@@ -133,6 +133,19 @@ struct NowPlayingSidebarBackground: View {
     /// Identity of the image on screen, so a new cover crossfades in over the old one.
     @State private var artworkIdentity: String?
 
+    init(artworkURL: URL?, identity: String?) {
+        self.artworkURL = artworkURL
+        self.identity = identity
+        // Paint the cover we already have in memory on the first frame. A wash created fresh — the
+        // rows' backdrop when the overview comes back from a page — otherwise started with no image
+        // and showed the dark window color until the async load finished, which read as a black flash
+        // before the right cover faded in.
+        if let artworkURL, let cached = ImageCache.shared.cachedImage(for: artworkURL) {
+            _artwork = State(initialValue: cached)
+            _artworkIdentity = State(initialValue: identity ?? artworkURL.absoluteString)
+        }
+    }
+
     var body: some View {
         // The plain color is what sizes the wash. The artwork is an *overlay* on it, never a stack
         // sibling: a `.resizable()` image with `aspectRatio(contentMode: .fill)` inside a stack sizes

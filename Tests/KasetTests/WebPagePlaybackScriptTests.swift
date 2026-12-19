@@ -339,6 +339,70 @@ struct WebPagePlaybackScriptTests {
         #expect(state["metadataFromPlayer"] as? Bool == true)
     }
 
+    @Test("The observer reports play at once, even inside the update throttle window")
+    func observerReportsResumeImmediately() throws {
+        let context = try #require(JSContext())
+        self.evaluate(
+            """
+            var postedMessages = [];
+            var videoListeners = {};
+            var setTimeout = function() { return 1; };
+            var setInterval = function() { return 1; };
+            var clearInterval = function() {};
+            function URL(href, base) {
+                this.searchParams = { get: function(name) { return 'a'; } };
+            }
+            function MutationObserver(callback) { this.callback = callback; }
+            MutationObserver.prototype.observe = function() {};
+            var bar = {
+                querySelector: function() { return null; },
+                getAttribute: function() { return null; }
+            };
+            var video = {
+                paused: true,
+                currentTime: 0,
+                addEventListener: function(name, handler) { videoListeners[name] = handler; }
+            };
+            var document = {
+                readyState: 'complete',
+                body: {},
+                documentElement: {},
+                querySelector: function(selector) {
+                    if (selector === 'ytmusic-player-bar') { return bar; }
+                    if (selector === 'video') { return video; }
+                    return null;
+                },
+                querySelectorAll: function() { return []; },
+                getElementById: function() { return null; },
+                addEventListener: function() {}
+            };
+            var window = {
+                location: { href: 'https://music.youtube.com/watch?v=a' },
+                webkit: {
+                    messageHandlers: {
+                        singletonPlayer: {
+                            postMessage: function(message) { postedMessages.push(message); }
+                        }
+                    }
+                }
+            };
+            """,
+            in: context
+        )
+
+        self.evaluate(SingletonPlayerWebView.observerScript, in: context)
+
+        let before = self.messages("STATE_UPDATE", in: context)
+        #expect(before.last?["isPlaying"] as? Bool == false)
+
+        // The play event fires right after the observer's own report, inside the 500 ms throttle.
+        self.evaluate("video.paused = false; videoListeners.play();", in: context)
+
+        let after = self.messages("STATE_UPDATE", in: context)
+        #expect(after.count == before.count + 1)
+        #expect(after.last?["isPlaying"] as? Bool == true)
+    }
+
     // MARK: - Harness
 
     private func messages(_ type: String, in context: JSContext) -> [[String: Any]] {

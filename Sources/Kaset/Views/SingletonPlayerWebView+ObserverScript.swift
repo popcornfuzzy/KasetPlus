@@ -300,7 +300,10 @@ extension SingletonPlayerWebView {
                 // Don't apply volume here - let volume enforcement handle it
                 // Applying volume on every startPolling causes volume jumps
 
-                sendUpdate(); // Immediate update
+                // The user's own transport change is never held back by the throttle: a play
+                // inside the throttle window was dropped until the next 1 Hz tick, leaving the
+                // app saying paused over a song that was already playing.
+                sendUpdate(true); // Immediate update
                 // Poll at 1Hz during playback for progress updates (reduced CPU usage)
                 pollIntervalId = setInterval(sendUpdate, POLL_INTERVAL_MS);
             }
@@ -311,7 +314,7 @@ extension SingletonPlayerWebView {
                     clearInterval(pollIntervalId);
                     pollIntervalId = null;
                 }
-                sendUpdate(); // Final state update
+                sendUpdate(true); // Final state update
             }
 
             function setupObserver(playerBar) {
@@ -383,10 +386,10 @@ extension SingletonPlayerWebView {
                 return false;
             }
 
-            function sendUpdate() {
-                // Throttle updates
+            function sendUpdate(force) {
+                // Throttle updates, except the events that are the user's own play/pause.
                 const now = Date.now();
-                if (now - lastUpdateTime < UPDATE_THROTTLE_MS && isPollingActive) {
+                if (!force && now - lastUpdateTime < UPDATE_THROTTLE_MS && isPollingActive) {
                     return;
                 }
                 lastUpdateTime = now;

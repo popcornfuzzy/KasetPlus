@@ -253,4 +253,23 @@ struct PaxsenixProviderTests {
         #expect(scored.first?.id == "2")
         #expect(scored.contains { $0.id == "3" } == false)
     }
+
+    @Test("scoreAndFilter rejects a candidate that only matches by duration")
+    func rejectsDurationOnlyMatch() {
+        let tracks = [
+            PaxsenixTrack(id: "wrong", name: "Cities and Years", artist: "Every Time I Die", duration: 177),
+        ]
+        let scored = PaxsenixProvider.scoreAndFilter(tracks, title: "Every Time", artist: "IVI, Leja", duration: 177)
+        #expect(scored.isEmpty)
+    }
+
+    @Test("scoreAndFilter rejects another artist's song with the same title")
+    func rejectsSameTitleDifferentArtist() {
+        let tracks = [
+            PaxsenixTrack(id: "wrong", name: "Every Time", artist: "Nika Nacht", duration: 168),
+            PaxsenixTrack(id: "right", name: "Every Time", artist: "IVI & Leja", duration: 177),
+        ]
+        let scored = PaxsenixProvider.scoreAndFilter(tracks, title: "Every Time", artist: "IVI, Leja", duration: 177)
+        #expect(scored.map(\.id) == ["right"])
+    }
 }

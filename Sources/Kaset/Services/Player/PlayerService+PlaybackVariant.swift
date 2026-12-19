@@ -124,6 +124,7 @@ extension PlayerService {
     /// that intent. The page-side poll is stopped as well, so a pause kept for a load cannot fire on
     /// a later track.
     func cancelPendingPauseIntent() {
+        guard self.pauseWhenPageReady else { return }
         self.pauseWhenPageReady = false
         SingletonPlayerWebView.shared.cancelPauseWhenReady()
     }

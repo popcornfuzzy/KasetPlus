@@ -426,10 +426,18 @@ final class PaxsenixProvider: LyricsProvider {
         let cleanupRegex = Self.parentheticalCleanupRegex
         let cleanedTitle = Self.scoringClean(title, cleanupRegex: cleanupRegex)
         let cleanedArtist = Self.cleanArtist(artist).lowercased()
+        let titleKey = LyricsArtistNormalizer.normalizeTitleForMatching(title)
         let targetIsMixed = title.lowercased().contains("mixed")
         let targetIsRemix = title.lowercased().contains("remix")
 
-        let scored = results.map { track -> (PaxsenixTrack, Double) in
+        let scored = results.compactMap { track -> (PaxsenixTrack, Double)? in
+            // Length is a ranking hint, never an admission test: Apple Music answers a query with
+            // other songs whose length happens to be close (ADR-0059). A candidate has to agree on
+            // the song's title and name one of its artists before it can be chosen.
+            guard Self.titleMatches(track.name, key: titleKey),
+                  Self.artistMatches(track.artist, requested: artist)
+            else { return nil }
+
             var score = 0.0
 
             if let trackDuration = track.duration, let targetDuration = duration {
@@ -472,6 +480,24 @@ final class PaxsenixProvider: LyricsProvider {
             .sorted { $0.1 > $1.1 }
             .prefix(10)
             .map(\.0)
+    }
+
+    /// Whether a catalog title is the requested song's name, once credits and release tags are
+    /// removed (`Song (Live)` is `Song`; `Cities and Years` is not `Every Time`).
+    private static func titleMatches(_ candidateTitle: String, key: String) -> Bool {
+        guard !key.isEmpty else { return false }
+        return LyricsArtistNormalizer.normalizeTitleForMatching(candidateTitle) == key
+    }
+
+    /// Whether a catalog artist credit shares an artist with the requested credit. Featured artists
+    /// and multi-artist separators differ between catalogs, so the comparison is over name parts.
+    private static func artistMatches(_ candidateArtist: String, requested: String) -> Bool {
+        let candidateNames = LyricsArtistNormalizer.artistComponents(candidateArtist)
+            .union(LyricsArtistNormalizer.artistComponents(Self.cleanArtist(candidateArtist)))
+        let requestedNames = LyricsArtistNormalizer.artistComponents(requested)
+            .union(LyricsArtistNormalizer.artistComponents(Self.cleanArtist(requested)))
+        guard !candidateNames.isEmpty, !requestedNames.isEmpty else { return false }
+        return !candidateNames.isDisjoint(with: requestedNames)
     }
 
     /// Normalized title used to decide whether two catalog tracks represent the
