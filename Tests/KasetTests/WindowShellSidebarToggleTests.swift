@@ -139,7 +139,7 @@ struct WindowShellSidebarToggleTests {
 
         /// The toolbar item the window's sidebar toggle is, if the app's toolbar is in the window.
         var toolbarSidebarToggle: NSToolbarItem? {
-            self.window.toolbar?.items.first { $0.itemIdentifier == .toggleSidebar }
+            self.window.toolbar?.items.first { $0.itemIdentifier == WindowToolbarItem.sidebarToggle }
         }
 
         private static func splitController(inView view: NSView) -> WindowShellController? {
@@ -305,7 +305,7 @@ struct WindowShellSidebarToggleTests {
         harness.controller.toggleSidebar(nil)
         await harness.settle()
         #expect(item.isCollapsed == true, "the toggle did not collapse the sidebar")
-        #expect(harness.window.toolbar?.items.contains { $0.itemIdentifier == .toggleSidebar } == true, "the page's stack took the window's sidebar toggle")
+        #expect(harness.window.toolbar?.items.contains { $0.itemIdentifier == WindowToolbarItem.sidebarToggle } == true, "the page's stack took the window's sidebar toggle")
 
         harness.controller.toggleSidebar(nil)
         await harness.settle()

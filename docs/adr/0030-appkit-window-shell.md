@@ -53,7 +53,7 @@ toolbar is the app's own `NSToolbar`, with the app's `NSToolbarDelegate`.**
 AppDelegate.installMainWindow()
 └── NSWindow  (contentViewController = NSHostingController(rootView: MainWindow))
     ├── window.toolbar = NSToolbar(delegate: WindowToolbarController)
-    │     .toggleSidebar ─ .sidebarTrackingSeparator ─ …page items… ─ .flexibleSpace ─
+    │     .flexibleSpace ─ .sidebarToggle ─ .sidebarTrackingSeparator ─ …page items… ─ .flexibleSpace ─
     │     […page controls, when the column is closed: … .nowPlaying] ─ .inspectorTrackingSeparator ─
     │     .flexibleSpace ─ .nowPlaying (the column's toggle, when the column is open)
     └── WindowShell (NSViewControllerRepresentable)

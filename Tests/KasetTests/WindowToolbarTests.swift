@@ -42,13 +42,15 @@ struct WindowToolbarLayoutTests {
     @Test("A window with only a sidebar is the sidebar's toggle, separator, and the page's name")
     func sidebarOnly() throws {
         let identifiers = self.items().identifiers
-        #expect(identifiers.first == .toggleSidebar)
+        // The sidebar's flexible space keeps the toggle at the trailing edge of the sidebar region.
+        #expect(identifiers.first == .flexibleSpace)
+        #expect(identifiers[1] == WindowToolbarItem.sidebarToggle)
         let separator = try #require(identifiers.firstIndex(of: .sidebarTrackingSeparator))
-        #expect(separator == 1)
+        #expect(separator == 2)
         // The page's name is always in the toolbar — it is what the window's hidden title would say.
         let title = try #require(identifiers.firstIndex(of: WindowToolbarItem.pageTitle))
         #expect(title == separator + 1)
-        #expect(identifiers.count == 3)
+        #expect(identifiers.count == 4)
     }
 
     @Test("The page's back control is the first item in the page's own region, and only while it can pop")
@@ -133,7 +135,8 @@ struct WindowToolbarLayoutTests {
     func closedColumnToggleIsTrailing() {
         #expect(
             self.items(showsNowPlayingToggle: true).identifiers == [
-                .toggleSidebar,
+                .flexibleSpace,
+                WindowToolbarItem.sidebarToggle,
                 .sidebarTrackingSeparator,
                 WindowToolbarItem.pageTitle,
                 .flexibleSpace,
@@ -143,7 +146,8 @@ struct WindowToolbarLayoutTests {
         // And on a pushed page the back control and the name lead, ahead of the same flexible space.
         #expect(
             self.items(showsNowPlayingToggle: true, canGoBack: true).identifiers == [
-                .toggleSidebar,
+                .flexibleSpace,
+                WindowToolbarItem.sidebarToggle,
                 .sidebarTrackingSeparator,
                 WindowToolbarItem.back,
                 .space,
@@ -186,8 +190,10 @@ struct WindowToolbarLayoutTests {
                             // A closed column has one region, so exactly one flexible space keeps its run
                             // — toggle included — together at the trailing edge.
                             if !tracksColumn {
+                                // One flexible space in the sidebar region (the sidebar toggle) and one in
+                                // the page region (the toggle's run).
                                 #expect(
-                                    identifiers.filter { $0 == .flexibleSpace }.count == 1,
+                                    identifiers.filter { $0 == .flexibleSpace }.count == 2,
                                     "the page region's run is split in \(identifiers)"
                                 )
                             }
@@ -202,7 +208,7 @@ struct WindowToolbarLayoutTests {
     func toggleIsTrailingInTheInspectorRegion() throws {
         let identifiers = self.items(tracksColumn: true, showsNowPlayingToggle: true).identifiers
         let separator = try #require(identifiers.firstIndex(of: .inspectorTrackingSeparator))
-        let space = try #require(identifiers.firstIndex(of: .flexibleSpace))
+        let space = try #require(identifiers.lastIndex(of: .flexibleSpace))
         let toggle = try #require(identifiers.firstIndex(of: WindowToolbarItem.nowPlaying))
         // Without the space the item would sit against the separator — the leading edge of the region
         // above the column — instead of the window's trailing edge, where an inspector toggle belongs.
@@ -213,12 +219,14 @@ struct WindowToolbarLayoutTests {
     @Test("A closed column's toggle shares the page's right-aligned run, so it is not a gap of its own")
     func closedColumnToggleSharesTheRun() throws {
         let identifiers = self.items(showsNowPlayingToggle: true, hasPageControls: true).identifiers
-        let space = try #require(identifiers.firstIndex(of: .flexibleSpace))
+        let sidebarSeparator = try #require(identifiers.firstIndex(of: .sidebarTrackingSeparator))
+        let space = try #require(identifiers[sidebarSeparator...].firstIndex(of: .flexibleSpace))
         let controls = try #require(identifiers.firstIndex(of: WindowToolbarItem.pageControls))
         let toggle = try #require(identifiers.firstIndex(of: WindowToolbarItem.nowPlaying))
         #expect(space < controls, "the run must be pushed by the flexible space")
         #expect(controls < toggle, "the toggle comes after the page's own controls")
-        #expect(identifiers.filter { $0 == .flexibleSpace }.count == 1)
+        // One in the sidebar region and one in the page region.
+        #expect(identifiers.filter { $0 == .flexibleSpace }.count == 2)
         // A fixed space ends the page's capsule, so the toggle is drawn as its own control: macOS 26
         // fills one glass platter behind a contiguous run of bordered items.
         #expect(identifiers[toggle - 1] == .space, "the toggle is drawn as part of the page's controls")
@@ -235,16 +243,21 @@ struct WindowToolbarLayoutTests {
     @Test("One flexible space pushes the page's controls to the region's trailing edge")
     func oneFlexibleSpacePushesTheRun() throws {
         let identifiers = self.items(hasPageControls: true).identifiers
-        let space = try #require(identifiers.firstIndex(of: .flexibleSpace))
+        let sidebarSeparator = try #require(identifiers.firstIndex(of: .sidebarTrackingSeparator))
+        let space = try #require(identifiers[sidebarSeparator...].firstIndex(of: .flexibleSpace))
         let controls = try #require(identifiers.firstIndex(of: WindowToolbarItem.pageControls))
         #expect(space < controls)
-        #expect(identifiers.filter { $0 == .flexibleSpace }.count == 1)
+        #expect(identifiers.filter { $0 == .flexibleSpace }.count == 2)
     }
 
-    @Test("With nothing right-aligned there is nothing to push, and no flexible space")
+    @Test("With nothing right-aligned there is nothing to push in the page region, and no flexible space there")
     func noRunMeansNoFlexibleSpace() {
-        #expect(!self.items().identifiers.contains(.flexibleSpace))
-        #expect(!self.items(tracksColumn: true).identifiers.contains(.flexibleSpace))
+        for identifiers in [self.items().identifiers, self.items(tracksColumn: true).identifiers] {
+            let separator = identifiers.firstIndex(of: .sidebarTrackingSeparator)!
+            #expect(!identifiers[separator...].contains(.flexibleSpace))
+            // The sidebar's own flexible space stays: the sidebar toggle trails the sidebar.
+            #expect(identifiers.prefix(separator).contains(.flexibleSpace))
+        }
     }
 
     @Test("A page with no controls adds no item")
@@ -264,11 +277,11 @@ struct WindowToolbarLayoutTests {
         #expect(header == separator + 1, "the column's header must lead the region above the column")
         // The header is not part of a right-aligned run, so the flexible space after it still pushes only
         // the toggle to the window's trailing edge.
-        let space = try #require(identifiers.firstIndex(of: .flexibleSpace))
+        let space = try #require(identifiers.lastIndex(of: .flexibleSpace))
         let toggle = try #require(identifiers.firstIndex(of: WindowToolbarItem.nowPlaying))
         #expect(header < space)
         #expect(space < toggle)
-        #expect(identifiers.filter { $0 == .flexibleSpace }.count == 1)
+        #expect(identifiers.filter { $0 == .flexibleSpace }.count == 2)
     }
 
     @Test("The column's header item is a hosted view, and the header it draws has a size")
@@ -553,6 +566,46 @@ struct WindowToolbarGeometryTests {
             frame.minX > width * 0.75,
             "\(description): the toggle sits at x=\(Int(frame.minX)) — beside the page's leading items, not the trailing edge"
         )
+    }
+
+    @Test("The sidebar toggle trails the sidebar region rather than leading the window")
+    func sidebarToggleTrailsTheSidebar() async throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.toolbarStyle = .unified
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.collectionBehavior = [.transient, .ignoresCycle]
+        let shell = WindowShellController()
+        window.contentViewController = shell
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        try? await Task.sleep(for: .milliseconds(500))
+        window.layoutIfNeeded()
+
+        let sidebar = shell.sidebarController.view.convert(shell.sidebarController.view.bounds, to: nil)
+        let toggle = try #require(
+            self.frame(ofItem: WindowToolbarItem.sidebarToggle, in: window),
+            "the toolbar drew no sidebar toggle"
+        )
+        let title = try #require(self.frame(ofItem: WindowToolbarItem.pageTitle, in: window))
+        // The toggle is inside the sidebar and at its right edge: AppKit pins the standard
+        // `.toggleSidebar` item to the leading edge, so this is the app's own item after a flexible space.
+        #expect(
+            toggle.maxX >= sidebar.maxX - 12,
+            "sidebar toggle right edge at \(Int(toggle.maxX)), sidebar right edge at \(Int(sidebar.maxX))"
+        )
+        #expect(
+            toggle.minX > sidebar.midX,
+            "sidebar toggle left edge at \(Int(toggle.minX)), sidebar midpoint at \(Int(sidebar.midX))"
+        )
+        // The page's name still leads the page region, right of the sidebar's divider.
+        #expect(title.minX >= sidebar.maxX)
     }
 
     @Test("A closed column leaves the Now Playing toggle at the window's trailing edge")

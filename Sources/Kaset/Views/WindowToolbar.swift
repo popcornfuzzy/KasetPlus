@@ -152,7 +152,15 @@ struct WindowToolbarItems {
             rightAligned.append(WindowToolbarItem.nowPlaying)
         }
 
-        var identifiers: [NSToolbarItem.Identifier] = [.toggleSidebar, .sidebarTrackingSeparator]
+        // The sidebar toggle is the sidebar region's trailing control: the flexible space pushes it to the
+        // right edge of the navigation sidebar, where the divider is, instead of the window's leading edge.
+        // AppKit pins the standard `.toggleSidebar` item to the leading edge and ignores the space, so the
+        // toggle is the app's own item with the same symbol.
+        var identifiers: [NSToolbarItem.Identifier] = [
+            .flexibleSpace,
+            WindowToolbarItem.sidebarToggle,
+            .sidebarTrackingSeparator,
+        ]
         // Immediately after the sidebar's separator, which is the leading edge of the region the sidebar
         // bounds: the back control belongs to the page, and a macOS window puts it first in the page's own
         // run, before anything the page *does* — with the page's name right beside it.
@@ -229,6 +237,8 @@ struct WindowToolbarTitleView: View {
 /// — it is what the window states about what it has, and it is covered by tests that need no window.
 @available(macOS 26.0, *)
 enum WindowToolbarItem {
+    /// The navigation sidebar's toggle, at the sidebar region's trailing edge.
+    static let sidebarToggle = NSToolbarItem.Identifier("Kaset.toolbar.sidebarToggle")
     /// The page's back control, shown while the page has somewhere to go back to.
     static let back = NSToolbarItem.Identifier("Kaset.toolbar.back")
     /// The page's name, drawn as plain text beside the back control (or leading at a root).
@@ -543,7 +553,7 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
 
     func toolbarAllowedItemIdentifiers(_: NSToolbar) -> [NSToolbarItem.Identifier] {
         [
-            .toggleSidebar,
+            WindowToolbarItem.sidebarToggle,
             .sidebarTrackingSeparator,
             .flexibleSpace,
             .space,
@@ -575,6 +585,22 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
                 splitView: splitView,
                 dividerIndex: divider
             )
+
+        case WindowToolbarItem.sidebarToggle:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.image = NSImage(
+                systemSymbolName: "sidebar.left",
+                accessibilityDescription: String(localized: "Sidebar")
+            )
+            item.label = String(localized: "Sidebar")
+            item.paletteLabel = String(localized: "Sidebar")
+            item.toolTip = String(localized: "Show or hide the sidebar")
+            // The responder chain, like AppKit's own toggle: the shell's split view controller is in it,
+            // and `toggleSidebar(_:)` is where AppKit's collapse animation lives.
+            item.target = nil
+            item.action = #selector(NSSplitViewController.toggleSidebar(_:))
+            item.isBordered = true
+            return item
 
         case WindowToolbarItem.back:
             let item = NSToolbarItem(itemIdentifier: identifier)
