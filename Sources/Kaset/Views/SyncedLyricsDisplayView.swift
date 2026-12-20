@@ -67,14 +67,26 @@ struct LyricsSheetPalette: Equatable {
     /// Whether this sheet is the one that starts the lyrics poll when it appears. The panel is; the
     /// fullscreen player manages the poll with the rest of its surfaces.
     var startsLyricsPollOnAppear: Bool = true
+    /// Whether the karaoke glow is hidden when the system appearance is light. The Now Playing
+    /// sidebar draws on a light surface, where the sheet's text-coloured glow is black and reads
+    /// as a smudge around every sung word.
+    var hidesGlowInLightMode: Bool = false
+
+    /// Whether the karaoke glow shows in an appearance.
+    func showsKaraokeGlow(in scheme: ColorScheme) -> Bool {
+        !(self.hidesGlowInLightMode && scheme == .light)
+    }
 
     /// The app's own sheet: the panel.
     static let panel = LyricsSheetPalette()
 
-    /// The Now Playing column's lyric page: the panel's look, with no inset of its own. The page
-    /// insets the sheet itself (`NowPlayingSidebarLayout.lyricsPagePadding`), and a second inset here
-    /// padded every line twice.
-    static let lyricsPage = LyricsSheetPalette(horizontalPadding: 0)
+    /// The Now Playing column's lyric preview: the panel's look with no glow in light mode.
+    static let sidebarPreview = LyricsSheetPalette(hidesGlowInLightMode: true)
+
+    /// The Now Playing column's lyric page: the panel's look, with no inset of its own and no glow
+    /// in light mode. The page insets the sheet itself (`NowPlayingSidebarLayout.lyricsPagePadding`),
+    /// and a second inset here padded every line twice.
+    static let lyricsPage = LyricsSheetPalette(horizontalPadding: 0, hidesGlowInLightMode: true)
 
     /// The fullscreen player's sheet: white over artwork, at twice the size, with the rows stepping
     /// back away from the line being sung.
@@ -175,6 +187,7 @@ struct SyncedLyricsDisplayView: View {
     nonisolated static let defaultLineFontSize: CGFloat = 16
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     /// The word animation the reader chose, read here so a change of style reaches every row.
     @State private var settings = SettingsManager.shared
     /// Interpolated playback clock. Only the line being sung reads it, and it lives
@@ -238,15 +251,24 @@ struct SyncedLyricsDisplayView: View {
         )
     }
 
+    /// The word animation the reader chose, or the caller's pinned one.
+    private var resolvedStyle: LyricsAnimationStyle {
+        self.animationStyle ?? self.settings.lyricsAnimationStyle
+    }
+
     /// The Better Lyrics timing the rows draw with: the same animation, with the word's sideways
-    /// slide put back if the reader asked for it. Resolved by the setting itself, so the two sheets
-    /// cannot disagree about what "off" means.
-    private var richTiming: RichLyricsTiming {
-        self.settings.richLyricsTiming
+    /// slide put back if the reader asked for it, and Braccato's own timing for its style.
+    private func richTiming(for style: LyricsAnimationStyle) -> RichLyricsTiming {
+        style == .braccato ? .braccato : self.settings.richLyricsTiming
     }
 
     private var karaokeEmphasis: Double {
         self.reduceMotion ? 0 : self.emphasis
+    }
+
+    /// Whether the karaoke glow is drawn for this sheet and appearance.
+    private var showsKaraokeGlow: Bool {
+        self.palette.showsKaraokeGlow(in: self.colorScheme)
     }
 
     /// Seeds the sheet's highlight from the playback position, so its very first frame is
@@ -285,7 +307,8 @@ struct SyncedLyricsDisplayView: View {
         self.onSeek = onSeek
         _seekAction = State(initialValue: LyricsSeekAction(onSeek))
 
-        let changes = KaraokeFillModel.lineChanges(in: lyrics)
+        let resolvedStyle = animationStyle ?? SettingsManager.shared.lyricsAnimationStyle
+        let changes = KaraokeFillModel.lineChanges(in: lyrics, timing: resolvedStyle.karaokeTiming)
         _changes = State(initialValue: changes)
 
         let highlightIndex = KaraokeFillModel.highlightIndex(in: changes, at: Double(currentTimeMs))
@@ -402,6 +425,11 @@ struct SyncedLyricsDisplayView: View {
             .task {
                 await self.settleScroll(using: proxy)
             }
+            .onChange(of: self.resolvedStyle) { _, style in
+                self.changes = KaraokeFillModel.lineChanges(in: self.lyrics, timing: style.karaokeTiming)
+                self.syncCurrentLine(at: self.clock.displayPositionMs, proxy: proxy, animate: false)
+                self.armNextChange(using: proxy)
+            }
             .onDisappear {
                 self.scrollResumeTask?.cancel()
                 self.wakeUp.cancel()
@@ -416,6 +444,7 @@ struct SyncedLyricsDisplayView: View {
     private func row(at index: Int, line: SyncedLyricLine) -> some View {
     let status = self.currentStatus(for: index)
     let plan = self.plan(forLineAt: index)
+    let style = self.resolvedStyle
     // A line is drawn against the edge its singer has; a row with nothing to
     // sing follows the line above it (`SyncedLyrics.isTrailingAligned(at:)`).
     let isTrailingAligned = self.lyrics.isTrailingAligned(at: index)
@@ -468,8 +497,9 @@ struct SyncedLyricsDisplayView: View {
             layoutCache: self.layoutCache,
             minimumFrameInterval: plan.minimumInterval,
             emphasis: self.karaokeEmphasis,
-            style: self.animationStyle ?? self.settings.lyricsAnimationStyle,
-            richTiming: self.richTiming,
+            showsGlow: self.showsKaraokeGlow,
+            style: style,
+            richTiming: self.richTiming(for: style),
             fontSize: self.lineFontSize ?? self.palette.lineFontSize,
             palette: self.palette,
             seekAction: self.seekAction
@@ -543,6 +573,7 @@ struct SyncedLyricsDisplayView: View {
             currentLineIndex: self.currentLineIndex,
             line: line,
             clockMs: self.clock.displayPositionMs,
+            timing: self.resolvedStyle.karaokeTiming,
             activeIndices: self.activeLineIndices
         )
     }
@@ -1049,6 +1080,8 @@ struct SyncedLineView: View, @MainActor Equatable {
     let layoutCache: KaraokeLayoutCache
     let minimumFrameInterval: Double?
     let emphasis: Double
+    /// Whether the karaoke glow is drawn (off for the Now Playing sidebar in light mode).
+    var showsGlow: Bool = true
     /// How the line's words animate as they are sung.
     let style: LyricsAnimationStyle
     /// The Better Lyrics timing to draw with, when that is the style.
@@ -1074,6 +1107,7 @@ struct SyncedLineView: View, @MainActor Equatable {
             && lhs.layoutCache === rhs.layoutCache
             && lhs.minimumFrameInterval == rhs.minimumFrameInterval
             && lhs.emphasis == rhs.emphasis
+            && lhs.showsGlow == rhs.showsGlow
             && lhs.style == rhs.style
             && lhs.richTiming == rhs.richTiming
             && lhs.fontSize == rhs.fontSize
@@ -1086,10 +1120,11 @@ struct SyncedLineView: View, @MainActor Equatable {
         // the wipe of this line is then arithmetic and drawing only. The backing vocal is
         // measured at its own smaller size and cached under its own key, so the two
         // layouts of one row never evict each other.
-        let layout = self.layoutCache.layout(for: self.line, fontSize: self.fontSize)
+        let layout = self.layoutCache.layout(for: self.line, fontSize: self.fontSize, style: self.style)
         let backgroundLayout = self.layoutCache.backgroundLayout(
             for: self.line,
-            fontSize: (self.fontSize * self.palette.backgroundFontScale) + self.palette.backgroundFontInset
+            fontSize: (self.fontSize * self.palette.backgroundFontScale) + self.palette.backgroundFontInset,
+            style: self.style
         )
 
         return KaraokeTimeSource(
@@ -1147,6 +1182,7 @@ struct SyncedLineView: View, @MainActor Equatable {
                         displayTimeMs: displayTimeMs,
                         color: self.palette.leadColor,
                         emphasis: self.emphasis,
+                        showsGlow: self.showsGlow,
                         lineSpacing: self.palette.lineSpacing,
                         style: self.style,
                         isSettled: self.status == .previous,
@@ -1166,6 +1202,7 @@ struct SyncedLineView: View, @MainActor Equatable {
                         displayTimeMs: displayTimeMs,
                         color: self.palette.backgroundVocalColor,
                         emphasis: self.emphasis,
+                        showsGlow: self.showsGlow,
                         lineSpacing: self.palette.lineSpacing,
                         style: self.style,
                         isSettled: self.status == .previous,

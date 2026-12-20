@@ -9,6 +9,9 @@ import Foundation
 /// and `packages/core/src/engine.ts` in <https://github.com/better-lyrics/braccato> — so the look can be
 /// compared with theirs rather than with a re-tuned imitation of it. They are kept here rather than in
 /// the view so the envelopes they describe can be asserted on without rendering anything.
+///
+/// Derived from Braccato (<https://github.com/better-lyrics/braccato>), Copyright (c) 2025
+/// Better Lyrics, MIT. The full notice is in `THIRD-PARTY-NOTICES.md`.
 struct RichLyricsTiming: Equatable, Sendable {
     // MARK: Swipe
 
@@ -46,6 +49,18 @@ struct RichLyricsTiming: Equatable, Sendable {
     var wobbleTravelEm: Double = 0
     /// Peak horizontal scale of the word, about its own centre.
     var wobbleScale: Double = 1.025
+    /// Peak upward lift of the lift-only wobble, as a share of the font size. Positive is up.
+    var wobbleLiftPeakEm: Double = 0
+    /// Upward lift where the lift-only wobble settles before its last, small leg.
+    var wobbleLiftSettleEm: Double = 0
+    /// Upward lift held after the wobble ends, while its line is still active (Web Animations
+    /// `fill: forwards`).
+    var wobbleLiftRestEm: Double = 0
+    /// The curve that warps the wobble's whole progress before its keyframe segments are sampled,
+    /// which is how Braccato's Web Animations effect easing works. `nil` keeps the per-phase curves.
+    var wobbleOverallCurve: RichLyricsCurve?
+    /// Easing of the peak-to-settle phase when `wobbleOverallCurve` is set.
+    var wobblePeakCurve: RichLyricsCurve = .easeInOut
 
     // MARK: Letter wave
 
@@ -63,6 +78,9 @@ struct RichLyricsTiming: Equatable, Sendable {
     /// the one detail a held syllable gets that a short one does not. Better Lyrics' default
     /// `blyrics-long-word-threshold`, in milliseconds.
     var longWordThresholdMs: Double = 900
+    /// Whether a word exactly at `longWordThresholdMs` counts as long. Braccato tests strictly
+    /// above its threshold.
+    var longWordThresholdIsStrict: Bool = false
     /// The scale a long word's letters reach at their crest.
     var longWordScale: Double = 1.11
 
@@ -76,6 +94,11 @@ struct RichLyricsTiming: Equatable, Sendable {
     var glowRadiusEm: Double = 0.8 / 3
     /// Opacity of the bloom at full strength.
     var glowOpacity: Double = 0.5
+    /// Whether the bloom settles by shrinking its blur radius to nothing, the way Braccato's
+    /// `drop-shadow` filter does, instead of fading at a fixed radius.
+    var glowShrinksRadius: Bool = false
+    /// Whether only a long word blooms. The Braccato demo hides the bloom on every other word.
+    var glowOnlyOnLongWords: Bool = false
 
     // MARK: Line-synced
 
@@ -83,6 +106,35 @@ struct RichLyricsTiming: Equatable, Sendable {
     var lineFadeInMs: Double = 330
 
     static let standard = RichLyricsTiming()
+
+    /// The look of the Braccato demo at <https://braccato.boidu.dev> (`@braccato/core` 1.22.0 plus
+    /// the demo page's own CSS overrides).
+    ///
+    /// The demo page replaces the package's scale-and-slide pop with a small upward lift
+    /// (`translateY(0) → -0.005em → -0.028em → -0.0375em`) that stays lifted while the line is
+    /// sung. It also hides the bloom on every word except a long one, where the demo's default
+    /// theme runs it at `90%` opacity and the radius shrinks to nothing. The swipe, the letter
+    /// wave (`0.05em` crest, `0.02em` settle, `1.11` long-word swell) and all curves are the
+    /// package defaults the demo loads; a long word must be held strictly past `1500 ms`.
+    static let braccato: RichLyricsTiming = {
+        var timing = RichLyricsTiming()
+        timing.wobbleTravelEm = 0
+        timing.wobbleScale = 1
+        timing.wobbleLiftPeakEm = 0.005
+        timing.wobbleLiftSettleEm = 0.028
+        timing.wobbleLiftRestEm = 0.0375
+        timing.wobbleOverallCurve = .ease
+        timing.wobblePeakCurve = .easeInOut
+        timing.letterWaveLiftEm = 0.05
+        timing.letterWaveSettleEm = 0.02
+        timing.longWordThresholdMs = 1500
+        timing.longWordThresholdIsStrict = true
+        timing.longWordScale = 1.11
+        timing.glowOpacity = 0.9
+        timing.glowShrinksRadius = true
+        timing.glowOnlyOnLongWords = true
+        return timing
+    }()
 
     /// Better Lyrics' own pop: the whole word slides `0.05em` towards its trailing edge while it
     /// widens.
@@ -103,7 +155,7 @@ struct RichLyricsTiming: Equatable, Sendable {
 ///
 /// The model stays free of SwiftUI so the envelopes can be asserted on directly, and a cubic
 /// Bézier is four numbers and a bisection rather than a framework dependency.
-enum RichLyricsCurve: Sendable {
+enum RichLyricsCurve: Equatable, Sendable {
     case linear
     /// CSS `ease`.
     case ease
@@ -192,6 +244,8 @@ struct RichLyricsBand: Equatable, Sendable {
 struct RichLyricsWobble: Equatable, Sendable {
     /// Travel to the trailing edge, as a share of the font size.
     var travelEm: Double = 0
+    /// Upward lift, as a share of the font size. Positive is up.
+    var liftEm: Double = 0
     /// Horizontal scale about the word's own centre.
     var scale: Double = 1
 
@@ -272,15 +326,49 @@ enum RichLyricsAnimation {
 
     /// How far a word has popped at a playback position.
     ///
-    /// The word widens slightly, is back at rest by three quarters of the animation, and stays
-    /// there for the rest of it — so a word is settled before the next one starts. It does not
-    /// travel sideways (`RichLyricsTiming.wobbleTravelEm`).
+    /// With `wobbleOverallCurve` set — Braccato's lift-only wobble — the word rises a fraction of
+    /// its height and stays lifted while its line is active, with no scale and no sideways slide.
+    /// Otherwise the Better Lyrics word widens slightly, is back at rest by three quarters of the
+    /// animation, and stays there for the rest of it — so a word is settled before the next one
+    /// starts.
     static func wobble(
         for word: KaraokeWord,
         at timeMs: Double,
         timing: RichLyricsTiming = .standard
     ) -> RichLyricsWobble {
         let elapsed = timeMs - word.fillStartMs
+
+        if let overall = timing.wobbleOverallCurve {
+            // Web Animations applies the effect easing to the whole iteration before sampling the
+            // keyframes, and a keyframe's own easing applies to the interval after it. Braccato's
+            // demo keyframes are `from`, `peak` (ease-in-out after it), `settle` (linear after
+            // it), and `to`. Its `ease-out` sits on the last keyframe, which Web Animations
+            // ignores. `fill: forwards` holds `to` after the wobble ends while the line is active.
+            guard elapsed > 0 else { return .identity }
+            if elapsed >= timing.wobbleDurationMs {
+                return RichLyricsWobble(liftEm: timing.wobbleLiftRestEm)
+            }
+            let warped = overall.value(at: elapsed / timing.wobbleDurationMs)
+            if warped < timing.wobblePeakOffset {
+                let rise = warped / timing.wobblePeakOffset
+                return RichLyricsWobble(liftEm: timing.wobbleLiftPeakEm * rise)
+            }
+            if warped < timing.wobbleSettleOffset {
+                let fall = timing.wobblePeakCurve.value(
+                    at: (warped - timing.wobblePeakOffset) / (timing.wobbleSettleOffset - timing.wobblePeakOffset)
+                )
+                return RichLyricsWobble(
+                    liftEm: timing.wobbleLiftPeakEm
+                        + (timing.wobbleLiftSettleEm - timing.wobbleLiftPeakEm) * fall
+                )
+            }
+            let fall = (warped - timing.wobbleSettleOffset) / (1 - timing.wobbleSettleOffset)
+            return RichLyricsWobble(
+                liftEm: timing.wobbleLiftSettleEm
+                    + (timing.wobbleLiftRestEm - timing.wobbleLiftSettleEm) * fall
+            )
+        }
+
         guard elapsed > 0, elapsed < timing.wobbleDurationMs else { return .identity }
         let progress = elapsed / timing.wobbleDurationMs
 
@@ -362,7 +450,7 @@ enum RichLyricsAnimation {
             return RichLyricsLetterFloat(liftEm: timing.letterWaveSettleEm, scale: 1)
         }
 
-        let isLongWord = word.durationMs >= timing.longWordThresholdMs
+        let isLongWord = self.isLongWord(word, timing: timing)
         let scaleWidth = isLongWord ? timing.longWordScale - 1 : 0
 
         if progress < timing.letterWaveCrestOffset {
@@ -407,6 +495,15 @@ enum RichLyricsAnimation {
         guard abs(span) > .ulpOfOne else { return 0 }
         let time = swipe.durationMs * (share - timing.swipeLitFrom) / span
         return min(max(time, 0), swipe.durationMs)
+    }
+
+    // MARK: Long word
+
+    /// Whether a word is held long enough to be a long word.
+    static func isLongWord(_ word: KaraokeWord, timing: RichLyricsTiming = .standard) -> Bool {
+        timing.longWordThresholdIsStrict
+            ? word.durationMs > timing.longWordThresholdMs
+            : word.durationMs >= timing.longWordThresholdMs
     }
 
     // MARK: Glow

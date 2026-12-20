@@ -29,6 +29,11 @@ struct KaraokeTiming: Equatable, Sendable {
     /// Fill ramp for a whole line whose duration is unknown.
     var fallbackLineMs: Double = 3000
 
+    /// How far ahead of its timestamp a line-synced line starts animating, in milliseconds.
+    /// `nil` uses `attackLeadMs` for the start and `releaseTailMs` for the end. Braccato shifts
+    /// its line-synced clock by `115 ms` where its word-synced clock is shifted by `150 ms`.
+    var lineSyncedOffsetMs: Double?
+
     /// How long the emphasis on the line being sung is given to rise and settle, in
     /// milliseconds.
     ///
@@ -90,7 +95,30 @@ struct KaraokeTiming: Equatable, Sendable {
     /// first word. The margin is deliberately smaller than the shortest line.
     var armLeadMs: Double = 150
 
+    /// Braccato's rich-sync timing offset, in milliseconds (`--blyrics-richsync-timing-offset`).
+    static let braccatoWordOffsetMs: Double = 150
+
+    /// Braccato's line-synced timing offset, in milliseconds (`--blyrics-timing-offset`).
+    static let braccatoLineSyncedOffsetMs: Double = 115
+
+    /// How long after the previous word Braccato starts each word of a line-synced line.
+    static let braccatoLineSyncedWordDelayMs: Double = 50
+
     static let standard = KaraokeTiming()
+
+    /// Braccato's own word windows: the animation runs `150 ms` ahead of each word's timestamp,
+    /// and every word keeps its raw duration from the provider — no minimum, no maximum, and both
+    /// ends shifted by the same offset so the duration itself does not change. A line the
+    /// provider timed only as a whole runs `115 ms` ahead instead.
+    static let braccato: KaraokeTiming = {
+        var timing = KaraokeTiming()
+        timing.attackLeadMs = Self.braccatoWordOffsetMs
+        timing.releaseTailMs = Self.braccatoWordOffsetMs
+        timing.minimumFillMs = 1
+        timing.maximumFillMs = .infinity
+        timing.lineSyncedOffsetMs = Self.braccatoLineSyncedOffsetMs
+        return timing
+    }()
 }
 
 // MARK: - LyricsClockSample

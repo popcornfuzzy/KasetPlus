@@ -232,6 +232,29 @@ enum KaraokeFillModel {
         return self.timedWords(timedWords, line: line, timing: timing)
     }
 
+    /// The words Braccato's line-synced highlight draws: each word on its own, starting `50 ms`
+    /// after the previous one and `115 ms` before the line's timestamp (`buildLineSyncedParts`
+    /// and `--blyrics-line-synced-animation-delay` in Braccato). The fill window only has to mark
+    /// the word as settled after its `330 ms` fade, which is what a row's static frame reads.
+    static func braccatoLineWords(
+        for line: SyncedLyricLine,
+        timing: KaraokeTiming = .braccato
+    ) -> [KaraokeWord] {
+        let offset = timing.lineSyncedOffsetMs ?? timing.attackLeadMs
+        let delay = KaraokeTiming.braccatoLineSyncedWordDelayMs
+        let fadeMs = RichLyricsTiming.braccato.lineFadeInMs
+        return line.text.split(whereSeparator: \.isWhitespace).enumerated().map { index, token in
+            let start = Double(line.timeInMs) - offset + delay * Double(index)
+            return KaraokeWord(
+                index: index,
+                text: String(token),
+                isNewWord: true,
+                fillStartMs: start,
+                fillEndMs: start + fadeMs
+            )
+        }
+    }
+
     /// The backing-vocal words to render alongside the lead line, each with its own
     /// fill window — the same windows the same machinery builds for the lead.
     ///
@@ -579,7 +602,9 @@ enum KaraokeFillModel {
         let onsets = [line.words, line.backgroundWords].compactMap { words -> Int? in
             words?.first { !$0.word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }?.timeInMs
         }
-        guard let onset = onsets.min() else { return Double(line.timeInMs) - timing.attackLeadMs }
+        guard let onset = onsets.min() else {
+            return Double(line.timeInMs) - (timing.lineSyncedOffsetMs ?? timing.attackLeadMs)
+        }
         return Double(onset) - timing.attackLeadMs
     }
 
@@ -788,7 +813,15 @@ enum KaraokeFillModel {
 
         let start = Double(line.timeInMs)
         let end = start + (line.duration > 0 ? Double(line.duration) : timing.fallbackLineMs)
-        return [self.word(index: 0, text: text, isNewWord: true, start: start, end: end, timing: timing)]
+        let lead = timing.lineSyncedOffsetMs ?? timing.attackLeadMs
+        let release = timing.lineSyncedOffsetMs ?? timing.releaseTailMs
+        return [KaraokeWord(
+            index: 0,
+            text: text,
+            isNewWord: true,
+            fillStartMs: start - lead,
+            fillEndMs: end - release
+        )]
     }
 
     // MARK: - Span construction

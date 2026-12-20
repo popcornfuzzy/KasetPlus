@@ -26,6 +26,8 @@ struct RichLyricsWordView: View {
     /// Opacity of the not-yet-sung text.
     var dimOpacity: Double = 0.32
     var fontSize: CGFloat
+    /// Whether the bloom is drawn (off for the Now Playing sidebar in light mode).
+    var showsGlow: Bool = true
     /// Strength of the bloom, and the switch for everything that moves: `0` renders a plain sweep,
     /// which is what Reduce Motion uses.
     ///
@@ -60,8 +62,15 @@ struct RichLyricsWordView: View {
         let uniformFloat = RichLyricsAnimation.sharedFloat(of: floats, fontSize: self.fontSize)
         let wobble = self.popped
         // A settled line carries no bloom — its words finished glowing before it left the clock —
-        // and a word that is not lit yet has nothing for the bloom to spread from.
-        let glow = self.emphasis > 0 && !self.isSettled && !band.isUnlit
+        // and a word that is not lit yet has nothing for the bloom to spread from. Braccato keeps
+        // its glow under Reduce Motion, where only the motion is turned off, and the demo's look
+        // hides the bloom on every word except a long one.
+        let glowsForWord = !self.timing.glowOnlyOnLongWords
+            || RichLyricsAnimation.isLongWord(self.word, timing: self.timing)
+        let glowEnabled = self.showsGlow && glowsForWord
+            && (self.timing.glowShrinksRadius || self.emphasis > 0)
+            && !self.isSettled && !band.isUnlit
+        let glow = glowEnabled
             ? RichLyricsAnimation.glow(for: self.word, at: self.displayTimeMs, timing: self.timing)
             : 0
 
@@ -82,7 +91,10 @@ struct RichLyricsWordView: View {
         }
         .frame(width: max(0, self.width), alignment: .leading)
         .scaleEffect(x: CGFloat(wobble.scale), y: 1, anchor: .center)
-        .offset(x: self.fontSize * CGFloat(wobble.travelEm))
+        .offset(
+            x: self.fontSize * CGFloat(wobble.travelEm),
+            y: -self.fontSize * CGFloat(wobble.liftEm)
+        )
     }
 
     // MARK: Layers
@@ -156,8 +168,13 @@ struct RichLyricsWordView: View {
             .foregroundStyle(self.color)
             .fixedSize()
             .frame(width: max(0, self.width), alignment: .leading)
-        let radius = self.fontSize * CGFloat(self.timing.glowRadiusEm)
-        let opacity = self.timing.glowOpacity * self.emphasis * strength
+        let baseRadius = self.fontSize * CGFloat(self.timing.glowRadiusEm)
+        // Braccato animates the blur radius from its full size to nothing at a fixed opacity;
+        // Better Lyrics keeps the radius fixed and fades the opacity.
+        let radius = self.timing.glowShrinksRadius ? baseRadius * CGFloat(strength) : baseRadius
+        let opacity = self.timing.glowShrinksRadius
+            ? self.timing.glowOpacity
+            : self.timing.glowOpacity * self.emphasis * strength
 
         return Group {
             if band.isFullyLit {
