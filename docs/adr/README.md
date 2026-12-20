@@ -105,3 +105,4 @@ What becomes easier or more difficult because of this change?
 | [0073](0073-a-hidden-window-is-still-the-players-window.md) | A Hidden Window Is Still the Player's Window | Accepted |
 | [0074](0074-the-podcast-player-takes-the-bar-off.md) | The Podcast Player Takes the Bar Off by the Music Player's Rule | Accepted |
 | [0075](0075-comment-writes-and-gifs.md) | Comment Writes and Read-Only GIFs Stay on the Music Host | Accepted |
+| [0076](0076-lyrics-pause-when-window-is-hidden.md) | Lyrics Pause When Their Window Is Hidden or Occluded | Accepted |

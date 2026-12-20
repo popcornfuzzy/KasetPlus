@@ -390,6 +390,8 @@ private struct EmphasisHarness: View {
             lyrics: self.lyrics,
             currentTimeMs: self.driver.currentTimeMs,
             isPlaying: true,
+            // The harness window is offscreen, so the sheet must not treat it as hidden.
+            statedWindowVisible: true,
             // The trace reads the row's own departure out of its pixels, and its sampling floor was
             // calibrated against the lighter renderer. Which word animation is drawn inside the row
             // is a separate axis (`RichLyricsRenderTests`, `KaraokeLyricsPerformanceTests`), and the

@@ -257,6 +257,7 @@ private struct SidebarLyricsCardWindowHarness: View {
                     currentTimeMs: self.driver.currentTimeMs,
                     isPlaying: true,
                     isCovered: false,
+                    statedWindowVisible: true,
                     allowsScrolling: false,
                     onSeek: { _ in }
                 )
@@ -288,6 +289,7 @@ private struct SidebarLyricsWindowHarness: View {
             lyrics: self.lyrics,
             currentTimeMs: self.driver.currentTimeMs,
             isPlaying: true,
+            statedWindowVisible: true,
             allowsScrolling: false,
             onSeek: { _ in }
         )

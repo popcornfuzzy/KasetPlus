@@ -808,14 +808,16 @@ struct KaraokeFillModelTests {
             isCurrent: Bool = true,
             isCovered: Bool = false,
             reduceMotion: Bool = false,
-            isPlaying: Bool = true
+            isPlaying: Bool = true,
+            isWindowVisible: Bool = true
         ) -> KaraokeRowPlan {
             KaraokeFrameBudget.plan(
                 isLive: isLive,
                 isCurrent: isCurrent,
                 isCovered: isCovered,
                 reduceMotion: reduceMotion,
-                isPlaying: isPlaying
+                isPlaying: isPlaying,
+                isWindowVisible: isWindowVisible
             )
         }
 
@@ -839,6 +841,17 @@ struct KaraokeFillModelTests {
             for reduceMotion in [true, false] {
                 #expect(plan(isCovered: true, reduceMotion: reduceMotion, isPlaying: isPlaying) == .settled)
                 #expect(plan(isCovered: true, reduceMotion: reduceMotion, isPlaying: isPlaying).minimumInterval == nil)
+            }
+        }
+
+        // A sheet whose window is hidden, minimized or covered by another window is just as
+        // invisible: every row settles, including the line being sung, and the clock moves on the
+        // playback samples instead. Its own covered flag is false — the window is what hides it.
+        for isPlaying in [true, false] {
+            for reduceMotion in [true, false] {
+                #expect(plan(reduceMotion: reduceMotion, isPlaying: isPlaying, isWindowVisible: false) == .settled)
+                #expect(plan(reduceMotion: reduceMotion, isPlaying: isPlaying, isWindowVisible: false).minimumInterval == nil)
+                #expect(plan(isCurrent: false, isWindowVisible: false) == .settled)
             }
         }
     }

@@ -34,10 +34,14 @@ enum KaraokeDrawProbe {
 /// Measures the lyric sheet offscreen: how much the rows draw and how much CPU the process
 /// spends while playback samples arrive at the 10 Hz the WebView's lyrics poll reports at.
 ///
-/// Two modes, both with the fullscreen palette:
+/// Modes, all with the fullscreen palette:
+/// - `idle` — settled rows, no playback samples: the cost of the offscreen host itself.
 /// - `covered` — every row settled (`isCovered`), so all drawing is settled rows reacting to
 ///   samples. This is the cost of rows being re-rendered for playback updates.
-/// - `playing` — the real sheet animating one live row, with its neighbours settled.
+/// - `playing` — the sheet playing as if its window were on screen; the probe's own window is
+///   offscreen, so it states the window is visible instead of letting the sheet track it.
+/// - `hidden` — the sheet playing in a window stated hidden: every row must be settled, so only the
+///   samples cost anything while the animation is paused.
 @MainActor
 enum LyricsProbe {
     @Observable
@@ -50,6 +54,7 @@ enum LyricsProbe {
         let lyrics: SyncedLyrics
         let isPlaying: Bool
         let isCovered: Bool
+        let statedWindowVisible: Bool
 
         var body: some View {
             SyncedLyricsDisplayView(
@@ -57,6 +62,7 @@ enum LyricsProbe {
                 currentTimeMs: self.driver.currentTimeMs,
                 isPlaying: self.isPlaying,
                 isCovered: self.isCovered,
+                statedWindowVisible: self.statedWindowVisible,
                 allowsScrolling: false,
                 palette: .fullscreen,
                 onSeek: { _ in }
@@ -92,7 +98,7 @@ enum LyricsProbe {
         )
     }
 
-    private static func host(isCovered: Bool) -> (NSWindow, Driver) {
+    private static func host(isCovered: Bool, statedWindowVisible: Bool = true) -> (NSWindow, Driver) {
         let driver = Driver()
         driver.currentTimeMs = Self.startMs
         let hosting = NSHostingView(
@@ -100,7 +106,8 @@ enum LyricsProbe {
                 driver: driver,
                 lyrics: Self.sheet(),
                 isPlaying: true,
-                isCovered: isCovered
+                isCovered: isCovered,
+                statedWindowVisible: statedWindowVisible
             )
         )
         hosting.frame = NSRect(x: 0, y: 0, width: Self.width, height: Self.height)
@@ -139,8 +146,12 @@ enum LyricsProbe {
     /// Drives 2 s of 10 Hz playback samples and reports CPU and draw counts.
     /// - Parameter sendsSamples: false leaves the sheet alone for the same 2 s, to price the
     ///   offscreen host itself.
-    private static func sample(isCovered: Bool, sendsSamples: Bool = true) -> [String: Any] {
-        let (window, driver) = self.host(isCovered: isCovered)
+    private static func sample(
+        isCovered: Bool,
+        sendsSamples: Bool = true,
+        statedWindowVisible: Bool = true
+    ) -> [String: Any] {
+        let (window, driver) = self.host(isCovered: isCovered, statedWindowVisible: statedWindowVisible)
         // Let the sheet lay out, scroll into place and finish its first paint.
         self.pump(0.8)
 
@@ -176,6 +187,7 @@ enum LyricsProbe {
         var idle: [[String: Any]] = []
         var covered: [[String: Any]] = []
         var playing: [[String: Any]] = []
+        var hidden: [[String: Any]] = []
         for _ in 0 ..< 3 {
             if mode == nil || mode == "idle" {
                 idle.append(self.sample(isCovered: true, sendsSamples: false))
@@ -186,6 +198,9 @@ enum LyricsProbe {
             if mode == nil || mode == "playing" {
                 playing.append(self.sample(isCovered: false))
             }
+            if mode == nil || mode == "hidden" {
+                hidden.append(self.sample(isCovered: false, statedWindowVisible: false))
+            }
         }
         func best(_ runs: [[String: Any]]) -> [String: Any] {
             runs.min { ($0["cpuMs"] as? Double ?? .infinity) < ($1["cpuMs"] as? Double ?? .infinity) } ?? [:]
@@ -194,7 +209,8 @@ enum LyricsProbe {
             "idle": best(idle),
             "covered": best(covered),
             "playing": best(playing),
-            "rounds": ["idle": idle, "covered": covered, "playing": playing],
+            "hidden": best(hidden),
+            "rounds": ["idle": idle, "covered": covered, "playing": playing, "hidden": hidden],
         ]
     }
 }

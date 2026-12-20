@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // MARK: - LyricsSheetPalette
@@ -162,6 +163,11 @@ struct SyncedLyricsDisplayView: View {
     /// from the playback samples instead (`receiveClockSample`), so the sheet is already showing the
     /// right line when it is revealed rather than slewing to it in front of the reader.
     var isCovered: Bool = false
+    /// Whether the window showing this sheet is visible to the reader. `nil` tracks the hosting
+    /// window (`WindowVisibilityReader`): a hidden, minimized or fully covered window settles every
+    /// row and pauses its timelines, the same as a covered sheet. Tests and offscreen probes state a
+    /// value because their windows are never on screen.
+    var statedWindowVisible: Bool? = nil
     /// The word animation to draw with, overriding the reader's setting, which is what `nil` uses —
     /// and what the panel and the sidebar leave it at. A caller that is tracing the rows rather than
     /// the words pins one.
@@ -237,6 +243,21 @@ struct SyncedLyricsDisplayView: View {
     @State private var hoveredLineId: UUID?
     /// One stable seek box for every row's tap, so rows compare equal across samples.
     @State private var seekAction: LyricsSeekAction
+    /// The hosting window's visibility, tracked by `WindowVisibilityReader` when the caller did not
+    /// state it.
+    @State private var trackedWindowVisible = true
+
+    /// Whether this sheet's window is visible to the reader.
+    private var isWindowVisible: Bool {
+        self.statedWindowVisible ?? self.trackedWindowVisible
+    }
+
+    /// Whether nothing on this sheet is visible to the reader: the fullscreen player covers it, or
+    /// its window is hidden, minimized or occluded. Such a sheet draws no frames and keeps its clock
+    /// from the playback samples instead.
+    private var isHiddenFromViewer: Bool {
+        self.isCovered || !self.isWindowVisible
+    }
 
     /// How this row draws this frame: whether it runs on the display clock at all, and how often it
     /// may redraw. One decision, taken in one place (`KaraokeFrameBudget.plan`), because the two
@@ -248,7 +269,8 @@ struct SyncedLyricsDisplayView: View {
             isCurrent: index == self.currentLineIndex || self.activeLineIndices.contains(index),
             isCovered: self.isCovered,
             reduceMotion: self.reduceMotion,
-            isPlaying: self.isPlaying
+            isPlaying: self.isPlaying,
+            isWindowVisible: self.isWindowVisible
         )
     }
 
@@ -290,6 +312,7 @@ struct SyncedLyricsDisplayView: View {
         isPlaying: Bool,
         emphasis: Double = 0.55,
         isCovered: Bool = false,
+        statedWindowVisible: Bool? = nil,
         allowsScrolling: Bool = true,
         animationStyle: LyricsAnimationStyle? = nil,
         lineFontSize: CGFloat? = nil,
@@ -302,6 +325,7 @@ struct SyncedLyricsDisplayView: View {
         self.emphasis = emphasis
         self.animationStyle = animationStyle
         self.isCovered = isCovered
+        self.statedWindowVisible = statedWindowVisible
         self.allowsScrolling = allowsScrolling
         self.lineFontSize = lineFontSize
         self.palette = palette
@@ -403,6 +427,16 @@ struct SyncedLyricsDisplayView: View {
                 self.receiveClockSample(timeMs: self.currentTimeMs, isPlaying: newIsPlaying)
                 self.armNextChange(using: proxy)
             }
+            .onChange(of: self.isWindowVisible) { _, isVisible in
+                guard isVisible else { return }
+                // Back on screen after a hidden or occluded stretch: put the highlight where the
+                // clock is, arm the next wake-up, and ask the page for a fresh playback sample so
+                // the sheet resumes on the right line without waiting for the next poll tick.
+                self.receiveClockSample(timeMs: self.currentTimeMs, isPlaying: self.isPlaying)
+                self.syncCurrentLine(at: self.clock.displayPositionMs, proxy: proxy, animate: false)
+                self.armNextChange(using: proxy)
+                SingletonPlayerWebView.shared.sendCurrentLyricsTime()
+            }
             .onChange(of: self.lyrics) { _, newLyrics in
                 // A new track's lyrics start at zero: without this the old clock
                 // position would flash the new first line as already sung.
@@ -435,6 +469,16 @@ struct SyncedLyricsDisplayView: View {
                 self.scrollResumeTask?.cancel()
                 self.wakeUp.cancel()
                 self.hoveredLineId = nil
+            }
+        }
+        .background {
+            if self.statedWindowVisible == nil {
+                WindowVisibilityReader { visible in
+                    if self.trackedWindowVisible != visible {
+                        DiagnosticsLogger.ui.debug("Lyrics sheet window visible=\(visible, privacy: .public)")
+                        self.trackedWindowVisible = visible
+                    }
+                }
             }
         }
     }
@@ -521,15 +565,16 @@ struct SyncedLyricsDisplayView: View {
 
     private func receiveClockSample(timeMs: Int, isPlaying: Bool) {
         self.clock.receive(LyricsClockSample(hostTime: Date(), timeMs: timeMs, isPlaying: isPlaying))
-        // While the fullscreen player covers this sheet no row runs on the display clock, so nothing
-        // else advances it: it is advanced here instead, once per playback sample.
+        // While the fullscreen player covers this sheet, or its window is hidden or occluded, no row
+        // runs on the display clock, so nothing else advances it: it is advanced here instead, once
+        // per playback sample.
         //
         // The clock has to keep moving for two reasons. `KaraokeFillModel.isLiveRow` reads its
         // position, so a sheet revealed over a stale clock would put the wrong rows on the clock
         // for a frame. And the reveal itself draws from the clock, so a sheet whose clock had been
         // left at the position it was covered on would slew to the right one — or snap to it — in
         // front of the reader, instead of already being there.
-        if self.isCovered {
+        if self.isHiddenFromViewer {
             self.clock.advance(to: Date())
         }
     }
@@ -613,7 +658,7 @@ struct SyncedLyricsDisplayView: View {
     /// One wake-up at a time, and none at all while paused or covered: the clock is not moving then,
     /// so there is no moment to wake at.
     private func armNextChange(using proxy: ScrollViewProxy) {
-        guard self.isPlaying, !self.isCovered, !self.changes.isEmpty else {
+        guard self.isPlaying, !self.isHiddenFromViewer, !self.changes.isEmpty else {
             self.armedChangeMs = nil
             self.wakeUp.cancel()
             return
@@ -733,11 +778,14 @@ enum KaraokeFrameBudget {
     /// it is not live, so an interval only exists for a row that draws — which is why they are
     /// answered together, by the same rule, for both lyric surfaces.
     ///
-    /// **A covered row never draws.** A sheet the fullscreen player is drawn over is out of sight
-    /// for as long as the player is up, so every one of its rows is settled and the panel behind the
-    /// player costs no frames at all. Nothing is lost: its clock is still advanced, from the playback
-    /// samples rather than from a display link (`SyncedLyricsDisplayView.receiveClockSample`), so the
-    /// sheet is already showing the right line when the reader comes back to it.
+    /// **An invisible row never draws.** A sheet the fullscreen player is drawn over, or one whose
+    /// window is hidden, minimized or covered by another window, is out of sight for as long as it
+    /// stays that way, so every one of its rows is settled and it costs no frames at all. Nothing is
+    /// lost: its clock is still advanced, from the playback samples rather than from a display link
+    /// (`SyncedLyricsDisplayView.receiveClockSample`), so the sheet is already showing the right line
+    /// when the reader comes back to it. The window half is tracked by `WindowVisibilityReader`;
+    /// callers that host the sheet offscreen (probes and window tests) state the visibility instead
+    /// through `statedWindowVisible`, because their windows are never on screen.
     ///
     /// It was previously given a tenth of the live rate, which is still a whole row redrawn ten
     /// times a second — a line being sung under an opaque cover, for nobody.
@@ -746,9 +794,10 @@ enum KaraokeFrameBudget {
         isCurrent: Bool,
         isCovered: Bool,
         reduceMotion: Bool,
-        isPlaying: Bool
+        isPlaying: Bool,
+        isWindowVisible: Bool = true
     ) -> KaraokeRowPlan {
-        guard isLive, !isCovered else { return .settled }
+        guard isLive, !isCovered, isWindowVisible else { return .settled }
         if reduceMotion { return KaraokeRowPlan(isLive: true, minimumInterval: Self.reducedMotion) }
         if !isPlaying { return KaraokeRowPlan(isLive: true, minimumInterval: Self.paused) }
         return KaraokeRowPlan(isLive: true, minimumInterval: isCurrent ? Self.live : Self.armed)
@@ -830,6 +879,113 @@ struct KaraokeTimeSource<Content: View>: View {
             return KaraokeFillModel.staticTimeMs(for: self.status, words: self.words, line: self.line)
         }
         return self.clock.advance(to: date)
+    }
+}
+
+// MARK: - WindowVisibilityReader
+
+/// Reports whether the window hosting this view is visible to the reader — shown, not minimized, not
+/// hidden with the app, and not covered by other windows — and reports it again whenever that
+/// changes.
+///
+/// The lyric sheet puts this behind itself so a sheet nobody can see draws no frames: a hidden or
+/// occluded window settles every row and pauses its timelines, the same as a sheet the fullscreen
+/// player covers (`KaraokeFrameBudget.plan`).
+@available(macOS 26.0, *)
+struct WindowVisibilityReader: NSViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> WindowVisibilityProbeView {
+        let view = WindowVisibilityProbeView()
+        view.onChange = self.onChange
+        return view
+    }
+
+    func updateNSView(_ view: WindowVisibilityProbeView, context: Context) {
+        view.onChange = self.onChange
+    }
+
+    @MainActor
+    final class WindowVisibilityProbeView: NSView {
+        var onChange: ((Bool) -> Void)?
+        private var lastReported: Bool?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            self.observeWindow()
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow !== self.window {
+                NotificationCenter.default.removeObserver(self)
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        private func observeWindow() {
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            guard let window = self.window else {
+                self.windowVisibilityMayHaveChanged()
+                return
+            }
+            let app = NSApplication.shared
+            center.addObserver(
+                self,
+                selector: #selector(self.windowVisibilityMayHaveChanged),
+                name: NSWindow.didChangeOcclusionStateNotification,
+                object: window
+            )
+            center.addObserver(
+                self,
+                selector: #selector(self.windowVisibilityMayHaveChanged),
+                name: NSWindow.didMiniaturizeNotification,
+                object: window
+            )
+            center.addObserver(
+                self,
+                selector: #selector(self.windowVisibilityMayHaveChanged),
+                name: NSWindow.didDeminiaturizeNotification,
+                object: window
+            )
+            center.addObserver(
+                self,
+                selector: #selector(self.windowVisibilityMayHaveChanged),
+                name: NSApplication.didHideNotification,
+                object: app
+            )
+            center.addObserver(
+                self,
+                selector: #selector(self.windowVisibilityMayHaveChanged),
+                name: NSApplication.didUnhideNotification,
+                object: app
+            )
+            self.windowVisibilityMayHaveChanged()
+        }
+
+        @objc private func windowVisibilityMayHaveChanged() {
+            // Deliver on the next main-actor turn, not inside the AppKit callback that may be part
+            // of a SwiftUI layout pass: the handler updates SwiftUI state.
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let visible = self.isWindowVisibleNow
+                guard visible != self.lastReported else { return }
+                self.lastReported = visible
+                self.onChange?(visible)
+            }
+        }
+
+        private var isWindowVisibleNow: Bool {
+            guard let window = self.window,
+                  window.isVisible,
+                  window.occlusionState.contains(.visible)
+            else {
+                return false
+            }
+            return !NSApplication.shared.isHidden
+        }
     }
 }
 
@@ -988,12 +1144,11 @@ struct SyncedPauseDotsLineView: View {
         // foreground treatment resolves a shape filled with `Color.primary` to a faint grey,
         // while text keeps the full label colour — which made the active dot look dimmer than
         // the active line. The glyph is scaled so its ink is the palette's dot size.
+        // The glyph's advance is narrower than its frame, so it never overflows and cannot be
+        // clipped by the sheet's leading edge in the Now Playing lyric page, which has no inset.
         Text("●")
-            .font(.system(size: self.palette.dotSize * 1.29))
+            .font(.system(size: self.palette.dotSize))
             .foregroundStyle(self.dotColor(for: dotStatus))
-            // Fixed size keeps the glyph's full advance; a view sized to the dot's ink width
-            // alone squeezes the text layout and clips its right edge.
-            .fixedSize()
             .frame(width: self.palette.dotSize, height: self.palette.dotSize)
             .opacity(self.dotOpacity(for: dotStatus))
             .offset(y: dotStatus == .active ? -self.palette.dotLift * self.dots.lift : 0)
