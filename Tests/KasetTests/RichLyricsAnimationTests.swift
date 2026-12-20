@@ -394,4 +394,112 @@ struct RichLyricsAnimationTests {
         #expect(abs(RichLyricsCurve.ease.value(at: 0.5) - 0.8024) < 0.005)
         #expect(RichLyricsCurve.easeInOut.value(at: 0.5) == 0.5)
     }
+
+    // MARK: Braccato
+
+    @Test("Braccato uses the demo's lift-only wobble, long-word-only glow and full letter wave")
+    func braccatoTimingConstants() {
+        let timing = RichLyricsTiming.braccato
+
+        #expect(timing.wobbleTravelEm == 0)
+        #expect(timing.wobbleScale == 1)
+        #expect(timing.wobbleLiftPeakEm == 0.005)
+        #expect(timing.wobbleLiftSettleEm == 0.028)
+        #expect(timing.wobbleLiftRestEm == 0.0375)
+        #expect(timing.letterWaveLiftEm == 0.05)
+        #expect(timing.letterWaveSettleEm == 0.02)
+        #expect(timing.longWordScale == 1.11)
+        #expect(timing.longWordThresholdMs == 1500)
+        #expect(timing.longWordThresholdIsStrict)
+        #expect(timing.glowShrinksRadius)
+        #expect(timing.glowOnlyOnLongWords)
+        #expect(timing.glowOpacity == 0.9)
+        #expect(timing.wobbleOverallCurve == .ease)
+        #expect(timing.wobblePeakCurve == .easeInOut)
+        // The swipe timing and the wave schedule are Braccato's own and match both styles.
+        #expect(timing.swipeLeadRatio == RichLyricsTiming.standard.swipeLeadRatio)
+        #expect(timing.swipeDurationRatio == RichLyricsTiming.standard.swipeDurationRatio)
+        #expect(timing.letterWaveDurationMs == RichLyricsTiming.standard.letterWaveDurationMs)
+        #expect(timing.letterWaveCrestOffset == RichLyricsTiming.standard.letterWaveCrestOffset)
+        // The wave amplitudes are the package defaults the demo loads, not softened.
+        #expect(timing.letterWaveLiftEm == RichLyricsTiming.standard.letterWaveLiftEm)
+        #expect(timing.letterWaveSettleEm == RichLyricsTiming.standard.letterWaveSettleEm)
+        #expect(timing.longWordScale == RichLyricsTiming.standard.longWordScale)
+    }
+
+    @Test("A Braccato word lifts without a pop and stays lifted after its wobble ends")
+    func braccatoWobbleLiftsWithoutPop() throws {
+        let word = Self.word(durationMs: 400, startMs: 1_000)
+        let timing = RichLyricsTiming.braccato
+        let overall = try #require(timing.wobbleOverallCurve)
+
+        // The real progress whose eased progress reaches a keyframe offset.
+        func time(whenWarpedReaches target: Double) -> Double {
+            var low = 0.0
+            var high = 1.0
+            for _ in 0 ..< 40 {
+                let middle = (low + high) / 2
+                if overall.value(at: middle) < target {
+                    low = middle
+                } else {
+                    high = middle
+                }
+            }
+            return 1_000 + (low + high) / 2 * timing.wobbleDurationMs
+        }
+
+        let peak = RichLyricsAnimation.wobble(
+            for: word,
+            at: time(whenWarpedReaches: timing.wobblePeakOffset),
+            timing: timing
+        )
+        #expect(abs(peak.liftEm - timing.wobbleLiftPeakEm) < 1e-3)
+        #expect(peak.travelEm == 0)
+        #expect(peak.scale == 1)
+
+        let settle = RichLyricsAnimation.wobble(
+            for: word,
+            at: time(whenWarpedReaches: timing.wobbleSettleOffset),
+            timing: timing
+        )
+        #expect(abs(settle.liftEm - timing.wobbleLiftSettleEm) < 1e-3)
+
+        // The last leg is linear: the settle keyframe carries no easing of its own, and the
+        // easing on the final keyframe is ignored by Web Animations.
+        let middle = RichLyricsAnimation.wobble(
+            for: word,
+            at: time(whenWarpedReaches: (timing.wobbleSettleOffset + 1) / 2),
+            timing: timing
+        )
+        #expect(abs(middle.liftEm - (timing.wobbleLiftSettleEm + timing.wobbleLiftRestEm) / 2) < 1e-3)
+
+        // Before the word starts it is at rest; after one second `fill: forwards` keeps it lifted.
+        #expect(RichLyricsAnimation.wobble(for: word, at: 1_000, timing: timing) == .identity)
+        let finished = RichLyricsAnimation.wobble(
+            for: word,
+            at: 1_000 + timing.wobbleDurationMs + 500,
+            timing: timing
+        )
+        #expect(abs(finished.liftEm - timing.wobbleLiftRestEm) < 1e-12)
+        #expect(finished.travelEm == 0)
+        #expect(finished.scale == 1)
+    }
+
+    @Test("Only a Braccato word held strictly past 1.5 s is long and can glow")
+    func braccatoLongWordIsStrict() {
+        let timing = RichLyricsTiming.braccato
+
+        #expect(!RichLyricsAnimation.isLongWord(Self.word(durationMs: 1500, startMs: 0), timing: timing))
+        #expect(RichLyricsAnimation.isLongWord(Self.word(durationMs: 1501, startMs: 0), timing: timing))
+
+        func crestScale(durationMs: Double) -> Double {
+            let word = Self.word(durationMs: durationMs, startMs: 0)
+            let wave = RichLyricsAnimation.letterWaves(for: word, letterCount: 1, timing: timing)[0]
+            let crestTime = wave.startMs + wave.durationMs * timing.letterWaveCrestOffset
+            return RichLyricsAnimation.letterFloat(of: wave, word: word, at: crestTime, timing: timing).scale
+        }
+
+        #expect(crestScale(durationMs: 1500) == 1, "a word exactly at 1.5 s must not swell")
+        #expect(crestScale(durationMs: 1501) > 1, "a word held past 1.5 s must swell")
+    }
 }

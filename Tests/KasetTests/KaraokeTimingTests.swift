@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import Kaset
 
@@ -1111,6 +1112,103 @@ struct KaraokeFragmentTests {
         // it: two characters plus the space against two characters.
         #expect(abs(fragments[0].durationMs - unit.durationMs * 0.6) < 0.001)
         #expect(abs(fragments[1].durationMs - unit.durationMs * 0.4) < 0.001)
+    }
+}
+
+// MARK: - BraccatoTimingTests
+
+/// Braccato's own word windows: its `150 ms` rich-sync offset, raw word durations, `115 ms`
+/// line-synced offset and `50 ms` staggered line-synced words. The scroll lead is still Kaset's.
+@Suite
+struct BraccatoTimingTests {
+    private static func wordTimedLine() -> SyncedLyricLine {
+        SyncedLyricLine(
+            timeInMs: 0,
+            duration: 1500,
+            text: "one two three",
+            words: [
+                TimedWord(timeInMs: 0, word: "one"),
+                TimedWord(timeInMs: 500, word: " two"),
+                TimedWord(timeInMs: 1000, word: " three"),
+            ]
+        )
+    }
+
+    @Test("Braccato word windows run 150 ms early and keep raw durations")
+    func wordWindowsKeepRawDurations() {
+        let words = KaraokeFillModel.words(for: Self.wordTimedLine(), timing: .braccato)
+
+        #expect(words.map(\.text) == ["one", "two", "three"])
+        #expect(words[0].fillStartMs == -150)
+        #expect(words[0].fillEndMs == 350)
+        #expect(words[0].durationMs == 500)
+        #expect(words[1].fillStartMs == 350)
+        #expect(words[1].fillEndMs == 850)
+        #expect(words[2].fillStartMs == 850)
+        #expect(words[2].fillEndMs == 1350)
+    }
+
+    @Test("Braccato holds a long gap at its raw length instead of capping it")
+    func longGapIsNotCapped() {
+        let line = SyncedLyricLine(
+            timeInMs: 0,
+            duration: 9000,
+            text: "wait now",
+            words: [TimedWord(timeInMs: 0, word: "wait"), TimedWord(timeInMs: 8000, word: " now")]
+        )
+        let words = KaraokeFillModel.words(for: line, timing: .braccato)
+
+        #expect(words[0].fillStartMs == -150)
+        #expect(words[0].fillEndMs == 7850)
+        #expect(words[0].durationMs == 8000)
+    }
+
+    @Test("Braccato line-synced lines run 115 ms early and stagger words by 50 ms")
+    func lineSyncedWordsStagger() {
+        let line = SyncedLyricLine(timeInMs: 1000, duration: 3000, text: "a bb ccc", words: nil)
+        let words = KaraokeFillModel.braccatoLineWords(for: line)
+
+        #expect(words.map(\.text) == ["a", "bb", "ccc"])
+        #expect(words.map(\.fillStartMs) == [885, 935, 985])
+
+        let lyrics = SyncedLyrics(lines: [line], source: "BraccatoTest")
+        let changes = KaraokeFillModel.lineChanges(in: lyrics, timing: .braccato)
+        #expect(changes[0].batonMs == 885)
+        // The scroll lead is Kaset's own and is unchanged: the sheet travels before the line starts.
+        #expect(KaraokeTiming.braccato.scrollLeadMs == KaraokeTiming.standard.scrollLeadMs)
+        #expect(changes[0].scrollStartMs == 885 - KaraokeTiming.standard.scrollLeadMs)
+    }
+
+    @Test("A Braccato line-synced layout draws its words, not the whole line as one")
+    func lineSyncedLayoutUsesWords() {
+        let line = SyncedLyricLine(timeInMs: 1000, duration: 3000, text: "a bb", words: nil)
+        let layout = KaraokeLineLayout(line: line, fontSize: 16, style: .braccato)
+
+        #expect(layout.isLineSynced)
+        #expect(layout.words.map(\.text) == ["a", "bb"])
+        #expect(layout.words.map(\.fillStartMs) == [885, 935])
+        // The other styles keep the line as one text layer.
+        #expect(KaraokeLineLayout(line: line, fontSize: 16).words.map(\.text) == ["a bb"])
+    }
+}
+
+// MARK: - LyricsSheetPaletteGlowTests
+
+/// The Now Playing sidebar has a light surface in light mode, where the text-coloured glow is
+/// black; it hides the glow there and keeps it in dark mode. The classic panel and fullscreen
+/// player keep the glow in both appearances.
+@Suite
+struct LyricsSheetPaletteGlowTests {
+    @Test("The Now Playing sidebar hides the glow only in light mode")
+    func sidebarHidesGlowInLightMode() {
+        #expect(LyricsSheetPalette.panel.showsKaraokeGlow(in: .light))
+        #expect(LyricsSheetPalette.panel.showsKaraokeGlow(in: .dark))
+        #expect(!LyricsSheetPalette.lyricsPage.showsKaraokeGlow(in: .light))
+        #expect(LyricsSheetPalette.lyricsPage.showsKaraokeGlow(in: .dark))
+        #expect(!LyricsSheetPalette.sidebarPreview.showsKaraokeGlow(in: .light))
+        #expect(LyricsSheetPalette.sidebarPreview.showsKaraokeGlow(in: .dark))
+        #expect(LyricsSheetPalette.fullscreen.showsKaraokeGlow(in: .light))
+        #expect(LyricsSheetPalette.fullscreen.showsKaraokeGlow(in: .dark))
     }
 }
 

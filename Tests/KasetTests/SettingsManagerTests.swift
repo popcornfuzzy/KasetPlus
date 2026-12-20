@@ -94,6 +94,11 @@ struct SettingsManagerTests {
         manager.lyricsAnimationStyle = .betterLyrics
         #expect(UserDefaults.standard.string(forKey: "settings.lyricsAnimationStyle") == "betterLyrics")
         #expect(manager.lyricsAnimationStyle == .betterLyrics)
+
+        manager.lyricsAnimationStyle = .braccato
+        #expect(UserDefaults.standard.string(forKey: "settings.lyricsAnimationStyle") == "braccato")
+        #expect(manager.lyricsAnimationStyle == .braccato)
+        #expect(manager.lyricsAnimationStyle.karaokeTiming == .braccato)
     }
 
     @Test("Word slide is off by default and is stored when switched on")

@@ -46,7 +46,13 @@ struct KaraokeLineLayout: Equatable {
     /// unit and never split into words we would have to invent timings for.
     let isLineSynced: Bool
 
-    init(line: SyncedLyricLine, fontSize: CGFloat, weight: Font.Weight = .bold) {
+    init(
+        line: SyncedLyricLine,
+        fontSize: CGFloat,
+        weight: Font.Weight = .bold,
+        style: LyricsAnimationStyle = .betterLyrics
+    ) {
+        let timing = style.karaokeTiming
         let font = NSFont.systemFont(ofSize: fontSize, weight: Self.nsWeight(for: weight))
         let attributes: [NSAttributedString.Key: Any] = [.font: font]
         func width(of text: String) -> CGFloat {
@@ -85,9 +91,11 @@ struct KaraokeLineLayout: Equatable {
         // unit is an atom: each unit is split into the words it carries, so a phrase — or a whole
         // line — timed as one unit can wrap instead of running out of the panel.
         let isLineSynced = (line.words ?? []).isEmpty
-        let units = KaraokeFillModel.words(for: line)
+        let units = KaraokeFillModel.words(for: line, timing: timing)
         let words = isLineSynced
-            ? units
+            ? (style == .braccato
+                ? KaraokeFillModel.braccatoLineWords(for: line, timing: timing)
+                : units)
             : units.flatMap { unit in
                 KaraokeFillModel.fragments(
                     of: unit,
@@ -161,6 +169,7 @@ final class KaraokeLayoutCache {
         let lineID: UUID
         let fontSize: CGFloat
         let isBacking: Bool
+        let style: LyricsAnimationStyle
     }
 
     private var layouts: [Key: KaraokeLineLayout] = [:]
@@ -174,9 +183,13 @@ final class KaraokeLayoutCache {
     /// measurement this cache exists to keep off the clock.
     private(set) var measurementCount = 0
 
-    func layout(for line: SyncedLyricLine, fontSize: CGFloat) -> KaraokeLineLayout {
-        self.layout(for: line, fontSize: fontSize, isBacking: false) {
-            KaraokeLineLayout(line: line, fontSize: fontSize)
+    func layout(
+        for line: SyncedLyricLine,
+        fontSize: CGFloat,
+        style: LyricsAnimationStyle = .betterLyrics
+    ) -> KaraokeLineLayout {
+        self.layout(for: line, fontSize: fontSize, isBacking: false, style: style) {
+            KaraokeLineLayout(line: line, fontSize: fontSize, style: style)
         }
     }
 
@@ -184,10 +197,14 @@ final class KaraokeLayoutCache {
     /// `backingVocalLine` builds for it — the same machinery the lead uses, fed either the
     /// backing words' own timings or the phrase as one line-synced text. Cached apart from the
     /// lead (`Key.isBacking`), so a row that draws both looks both up once and never again.
-    func backgroundLayout(for line: SyncedLyricLine, fontSize: CGFloat) -> KaraokeLineLayout? {
+    func backgroundLayout(
+        for line: SyncedLyricLine,
+        fontSize: CGFloat,
+        style: LyricsAnimationStyle = .betterLyrics
+    ) -> KaraokeLineLayout? {
         guard line.hasBackingVocal else { return nil }
-        return self.layout(for: line, fontSize: fontSize, isBacking: true) {
-            KaraokeLineLayout(line: line.backingVocalLine, fontSize: fontSize)
+        return self.layout(for: line, fontSize: fontSize, isBacking: true, style: style) {
+            KaraokeLineLayout(line: line.backingVocalLine, fontSize: fontSize, style: style)
         }
     }
 
@@ -195,9 +212,10 @@ final class KaraokeLayoutCache {
         for line: SyncedLyricLine,
         fontSize: CGFloat,
         isBacking: Bool,
+        style: LyricsAnimationStyle,
         build: () -> KaraokeLineLayout
     ) -> KaraokeLineLayout {
-        let key = Key(lineID: line.id, fontSize: fontSize, isBacking: isBacking)
+        let key = Key(lineID: line.id, fontSize: fontSize, isBacking: isBacking, style: style)
         // Bound the cache: a lyric sheet is a few hundred lines at most, and the words and
         // widths a layout holds are tiny, but a session plays many tracks.
         if self.layouts.count > 512 { self.layouts.removeAll(keepingCapacity: true) }
@@ -234,9 +252,11 @@ struct KaraokeLyricsLineView: View {
     /// Strength of the decorative parts: the leading glow and the lift on the word
     /// being sung. `0` renders a plain wipe, which is what Reduce Motion uses.
     var emphasis: Double = 1.0
+    /// Whether to draw the glow (off for the Now Playing sidebar in light mode).
+    var showsGlow: Bool = true
     var lineSpacing: CGFloat = 2
-    /// Which word animation the line is drawn with (`LyricsAnimationStyle`). Both are driven by the
-    /// same word windows; only their envelopes and their layers differ.
+    /// Which word animation the line is drawn with (`LyricsAnimationStyle`). The style chooses both
+    /// the envelopes and the word windows its layout was measured with.
     var style: LyricsAnimationStyle = .standard
     /// Whether this line is no longer the one being sung, and is being drawn at its settled frame.
     ///
@@ -282,7 +302,42 @@ struct KaraokeLyricsLineView: View {
     /// Line-synced lyrics, sung as a line: the line appears at its own start and then
     /// stays fully lit for the whole time it is being sung, with no invented word
     /// boundaries and no gradual brightening across the line.
+    @ViewBuilder
     private var lineSyncedText: some View {
+        if self.style == .braccato {
+            self.braccatoLineSyncedText
+        } else {
+            self.classicLineSyncedText
+        }
+    }
+
+    /// Braccato splits a line-synced line into its words and fades each one in on its own start,
+    /// so the line arrives word by word rather than in one piece.
+    private var braccatoLineSyncedText: some View {
+        KaraokeWordFlowLayout(
+            widths: self.layout.textWidths,
+            gaps: self.layout.gaps,
+            lineHeight: self.layout.lineHeight,
+            lineSpacing: self.lineSpacing,
+            isRightToLeft: self.layoutDirection == .rightToLeft,
+            isTrailingAligned: self.isTrailingAligned
+        ) {
+            ForEach(self.layout.words.indices, id: \.self) { index in
+                BraccatoLineSyncedWordView(
+                    word: self.layout.words[index],
+                    displayTimeMs: self.displayTimeMs,
+                    fontSize: self.layout.fontSize,
+                    color: self.color,
+                    dimOpacity: self.dimOpacity,
+                    isSettled: self.isSettled
+                )
+            }
+        }
+        .font(.system(size: self.layout.fontSize, weight: self.layout.weight))
+        .frame(maxWidth: .infinity, alignment: self.isTrailingAligned ? .trailing : .leading)
+    }
+
+    private var classicLineSyncedText: some View {
         let word = self.layout.words.first
         let appear = word.map { self.style == .betterLyrics
             ? RichLyricsAnimation.lineFadeIn(for: $0, at: self.displayTimeMs, timing: self.richTiming)
@@ -299,7 +354,7 @@ struct KaraokeLyricsLineView: View {
                     .foregroundStyle(self.color)
                     .opacity(appear)
 
-                if self.emphasis > 0, halo > 0 {
+                if self.showsGlow, self.emphasis > 0, halo > 0 {
                     lit
                         .blur(radius: self.layout.fontSize * 0.16)
                         .opacity(0.5 * self.emphasis * halo)
@@ -342,11 +397,17 @@ struct KaraokeLyricsLineView: View {
 
 @available(macOS 26.0, *)
 private extension KaraokeLyricsLineView {
+    /// The timing the word view draws with: Braccato's own timing for its style, the Better
+    /// Lyrics timing (with the Word Slide setting applied) otherwise.
+    private var wordTiming: RichLyricsTiming {
+        self.style == .braccato ? .braccato : self.richTiming
+    }
+
     /// One word, drawn by whichever animation the line was given.
     @ViewBuilder
     func word(at index: Int) -> some View {
         switch self.style {
-        case .betterLyrics:
+        case .betterLyrics, .braccato:
             RichLyricsWordView(
                 word: self.layout.words[index],
                 characters: self.layout.characters[index],
@@ -359,15 +420,16 @@ private extension KaraokeLyricsLineView {
                     for: self.layout.words[index],
                     waves: self.layout.letterWaves[index],
                     at: self.displayTimeMs,
-                    timing: self.richTiming
+                    timing: self.wordTiming
                 ),
                 color: self.color,
                 dimOpacity: self.dimOpacity,
                 fontSize: self.layout.fontSize,
+                showsGlow: self.showsGlow,
                 emphasis: self.emphasis,
                 waves: self.layout.letterWaves[index],
                 isSettled: self.isSettled,
-                timing: self.richTiming
+                timing: self.wordTiming
             )
         case .appleMusic:
             KaraokeWordView(
@@ -379,9 +441,73 @@ private extension KaraokeLyricsLineView {
                 color: self.color,
                 dimOpacity: self.dimOpacity,
                 fontSize: self.layout.fontSize,
-                emphasis: self.emphasis
+                emphasis: self.emphasis,
+                showsGlow: self.showsGlow
             )
         }
+    }
+}
+
+// MARK: - BraccatoLineSyncedWordView
+
+/// One word of a line-synced line in the Braccato style, as the Braccato demo draws it: the word
+/// fades in over `0.33 s` `ease` on its own staggered start, lifts with the demo's `translateY`
+/// wobble and the default `0.9 s` letter wave, and has no bloom. A line-synced word has zero
+/// duration, so every letter of its wave shares one phase and the whole word can float as one
+/// text layer; the demo hides the bloom on every word that is not a long word.
+@available(macOS 26.0, *)
+struct BraccatoLineSyncedWordView: View {
+    let word: KaraokeWord
+    let displayTimeMs: Double
+    let fontSize: CGFloat
+    var color: Color = .primary
+    var dimOpacity: Double = 0.32
+    var isSettled: Bool = false
+    var timing: RichLyricsTiming = .braccato
+
+    var body: some View {
+        let appear = self.isSettled
+            ? 1
+            : RichLyricsAnimation.lineFadeIn(for: self.word, at: self.displayTimeMs, timing: self.timing)
+
+        ZStack(alignment: .leading) {
+            if appear < 1 {
+                Text(self.word.text)
+                    .foregroundStyle(self.color.opacity(self.dimOpacity))
+            }
+            if appear > 0 {
+                Text(self.word.text)
+                    .foregroundStyle(self.color)
+                    .opacity(appear)
+            }
+        }
+        .fixedSize()
+        .offset(y: -self.fontSize * CGFloat(self.liftEm))
+    }
+
+    /// Upward lift of the whole word, as a share of the font size: the demo's wobble plus the
+    /// letter wave.
+    private var liftEm: Double {
+        guard !self.isSettled else { return 0 }
+        let wobble = RichLyricsAnimation.wobble(for: self.word, at: self.displayTimeMs, timing: self.timing)
+        return wobble.liftEm + self.waveLiftEm
+    }
+
+    /// The `0.9 s` letter wave at the word's own clock: rises to `0.05em` at 40% and settles at
+    /// `0.02em`, where it stays while the line is being sung.
+    private var waveLiftEm: Double {
+        let elapsed = self.displayTimeMs - self.word.fillStartMs
+        guard elapsed > 0 else { return 0 }
+        let duration = max(1, self.timing.letterWaveDurationMs)
+        if elapsed >= duration { return self.timing.letterWaveSettleEm }
+        let progress = elapsed / duration
+        let crest = self.timing.letterWaveCrestOffset
+        if progress < crest {
+            return self.timing.letterWaveLiftEm * RichLyricsCurve.easeInOut.value(at: progress / crest)
+        }
+        let fall = RichLyricsCurve.easeOut.value(at: (progress - crest) / (1 - crest))
+        return self.timing.letterWaveLiftEm
+            + (self.timing.letterWaveSettleEm - self.timing.letterWaveLiftEm) * fall
     }
 }
 
@@ -430,6 +556,8 @@ struct KaraokeWordView: View {
     /// Strength of the decorative parts: the leading halo and the lift on the crest being
     /// sung. `0` renders a plain wipe, which is what Reduce Motion uses.
     var emphasis: Double = 1.0
+    /// Whether to draw the halo (off for the Now Playing sidebar in light mode).
+    var showsGlow: Bool = true
     /// How long the crest carrying the emphasis is given to rise and settle, in milliseconds: the
     /// shortest run of characters whose own fill lasts this long. See
     /// `KaraokeTiming.minimumCrestMs` for why a crest is measured in time rather than in characters.
@@ -475,7 +603,7 @@ struct KaraokeWordView: View {
 
     var body: some View {
         let fill = self.word.fill(at: self.displayTimeMs)
-        let glow = self.emphasis > 0 ? self.word.glowStrength(at: self.displayTimeMs) : 0
+        let glow = self.showsGlow && self.emphasis > 0 ? self.word.glowStrength(at: self.displayTimeMs) : 0
         let lift = self.lift
 
         ZStack(alignment: .leading) {

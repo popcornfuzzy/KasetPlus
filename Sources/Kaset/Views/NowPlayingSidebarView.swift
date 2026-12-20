@@ -1010,6 +1010,7 @@ struct NowPlayingSidebarView: View {
                     // rather than a line being sung at full rate where nobody can see it.
                     isCovered: isFullscreenPresented,
                     allowsScrolling: false,
+                    palette: .sidebarPreview,
                     onSeek: { _ in self.expand(to: .lyrics) }
                 )
             }
