@@ -991,6 +991,9 @@ struct SyncedPauseDotsLineView: View {
         Text("●")
             .font(.system(size: self.palette.dotSize * 1.29))
             .foregroundStyle(self.dotColor(for: dotStatus))
+            // Fixed size keeps the glyph's full advance; a view sized to the dot's ink width
+            // alone squeezes the text layout and clips its right edge.
+            .fixedSize()
             .frame(width: self.palette.dotSize, height: self.palette.dotSize)
             .opacity(self.dotOpacity(for: dotStatus))
             .offset(y: dotStatus == .active ? -self.palette.dotLift * self.dots.lift : 0)
