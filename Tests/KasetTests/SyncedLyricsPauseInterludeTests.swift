@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Kaset
 
@@ -82,6 +83,25 @@ struct SyncedLyricsPauseInterludeTests {
         // The row is still a pause by its own shape, whatever the row above is doing.
         #expect(lyrics.isPauseLine(at: 1))
         #expect(lyrics.isPauseLine(at: 0) == false)
+    }
+
+    @available(macOS 26.0, *)
+    @Test("the active dot matches the active line's colour and keeps full opacity under focus falloff")
+    @MainActor
+    func activeDotMatchesActiveLine() {
+        let emphasis = LyricLineEmphasis.values(distance: -1)
+        #expect(emphasis.opacity < 1)
+        let view = SyncedPauseDotsLineView(
+            dots: SyncedLyrics.PauseDots(statuses: [.active, .sung, .notSung], lift: 0),
+            status: .current,
+            lineEmphasis: emphasis,
+            onTap: {}
+        )
+
+        #expect(view.dotColor(for: .active) == LyricsSheetPalette.panel.leadColor)
+        #expect(view.dotOpacity(for: .active) == 1.0)
+        #expect(view.dotOpacity(for: .sung) == 0.65 * emphasis.opacity)
+        #expect(view.dotOpacity(for: .notSung) == 0.28 * emphasis.opacity)
     }
 
     private func makeLyricsWithPause(duration: Int) -> SyncedLyrics {

@@ -80,8 +80,9 @@ struct LyricsSheetPalette: Equatable {
     /// The app's own sheet: the panel.
     static let panel = LyricsSheetPalette()
 
-    /// The Now Playing column's lyric preview: the panel's look with no glow in light mode.
-    static let sidebarPreview = LyricsSheetPalette(hidesGlowInLightMode: true)
+    /// The Now Playing column's lyric preview: the panel's look with no glow in light mode, and a
+    /// slightly larger line (18pt) so the three-line card reads at a glance.
+    static let sidebarPreview = LyricsSheetPalette(lineFontSize: 18, hidesGlowInLightMode: true)
 
     /// The Now Playing column's lyric page: the panel's look, with no inset of its own and no glow
     /// in light mode. The page insets the sheet itself (`NowPlayingSidebarLayout.lyricsPagePadding`),
@@ -965,7 +966,6 @@ struct SyncedPauseDotsLineView: View {
         }
         .frame(maxWidth: .infinity, alignment: self.isTrailingAligned ? .trailing : .leading)
         .padding(.vertical, self.palette.dotsVerticalPadding)
-        .opacity(self.lineEmphasis.opacity)
         .scaleEffect(
             self.lineEmphasis.scale,
             anchor: self.isTrailingAligned ? .trailing : .leading
@@ -984,8 +984,13 @@ struct SyncedPauseDotsLineView: View {
         // The bounce is a value off the row's own display clock, not a timeline of its
         // own: the row is already redrawing per frame while it is the one being sung, and
         // two clocks on one row are two chances to disagree about when that is.
-        Circle()
-            .fill(self.palette.dotColor)
+        // A text glyph, not a `Circle().fill`: inside the Now Playing sidebar's glass the
+        // foreground treatment resolves a shape filled with `Color.primary` to a faint grey,
+        // while text keeps the full label colour — which made the active dot look dimmer than
+        // the active line. The glyph is scaled so its ink is the palette's dot size.
+        Text("●")
+            .font(.system(size: self.palette.dotSize * 1.29))
+            .foregroundStyle(self.dotColor(for: dotStatus))
             .frame(width: self.palette.dotSize, height: self.palette.dotSize)
             .opacity(self.dotOpacity(for: dotStatus))
             .offset(y: dotStatus == .active ? -self.palette.dotLift * self.dots.lift : 0)
@@ -996,14 +1001,20 @@ struct SyncedPauseDotsLineView: View {
         return self.dots.statuses[index]
     }
 
-    private func dotOpacity(for status: SyncedLyrics.PauseDotStatus) -> Double {
+    /// The active dot matches the active line: the line's own colour at full opacity, never
+    /// dimmed by the row's focus falloff. The other dots follow the row's emphasis.
+    func dotColor(for status: SyncedLyrics.PauseDotStatus) -> Color {
+        status == .active ? self.palette.leadColor : self.palette.dotColor
+    }
+
+    func dotOpacity(for status: SyncedLyrics.PauseDotStatus) -> Double {
         switch status {
         case .notSung:
-            0.28
+            0.28 * self.lineEmphasis.opacity
         case .active:
             1.0
         case .sung:
-            0.65
+            0.65 * self.lineEmphasis.opacity
         }
     }
 }
@@ -1214,5 +1225,4 @@ struct SyncedLineView: View, @MainActor Equatable {
             }
         }
     }
-
 }

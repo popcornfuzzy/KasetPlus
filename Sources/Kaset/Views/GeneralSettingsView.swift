@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Settings view for general app preferences.
@@ -18,6 +19,13 @@ struct GeneralSettingsView: View {
             // MARK: - General Section
 
             Section {
+                Picker("Appearance", selection: self.$settings.appearance) {
+                    ForEach(SettingsManager.AppAppearance.allCases) { appearance in
+                        Text(appearance.displayName).tag(appearance)
+                    }
+                }
+                .help("Use the system appearance, or force light or dark mode")
+
                 // Account status
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -154,6 +162,9 @@ struct GeneralSettingsView: View {
         }
         .onChange(of: self.settings.safeAdBlockingEnabled) { _, enabled in
             SingletonPlayerWebView.shared.setSafeAdBlockingEnabled(enabled)
+        }
+        .onChange(of: self.settings.appearance) { _, appearance in
+            NSApp.appearance = appearance.nsAppearance
         }
     }
 

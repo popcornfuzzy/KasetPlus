@@ -38,6 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Set up notification center delegate to show notifications in foreground
         UNUserNotificationCenter.current().delegate = self
 
+        // Apply the reader's appearance choice before the window is built.
+        NSApp.appearance = SettingsManager.shared.appearance.nsAppearance
+
         // The main window is the app's, so it is created here rather than by a SwiftUI scene.
         self.installMainWindow()
         self.installPlaybackKeyMonitor()

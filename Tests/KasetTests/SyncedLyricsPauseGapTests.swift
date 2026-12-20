@@ -34,6 +34,45 @@ struct SyncedLyricsPauseGapTests {
         #expect(filled.isPauseLine(at: 1))
     }
 
+    @Test("An instrumental intro before the first line becomes a pause row")
+    func introBecomesPauseRow() {
+        let lyrics = self.sheet([(3_000, 1_000, "First")])
+
+        let filled = lyrics.withPauseInterludes()
+
+        #expect(filled.lines.count == 2)
+        let pause = filled.lines[0]
+        #expect(SyncedLyrics.isSilent(pause))
+        #expect(pause.timeInMs == 0)
+        #expect(pause.duration == 3_000)
+        #expect(filled.isPauseLine(at: 0))
+
+        // The dots are the row being sung before the first line starts.
+        #expect(KaraokeFillModel.highlightIndex(in: filled, at: 0) == 0)
+        #expect(KaraokeFillModel.highlightIndex(in: filled, at: 1_500) == 0)
+        #expect(KaraokeFillModel.highlightIndex(in: filled, at: 3_000) == 1)
+        #expect(filled.pauseInterlude(forLineAt: 0)?.startTimeMs == 0)
+        #expect(filled.pauseInterlude(forLineAt: 0)?.endTimeMs == 3_000)
+        #expect(filled.pauseDotStatuses(forLineAt: 0, at: 500) == [.active, .notSung, .notSung])
+        #expect(filled.pauseDotStatuses(forLineAt: 0, at: 1_000) == [.sung, .active, .notSung])
+    }
+
+    @Test("A short intro or an explicit opening pause is left alone")
+    func shortIntroAndExplicitOpeningPause() {
+        let short = self.sheet([(500, 1_000, "First")])
+        #expect(short.withPauseInterludes().lines.count == 1)
+
+        let explicit = SyncedLyrics(
+            lines: [
+                SyncedLyricLine(timeInMs: 0, duration: 3_000, text: "", words: nil),
+                SyncedLyricLine(timeInMs: 3_000, duration: 1_000, text: "First", words: nil),
+            ],
+            source: "UnitTest"
+        ).withPauseInterludes()
+        #expect(explicit.lines.count == 2)
+        #expect(explicit.isPauseLine(at: 0))
+    }
+
     @Test("A gap too short to hold the dots is left alone")
     func shortGapIsLeftAlone() {
         let lyrics = self.sheet([(0, 1_000, "First"), (1_400, 1_000, "Second")])
@@ -230,16 +269,21 @@ struct SyncedLyricsPauseGapTests {
         let parsed = try #require(TTMLParser.parse(Self.wordSyncedTTML, source: "Unison"))
         let filled = parsed.withPauseInterludes()
 
-        #expect(filled.lines.count == 4)
-        let pause = filled.lines[2]
+        #expect(filled.lines.count == 5)
+        // The 3.574 s instrumental intro becomes a leading pause row.
+        #expect(SyncedLyrics.isSilent(filled.lines[0]))
+        #expect(filled.lines[0].timeInMs == 0)
+        #expect(filled.lines[0].duration == 3_574)
+        #expect(filled.isPauseLine(at: 0))
+        let pause = filled.lines[3]
         #expect(SyncedLyrics.isSilent(pause))
         #expect(pause.timeInMs == 12_473)
         #expect(pause.duration == 1_527)
-        #expect(filled.isPauseLine(at: 2))
+        #expect(filled.isPauseLine(at: 3))
         // The lines around it are untouched, so the karaoke wipe loses nothing.
-        #expect(filled.lines[1] == parsed.lines[1])
-        #expect(filled.lines[3] == parsed.lines[2])
-        #expect(filled.lines[3].words?.isEmpty == false)
+        #expect(filled.lines[2] == parsed.lines[1])
+        #expect(filled.lines[4] == parsed.lines[2])
+        #expect(filled.lines[4].words?.isEmpty == false)
     }
 
     // MARK: - A backing vocal that outlasts its own line
@@ -269,18 +313,21 @@ struct SyncedLyricsPauseGapTests {
         // The display's own two passes, in its own order (`SyncedLyricsService.forDisplay`).
         let filled = parsed.convertingParenthesizedBackingVocals().withPauseInterludes()
 
-        #expect(filled.lines.count == 3)
-        let sung = filled.lines[0]
+        #expect(filled.lines.count == 4)
+        // The intro before the first line is its own leading pause row.
+        #expect(SyncedLyrics.isSilent(filled.lines[0]))
+        #expect(filled.lines[0].duration == 100_934)
+        let sung = filled.lines[1]
         #expect(sung.text == "I'm sick, I'm sick")
         #expect(sung.backgroundText == "High, the way that you're stuck in my head")
 
         // The rows are untouched by any of this: the pause still covers the whole gap, so the
         // scroll, the row statuses and the indices the display works with are all as they were.
-        let pause = filled.lines[1]
+        let pause = filled.lines[2]
         #expect(SyncedLyrics.isSilent(pause))
         #expect(pause.timeInMs == 102_718)
         #expect(pause.duration == 3_035)
-        #expect(filled.isPauseLine(at: 1))
+        #expect(filled.isPauseLine(at: 2))
 
         // The backing phrase's last word lands at 105029: 2311 ms after the line's declared end.
         #expect(KaraokeFillModel.settleBoundaryMs(for: sung) == 105_029)
@@ -289,27 +336,27 @@ struct SyncedLyricsPauseGapTests {
         // on the dots underneath it while the phrase is still filling.
         for timeMs in stride(from: 102_718, to: 105_029, by: 100) {
             let index = KaraokeFillModel.highlightIndex(in: filled, at: timeMs)
-            #expect(index == 0, "at \(timeMs) ms the highlight was on row \(index ?? -1)")
+            #expect(index == 1, "at \(timeMs) ms the highlight was on row \(index ?? -1)")
         }
-        #expect(KaraokeFillModel.highlightIndex(in: filled, at: 105_028) == 0)
+        #expect(KaraokeFillModel.highlightIndex(in: filled, at: 105_028) == 1)
 
         // And it moves onto the pause when the phrase has landed, staying there until the next
         // line's own first word opens — one attack lead before that line's timestamp, which is
         // when its fill starts moving.
-        #expect(KaraokeFillModel.highlightIndex(in: filled, at: 105_029) == 1)
-        let nextContent = KaraokeFillModel.contentStartMs(for: filled.lines[2])
+        #expect(KaraokeFillModel.highlightIndex(in: filled, at: 105_029) == 2)
+        let nextContent = KaraokeFillModel.contentStartMs(for: filled.lines[3])
         #expect(nextContent == 105_753 - KaraokeTiming.standard.attackLeadMs)
-        #expect(KaraokeFillModel.highlightIndex(in: filled, at: Int(nextContent) - 1) == 1)
-        #expect(KaraokeFillModel.highlightIndex(in: filled, at: Int(nextContent)) == 2)
-        #expect(KaraokeFillModel.highlightIndex(in: filled, at: 105_753) == 2)
+        #expect(KaraokeFillModel.highlightIndex(in: filled, at: Int(nextContent) - 1) == 2)
+        #expect(KaraokeFillModel.highlightIndex(in: filled, at: Int(nextContent)) == 3)
+        #expect(KaraokeFillModel.highlightIndex(in: filled, at: 105_753) == 3)
 
         // The dots agree about when the pause began — they rest through the phrase and start with
         // the frame it lands on — so nothing on the row contradicts the line still being sung.
-        #expect(filled.pauseInterlude(forLineAt: 1)?.startTimeMs == 105_029)
-        #expect(filled.pauseDots(forLineAt: 1, at: 102_718).statuses == [.notSung, .notSung, .notSung])
-        #expect(filled.pauseDots(forLineAt: 1, at: 105_028).statuses == [.notSung, .notSung, .notSung])
-        #expect(filled.pauseDots(forLineAt: 1, at: 105_029).statuses == [.active, .notSung, .notSung])
-        #expect(filled.pauseDots(forLineAt: 1, at: 105_753).statuses == [.sung, .sung, .sung])
+        #expect(filled.pauseInterlude(forLineAt: 2)?.startTimeMs == 105_029)
+        #expect(filled.pauseDots(forLineAt: 2, at: 102_718).statuses == [.notSung, .notSung, .notSung])
+        #expect(filled.pauseDots(forLineAt: 2, at: 105_028).statuses == [.notSung, .notSung, .notSung])
+        #expect(filled.pauseDots(forLineAt: 2, at: 105_029).statuses == [.active, .notSung, .notSung])
+        #expect(filled.pauseDots(forLineAt: 2, at: 105_753).statuses == [.sung, .sung, .sung])
     }
 
     // MARK: - The frame budget, which is what the sheet costs to draw

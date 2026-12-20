@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 
@@ -38,6 +39,37 @@ final class SettingsManager {
         static let nowPlayingSidebarEnabled = "settings.nowPlayingSidebarEnabled"
         static let nowPlayingSidebarWidth = "settings.nowPlayingSidebarWidth"
         static let preferAudioVersionsEnabled = "settings.preferAudioVersionsEnabled"
+        static let appearance = "settings.appearance"
+    }
+
+    // MARK: - Appearance
+
+    /// The app's light/dark appearance, or the system's own setting.
+    enum AppAppearance: String, CaseIterable, Identifiable, Sendable {
+        case system
+        case light
+        case dark
+
+        var id: String {
+            rawValue
+        }
+
+        var displayName: String {
+            switch self {
+            case .system: String(localized: "Automatic")
+            case .light: String(localized: "Light")
+            case .dark: String(localized: "Dark")
+            }
+        }
+
+        /// `nil` follows the system appearance.
+        var nsAppearance: NSAppearance? {
+            switch self {
+            case .system: nil
+            case .light: NSAppearance(named: .aqua)
+            case .dark: NSAppearance(named: .darkAqua)
+            }
+        }
     }
 
     // MARK: - Launch Page Options
@@ -409,6 +441,13 @@ final class SettingsManager {
         }
     }
 
+    /// Whether the app follows the system appearance or forces light or dark.
+    var appearance: AppAppearance {
+        didSet {
+            self.defaults.set(self.appearance.rawValue, forKey: Keys.appearance)
+        }
+    }
+
     // MARK: - Initialization
 
     /// - Parameter defaults: the store to read and write. The app's own by default; the keys are the
@@ -463,6 +502,8 @@ final class SettingsManager {
 
         self.nowPlayingSidebarWidth = self.defaults.object(forKey: Keys.nowPlayingSidebarWidth) as? Double ?? 380
         self.preferAudioVersionsEnabled = self.defaults.object(forKey: Keys.preferAudioVersionsEnabled) as? Bool ?? true
+        self.appearance = self.defaults.string(forKey: Keys.appearance)
+            .flatMap(AppAppearance.init(rawValue:)) ?? .system
 
         if let rawValue = self.defaults.string(forKey: Keys.mediaControlStyle),
            let style = MediaControlStyle(rawValue: rawValue)

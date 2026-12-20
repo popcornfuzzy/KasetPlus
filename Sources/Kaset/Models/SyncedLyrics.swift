@@ -390,7 +390,7 @@ struct SyncedLyrics: Equatable, Codable, Sendable {
     }
 
     /// The sheet with a pause row inserted for every interlude the provider left implicit
-    /// as a gap in the timeline.
+    /// as a gap in the timeline, and one for an instrumental intro before the first line.
     ///
     /// Providers say "nothing is sung here" in one of two ways, and only the first gives
     /// the renderer a row to hang the dots on:
@@ -418,10 +418,22 @@ struct SyncedLyrics: Equatable, Codable, Sendable {
     /// per frame: the rows are part of the sheet afterwards, so every index the display
     /// uses — the highlight, the scroll target, the row statuses — counts them.
     func withPauseInterludes(minimumGapMs: Int = Self.defaultPauseGapThresholdMs) -> SyncedLyrics {
-        guard self.lines.count > 1 else { return self }
+        guard let first = self.lines.first else { return self }
 
         var filled: [SyncedLyricLine] = []
-        filled.reserveCapacity(self.lines.count)
+        filled.reserveCapacity(self.lines.count + 1)
+
+        // An instrumental intro is a gap before the first line: the dots start at zero and
+        // last until the first line begins. A silent first line is already the pause row.
+        if !Self.isSilent(first), first.timeInMs >= minimumGapMs {
+            filled.append(SyncedLyricLine(
+                timeInMs: 0,
+                duration: first.timeInMs,
+                text: "",
+                words: nil,
+                backgroundWords: nil
+            ))
+        }
 
         for (index, line) in self.lines.enumerated() {
             filled.append(line)
