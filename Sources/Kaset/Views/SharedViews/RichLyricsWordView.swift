@@ -128,37 +128,57 @@ struct RichLyricsWordView: View {
     }
 
     /// One letter, with its own slice of the highlight and its own place in the wave.
+    ///
+    /// The letter is cut out of the word's own text layer with a mask, never drawn as a separate
+    /// `Text` of its own: a text layer's origin snaps to a whole pixel, so a per-letter layer steps
+    /// sideways and vertically as it floats, and it sits a pixel away from the word layer it is
+    /// swapped with when the letters collapse onto one layer. Masking the word layer leaves every
+    /// glyph where the word draws it on every frame, and only the mask and the translation move.
     private func letter(at index: Int, band: RichLyricsBand, float: RichLyricsLetterFloat) -> some View {
         let cell = self.cell(at: index)
         let fill = self.fill(of: cell, in: band)
-        let alignment: Alignment = self.isRightToLeft ? .trailing : .leading
-        let glyph = Text(self.characters[index].text).fixedSize()
 
         return Group {
             switch fill {
             case .unlit:
-                glyph
-                    .foregroundStyle(self.color.opacity(self.dimOpacity))
+                self.text(isSung: false)
+                    .mask(alignment: .leading) { self.cellMask(cell) }
             case .lit:
                 // A lit letter is one opaque layer: keeping the dim base underneath it would only
                 // add a layer to every sung letter of every frame, and a line mostly shows those.
-                glyph
-                    .foregroundStyle(self.color)
-            case let .partial(from, to):
-                ZStack(alignment: alignment) {
-                    glyph
-                        .foregroundStyle(self.color.opacity(self.dimOpacity))
-                    glyph
-                        .foregroundStyle(self.color)
-                        .frame(width: cell.width, alignment: alignment)
-                        .mask(alignment: alignment) { self.cellMask(from: from, to: to) }
+                self.text(isSung: true)
+                    .mask(alignment: .leading) { self.cellMask(cell) }
+            case .partial:
+                ZStack(alignment: .leading) {
+                    self.text(isSung: false)
+                        .mask(alignment: .leading) { self.cellMask(cell) }
+                    self.text(isSung: true)
+                        .mask(alignment: .leading) { self.mask(band) }
+                        .mask(alignment: .leading) { self.cellMask(cell) }
                 }
             }
         }
-        .frame(width: cell.width, alignment: alignment)
-        .scaleEffect(CGFloat(float.scale), anchor: .center)
+        .scaleEffect(CGFloat(float.scale), anchor: self.scaleAnchor(of: cell))
         .offset(y: -self.fontSize * CGFloat(float.liftEm))
-        .offset(x: cell.x)
+    }
+
+    /// How far a mask is drawn past the top and bottom of the text it cuts, so a cell mask covers
+    /// the glyphs wherever their line box puts them.
+    private static let maskOverflow: CGFloat = 2000
+
+    /// The rectangle of one letter's cell in the word's box, for cutting that letter out of the
+    /// word's text layer.
+    private func cellMask(_ cell: LetterCell) -> some View {
+        Rectangle()
+            .fill(.white)
+            .frame(width: max(0, cell.width), height: 2 * Self.maskOverflow)
+            .offset(x: cell.x)
+    }
+
+    /// The point a letter swells about: the centre of its own cell in the word's box.
+    private func scaleAnchor(of cell: LetterCell) -> UnitPoint {
+        let box = max(1, self.width)
+        return UnitPoint(x: (cell.x + cell.width / 2) / box, y: 0.5)
     }
 
     /// The bloom behind the highlight: one blurred, masked copy of the whole word, drawn only while
@@ -195,22 +215,6 @@ struct RichLyricsWordView: View {
     private func mask(_ band: RichLyricsBand) -> some View {
         let lit = min(max(band.lit, 0), 1)
         let tail = max(min(max(band.tail, 0), 1), lit)
-        return Rectangle().fill(
-            LinearGradient(
-                stops: [
-                    .init(color: .white, location: lit),
-                    .init(color: .white.opacity(0), location: tail),
-                ],
-                startPoint: self.leadingEdge,
-                endPoint: self.trailingEdge
-            )
-        )
-    }
-
-    /// A letter's slice of that gradient, measured inside its own cell.
-    private func cellMask(from: Double, to: Double) -> some View {
-        let lit = min(max(from, 0), 1)
-        let tail = max(min(max(to, 0), 1), lit)
         return Rectangle().fill(
             LinearGradient(
                 stops: [
