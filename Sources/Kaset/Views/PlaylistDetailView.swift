@@ -520,8 +520,16 @@ struct PlaylistDetailView: View {
             HStack(alignment: .top, spacing: 20) {
                 // Thumbnail
                 // The identity lets an artwork the previous open cached paint on the first frame
-                // instead of fading in from the placeholder a moment after the page opens.
-                CachedAsyncImage(url: detail.thumbnailURL?.highQualityThumbnailURL, identity: detail.normalizedId) { image in
+                // instead of fading in from the placeholder a moment after the page opens. The target
+                // matches the 180pt slot, so the cached decode is the one this image asks for. The
+                // outer fade-in was removed: CachedAsyncImage already crossfades artwork that had to
+                // load, and fading the whole view meant even a cached cover started invisible for
+                // 0.3s on every open.
+                CachedAsyncImage(
+                    url: detail.thumbnailURL?.highQualityThumbnailURL,
+                    identity: detail.normalizedId,
+                    targetSize: CGSize(width: Self.artworkSize, height: Self.artworkSize)
+                ) { image in
                     image
                         .resizable()
                         .aspectRatio(contentMode: .fill)
@@ -536,7 +544,6 @@ struct PlaylistDetailView: View {
                 }
                 .frame(width: Self.artworkSize, height: Self.artworkSize)
                 .clipShape(.rect(cornerRadius: 8))
-                .fadeIn(duration: 0.3)
                 .accessibilityIdentifier(AccessibilityID.PlaylistDetail.artwork)
 
                 // Info. Type, title, credits, then the track count and duration — the same order

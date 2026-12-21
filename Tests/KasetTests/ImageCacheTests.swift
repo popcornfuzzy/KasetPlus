@@ -125,6 +125,63 @@ struct ImageCacheTests {
         #expect(requests.count == 1)
     }
 
+    @Test("A source smaller than the target is reused from memory instead of re-decoded every time")
+    func reusesFullResolutionDecode() async {
+        defer { Self.cleanup() }
+        let requests = RequestCounter()
+        // A 120px playlist cover drawn in a 180pt header slot: the source holds no more pixels than
+        // the decode, so a later request cannot get a sharper image by re-reading the disk copy.
+        Self.mockJPEGResponse(statusCode: 200, counter: requests, pixelSize: 120)
+
+        let cache = Self.makeCache()
+        let url = Self.uniqueURL(prefix: "small-source")
+        let target = CGSize(width: 180, height: 180)
+
+        let first = await cache.image(for: url, targetSize: target)
+        #expect(first?.size.width == 120)
+        #expect(requests.count == 1)
+
+        // The disk copy is gone: only a memory hit avoids a second request.
+        Self.removeTestDiskCache()
+
+        let second = await cache.image(for: url, targetSize: target)
+        #expect(second?.size.width == 120)
+        #expect(requests.count == 1, "a full-resolution decode must not be re-decoded on every open")
+        #expect(cache.cachedImage(for: url, targetSize: target) != nil)
+    }
+
+    @Test("A larger request does not take the smaller in-flight decode")
+    func largerRequestRedecodesInFlightArtwork() async {
+        defer { Self.cleanup() }
+        let requests = RequestCounter()
+        let jpeg = Self.jpegData(pixelSize: 200)
+        MockURLProtocol.requestHandler = { request in
+            requests.increment()
+            Thread.sleep(forTimeInterval: 0.2)
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "image/jpeg"]
+            )!
+            return (response, jpeg)
+        }
+
+        let cache = Self.makeCache()
+        let url = Self.uniqueURL(prefix: "in-flight-target")
+
+        // The accent background asks for a small sample first, and the header asks for its slot
+        // while that request is still in flight. The header must not end up with the small decode.
+        let small = Task { await cache.image(for: url, targetSize: CGSize(width: 40, height: 40)) }
+        try? await Task.sleep(for: .milliseconds(60))
+        let large = await cache.image(for: url, targetSize: CGSize(width: 180, height: 180))
+        let smallImage = await small.value
+
+        #expect(smallImage?.size.width == 80)
+        #expect(large?.size.width == 200)
+        #expect(requests.count == 1, "the larger request re-decodes the bytes the first request fetched")
+    }
+
     @Test("A cached decode only counts for targets it is large enough for")
     func validatesCachedResolution() {
         let fullSize = NSImage(size: NSSize(width: 544, height: 544))
@@ -224,6 +281,10 @@ struct ImageCacheTests {
 
     private static func cleanup() {
         MockURLProtocol.reset()
+        Self.removeTestDiskCache()
+    }
+
+    private static func removeTestDiskCache() {
         guard let cacheDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
             return
         }

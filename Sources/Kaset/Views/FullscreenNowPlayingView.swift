@@ -24,9 +24,6 @@ struct FullscreenNowPlayingView: View {
     /// How far a new track's artwork travels in from the side it was skipped from, in points.
     private static let trackArrivalDistance: CGFloat = 26
 
-    /// Widest the lyrics column is allowed to get. A 36pt line needs a measure, not the whole of a
-    /// wide window; past this the sheet would put a handful of words on a very long line.
-    private static let maxLyricsWidth: CGFloat = 720
 
     @State private var loadTask: Task<Void, Never>?
     @State private var isLoadingFallback = false
@@ -103,13 +100,13 @@ struct FullscreenNowPlayingView: View {
         GeometryReader { proxy in
             let stageWidth = proxy.size.width
             let stageHeight = min(max(300, proxy.size.height - 96), 900)
-            // The artwork is sized first and the lyrics column begins where it ends, with the pair
-            // centred. Splitting the stage into fractions instead gave the lyrics a share of the
-            // *window* while the art sat centred in a share of its own: the dead room in between was
-            // whatever the two shares left over, and the lyrics were pushed to the right edge.
+            // The artwork is sized first and the lyrics column begins after the same gap that sits
+            // before the art. The pair is centred, so the gaps left of the art, between the columns
+            // and right of the lyrics are equal and scale with the stage (see `FullscreenStageLayout`).
             let artworkWidth = FullscreenArtworkGeometry(columnWidth: .infinity, stageHeight: stageHeight).side
-            let columnGap = max(24, min(56, stageWidth * 0.028))
-            let lyricsWidth = min(Self.maxLyricsWidth, max(1, stageWidth - artworkWidth - columnGap))
+            let stageLayout = FullscreenStageLayout(stageWidth: stageWidth, artworkWidth: artworkWidth)
+            let columnGap = stageLayout.columnGap
+            let lyricsWidth = stageLayout.lyricsWidth
 
             ZStack {
                 // The backdrop is one opaque panel, drawn in the same frame the player is shown. It does not
@@ -1296,6 +1293,36 @@ struct FullscreenCoverEntrance: Equatable {
         let drawn = start + (restRadius * self.restScale - start) * progress
         let scale = self.scale(at: progress) * self.restScale
         return drawn / max(scale, 0.001)
+    }
+}
+
+// MARK: - FullscreenStageLayout
+
+/// The fullscreen player's two columns on the stage.
+///
+/// The artwork and the lyrics are separated by the same gap the artwork keeps from the window's left
+/// edge, and the lyrics keep the same gap on their right: the pair is centred and all three spaces
+/// are equal and scale with the stage. The gap is whatever the fixed lyric measure leaves over, split
+/// three ways; on a narrow stage the lyric column shrinks so the gap keeps scaling with the width.
+struct FullscreenStageLayout {
+    /// Widest the lyrics column is allowed to get. A 36pt line needs a measure, not the whole of a
+    /// wide window; past this the sheet would put a handful of words on a very long line.
+    static let maxLyricsWidth: CGFloat = 720
+    /// Smallest gap, and the share of the stage the gap takes when the lyrics are not capped.
+    static let minGap: CGFloat = 24
+    static let gapFraction: CGFloat = 0.045
+
+    let stageWidth: CGFloat
+    let artworkWidth: CGFloat
+
+    private var minimumGap: CGFloat { max(Self.minGap, self.stageWidth * Self.gapFraction) }
+
+    var lyricsWidth: CGFloat {
+        min(Self.maxLyricsWidth, max(1, self.stageWidth - self.artworkWidth - self.minimumGap * 3))
+    }
+
+    var columnGap: CGFloat {
+        max(self.minimumGap, (self.stageWidth - self.artworkWidth - self.lyricsWidth) / 3)
     }
 }
 

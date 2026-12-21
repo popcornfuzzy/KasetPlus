@@ -106,12 +106,9 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
     /// into a large artwork slot — a placeholder is better than visibly the wrong resolution.
     private static func cachedImageForDisplay(url: URL?, fallbackURL: URL?, targetSize: CGSize) -> NSImage? {
         for candidate in Self.displayCandidates(url: url, fallbackURL: fallbackURL) {
-            guard let image = ImageCache.shared.cachedImage(for: candidate) else { continue }
-            guard ArtworkDisplayRule.canSeedDisplayedImage(
-                imageSize: image.size,
-                targetSize: targetSize
-            ) else { continue }
-            return image
+            if let image = ImageCache.shared.cachedImage(for: candidate, targetSize: targetSize) {
+                return image
+            }
         }
         return nil
     }

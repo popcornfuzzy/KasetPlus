@@ -416,6 +416,10 @@ struct RichLyricsAnimationTests {
         #expect(timing.glowOpacity == 0.9)
         #expect(timing.wobbleOverallCurve == .ease)
         #expect(timing.wobblePeakCurve == .easeInOut)
+        // A finished Braccato line keeps the lifted rest its words settle to; Better Lyrics drops
+        // its finished lines back onto the baseline.
+        #expect(timing.settledLiftEm == timing.wobbleLiftRestEm + timing.letterWaveSettleEm)
+        #expect(RichLyricsTiming.standard.settledLiftEm == nil)
         // The swipe timing and the wave schedule are Braccato's own and match both styles.
         #expect(timing.swipeLeadRatio == RichLyricsTiming.standard.swipeLeadRatio)
         #expect(timing.swipeDurationRatio == RichLyricsTiming.standard.swipeDurationRatio)

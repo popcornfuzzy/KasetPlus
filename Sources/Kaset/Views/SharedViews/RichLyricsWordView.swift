@@ -40,7 +40,8 @@ struct RichLyricsWordView: View {
     /// keeps a frame's work arithmetic: a word does not rebuild its wave every time it is drawn.
     let waves: [RichLyricsLetterWave]
     /// Whether the line is no longer being sung: every letter is on the baseline, however far its
-    /// own float would still be from finished.
+    /// own float would still be from finished — or, when the timing keeps a settled lift, the word
+    /// holds the lifted rest its animation stopped at.
     var isSettled: Bool = false
     var timing: RichLyricsTiming = .standard
 
@@ -51,7 +52,7 @@ struct RichLyricsWordView: View {
     }
 
     var body: some View {
-        let band = RichLyricsAnimation.band(for: self.word, at: self.displayTimeMs, timing: self.timing)
+        let band = RichLyricsAnimation.band(for: self.word, at: self.drawnAtMs, timing: self.timing)
         let floats = self.floats
         // Letters only need layers while they are at *different* heights. Before a word's wave starts
         // and after it has settled, every letter is at the same one, and the word draws as the one
@@ -291,18 +292,31 @@ struct RichLyricsWordView: View {
     ///
     /// With the decorations off nothing floats, and the word is drawn as one layer however far its
     /// sweep has got — which is what Reduce Motion gets.
+    /// The position the word is drawn at: the display clock while it is live, and — for a settled
+    /// line whose timing keeps a settled lift (Braccato) — the frame its animation stopped on, so
+    /// the held rest is exactly the frame the word was already showing.
+    private var drawnAtMs: Double {
+        guard self.isSettled, self.timing.settledLiftEm != nil else { return self.displayTimeMs }
+        return RichLyricsAnimation.settledTimeMs(for: self.word, waves: self.waves, timing: self.timing)
+    }
+
     private var floats: [RichLyricsLetterFloat] {
         let count = self.characters.count
-        guard !self.isSettled, self.emphasis > 0, count > 0 else {
+        guard self.emphasis > 0, count > 0 else {
+            return Array(repeating: .rest, count: count)
+        }
+        // A finished line drops to the baseline unless its timing keeps the settled frame.
+        guard !self.isSettled || self.timing.settledLiftEm != nil else {
             return Array(repeating: .rest, count: count)
         }
         let waves = self.waves
+        let time = self.drawnAtMs
         return (0 ..< count).map { index in
             guard waves.indices.contains(index) else { return .rest }
             return RichLyricsAnimation.letterFloat(
                 of: waves[index],
                 word: self.word,
-                at: self.displayTimeMs,
+                at: time,
                 timing: self.timing
             )
         }
@@ -310,7 +324,8 @@ struct RichLyricsWordView: View {
 
     /// How far the whole word has popped at this playback position.
     private var popped: RichLyricsWobble {
-        guard !self.isSettled, self.emphasis > 0 else { return .identity }
-        return RichLyricsAnimation.wobble(for: self.word, at: self.displayTimeMs, timing: self.timing)
+        guard self.emphasis > 0 else { return .identity }
+        guard !self.isSettled || self.timing.settledLiftEm != nil else { return .identity }
+        return RichLyricsAnimation.wobble(for: self.word, at: self.drawnAtMs, timing: self.timing)
     }
 }

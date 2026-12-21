@@ -262,7 +262,8 @@ struct KaraokeLyricsLineView: View {
     ///
     /// A Better Lyrics letter's float can outlast its own word — that is what lets a held word keep
     /// moving — so a line that has finished being sung has to say so, and its letters go back onto
-    /// the baseline that a live line holds them just above.
+    /// the baseline that a live line holds them just above. Braccato instead holds the lifted rest
+    /// its words settle to (`RichLyricsTiming.settledLiftEm`), so a finished line does not jump.
     var isSettled: Bool = false
     /// The Better Lyrics timing to draw with — `standard`, or `withWordSlide` when the reader asked
     /// for the word's sideways slide back. `.appleMusic` ignores it.
@@ -488,7 +489,9 @@ struct BraccatoLineSyncedWordView: View {
     /// Upward lift of the whole word, as a share of the font size: the demo's wobble plus the
     /// letter wave.
     private var liftEm: Double {
-        guard !self.isSettled else { return 0 }
+        if self.isSettled {
+            return self.timing.settledLiftEm ?? 0
+        }
         let wobble = RichLyricsAnimation.wobble(for: self.word, at: self.displayTimeMs, timing: self.timing)
         return wobble.liftEm + self.waveLiftEm
     }

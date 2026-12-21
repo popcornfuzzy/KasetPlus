@@ -1115,7 +1115,7 @@ struct SyncedPauseDotsLineView: View {
     let onTap: () -> Void
 
     var body: some View {
-        HStack(spacing: self.palette.dotSpacing) {
+        HStack(spacing: self.dotRowSpacing) {
             ForEach(0 ..< 3, id: \.self) { dotIndex in
                 self.dotView(for: self.status(of: dotIndex))
             }
@@ -1140,18 +1140,29 @@ struct SyncedPauseDotsLineView: View {
         // The bounce is a value off the row's own display clock, not a timeline of its
         // own: the row is already redrawing per frame while it is the one being sung, and
         // two clocks on one row are two chances to disagree about when that is.
-        // A text glyph, not a `Circle().fill`: inside the Now Playing sidebar's glass the
-        // foreground treatment resolves a shape filled with `Color.primary` to a faint grey,
-        // while text keeps the full label colour — which made the active dot look dimmer than
-        // the active line. The glyph is scaled so its ink is the palette's dot size.
-        // The glyph's advance is narrower than its frame, so it never overflows and cannot be
-        // clipped by the sheet's leading edge in the Now Playing lyric page, which has no inset.
+        // A glyph, not a `Circle().fill`: inside the Now Playing sidebar's glass the foreground
+        // treatment resolves a shape filled with `Color.primary` to a faint grey, while text keeps
+        // the full label colour. The font and frame are sized so the glyph's ink is the palette's
+        // dot size, and the frame is wider than the ink so the glyph never sticks out past the
+        // sheet's leading edge (which the inset-free lyric page clips).
         Text("●")
-            .font(.system(size: self.palette.dotSize))
+            .font(.system(size: self.palette.dotSize * 1.29))
             .foregroundStyle(self.dotColor(for: dotStatus))
-            .frame(width: self.palette.dotSize, height: self.palette.dotSize)
+            .fixedSize()
+            .frame(width: self.dotFrameWidth, height: self.palette.dotSize)
             .opacity(self.dotOpacity(for: dotStatus))
             .offset(y: dotStatus == .active ? -self.palette.dotLift * self.dots.lift : 0)
+    }
+
+    /// Wide enough for the full advance of the dot glyph (about 0.95 em at 1.29× the dot size).
+    private var dotFrameWidth: CGFloat {
+        self.palette.dotSize * 1.22
+    }
+
+    /// The extra frame width sits around the ink, so the visual gap between the dots stays the
+    /// palette's dot spacing.
+    private var dotRowSpacing: CGFloat {
+        max(0, self.palette.dotSpacing - (self.dotFrameWidth - self.palette.dotSize))
     }
 
     private func status(of index: Int) -> SyncedLyrics.PauseDotStatus {

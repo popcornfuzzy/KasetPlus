@@ -97,3 +97,44 @@ struct FullscreenArtworkGeometryTests {
         #expect(FullscreenArtworkGeometry.minSide < FullscreenArtworkGeometry.maxSide)
     }
 }
+
+/// The stage's three spaces — the left edge to the art, the art to the lyrics, and the lyrics to the
+/// right edge — are equal, and the gap scales with the window rather than sitting at a fixed value.
+@Suite
+struct FullscreenStageLayoutTests {
+    private func leadingInset(_ layout: FullscreenStageLayout) -> CGFloat {
+        (layout.stageWidth - layout.artworkWidth - layout.columnGap - layout.lyricsWidth) / 2
+    }
+
+    @Test("The left edge to the art equals the gap from the art to the lyrics")
+    func leadingInsetEqualsColumnGap() {
+        for width in stride(from: 900.0, through: 2200.0, by: 50.0) {
+            let layout = FullscreenStageLayout(stageWidth: width, artworkWidth: 380)
+            #expect(
+                abs(Double(self.leadingInset(layout) - layout.columnGap)) < 0.001,
+                "at width \(width)"
+            )
+        }
+    }
+
+    @Test("The gap grows with the window")
+    func gapScalesWithWidth() {
+        let narrow = FullscreenStageLayout(stageWidth: 1100, artworkWidth: 380)
+        let medium = FullscreenStageLayout(stageWidth: 1400, artworkWidth: 380)
+        let wide = FullscreenStageLayout(stageWidth: 1900, artworkWidth: 380)
+        #expect(narrow.columnGap > 24)
+        #expect(medium.columnGap > narrow.columnGap)
+        #expect(wide.columnGap > medium.columnGap)
+        #expect(medium.columnGap > 56, "more than the old 56pt cap")
+    }
+
+    @Test("The lyrics column stays capped on a wide window and fills a narrow one")
+    func lyricsWidthCaps() {
+        let wide = FullscreenStageLayout(stageWidth: 1900, artworkWidth: 380)
+        #expect(wide.lyricsWidth == FullscreenStageLayout.maxLyricsWidth)
+        let narrow = FullscreenStageLayout(stageWidth: 900, artworkWidth: 380)
+        #expect(narrow.lyricsWidth < FullscreenStageLayout.maxLyricsWidth)
+        let used = narrow.artworkWidth + narrow.columnGap * 3 + narrow.lyricsWidth
+        #expect(abs(Double(used - narrow.stageWidth)) < 0.001)
+    }
+}

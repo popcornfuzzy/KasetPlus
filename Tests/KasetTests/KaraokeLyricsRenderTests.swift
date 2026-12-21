@@ -1030,6 +1030,50 @@ struct KaraokeLyricsRenderTests {
         }
     }
 
+    /// A finished Braccato line keeps the lifted rest its words settle to, rather than jumping
+    /// down to the baseline when the next line starts.
+    @Test("A settled Braccato line holds its lifted rest")
+    func braccatoSettledLineHoldsItsLift() throws {
+        let line = SyncedLyricLine(
+            timeInMs: 0,
+            duration: 2_000,
+            text: "aa bb",
+            words: [
+                TimedWord(timeInMs: 0, word: "aa"),
+                TimedWord(timeInMs: 800, word: " bb"),
+            ]
+        )
+        let layout = KaraokeLineLayout(line: line, fontSize: 40, style: .braccato)
+        let settledAt = zip(layout.words, layout.letterWaves)
+            .map { RichLyricsAnimation.settledTimeMs(for: $0, waves: $1, timing: .braccato) }
+            .max() ?? 0
+
+        let live = try Self.render(line: line, at: settledAt, fontSize: 40, width: 300, height: 120, style: .braccato)
+        let settled = try Self.render(
+            line: line,
+            at: KaraokeFillModel.staticTimeMs(for: .previous, line: line, timing: .braccato),
+            fontSize: 40,
+            width: 300,
+            height: 120,
+            style: .braccato,
+            isSettled: true
+        )
+        let baseline = try Self.render(
+            line: line,
+            at: settledAt,
+            fontSize: 40,
+            width: 300,
+            height: 120,
+            emphasis: 0,
+            style: .braccato
+        )
+
+        let worst = zip(settled.pixels, live.pixels).map { abs(Int($0) - Int($1)) }.max() ?? 0
+        #expect(worst <= 2, "the settled Braccato frame differs from its last live frame by \(worst)/255")
+        let liftDelta = Self.meanChannelDelta(settled, baseline)
+        #expect(liftDelta > 0.05, "the settled Braccato line dropped to the baseline (delta \(liftDelta))")
+    }
+
     /// Mean absolute per-channel difference between two frames. The max is useless here
     /// because any glyph edge crossing a pixel saturates it, while the mean reflects how
     /// much of the line actually changed.
@@ -1353,14 +1397,16 @@ struct KaraokeLyricsRenderTests {
         width: CGFloat,
         height: CGFloat,
         emphasis: Double = 1,
-        style: LyricsAnimationStyle = .appleMusic
+        style: LyricsAnimationStyle = .appleMusic,
+        isSettled: Bool = false
     ) throws -> RenderedImage {
         let view = KaraokeLyricsLineView(
-            layout: KaraokeLineLayout(line: line, fontSize: fontSize),
+            layout: KaraokeLineLayout(line: line, fontSize: fontSize, style: style),
             displayTimeMs: displayTimeMs,
             color: .black,
             emphasis: emphasis,
-            style: style
+            style: style,
+            isSettled: isSettled
         )
         .frame(width: width, height: height, alignment: .topLeading)
 

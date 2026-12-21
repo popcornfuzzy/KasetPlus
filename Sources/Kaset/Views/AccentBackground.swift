@@ -12,6 +12,15 @@ struct AccentBackground: View {
     @State private var palette: ColorExtractor.ColorPalette = .default
     @State private var isLoaded = false
 
+    init(imageURL: URL?) {
+        self.imageURL = imageURL
+        // Paint a palette extracted earlier on the first frame, without waiting for `.task`.
+        if let url = imageURL, let cached = ColorExtractor.cachedPalette(for: url) {
+            _palette = State(initialValue: cached)
+            _isLoaded = State(initialValue: true)
+        }
+    }
+
     var body: some View {
         Group {
             if self.colorScheme == .dark {
@@ -80,13 +89,27 @@ struct AccentBackground: View {
             return
         }
 
+        // The palette depends only on the cover URL, so an earlier extraction is reused instead of
+        // sampling the image again on every open.
+        if let cached = ColorExtractor.cachedPalette(for: url) {
+            self.palette = cached
+            self.isLoaded = true
+            return
+        }
+
         // Through the image cache, never straight to the network: a page opened before has its artwork
         // on disk, so a stored page opens with its own background instead of starting a request for a
         // colour — which is what kept the page visibly settling for about a second after a cached open.
         // On a first open the cache fetches the picture exactly as before.
         let image = await ImageCache.shared.image(for: url, targetSize: Self.paletteSampleSize)
         guard !Task.isCancelled else { return }
-        self.palette = image.map { ColorExtractor.extractPalette(from: $0) } ?? .default
+        if let image {
+            let palette = ColorExtractor.extractPalette(from: image)
+            ColorExtractor.storePalette(palette, for: url)
+            self.palette = palette
+        } else {
+            self.palette = .default
+        }
         self.isLoaded = true
     }
 }

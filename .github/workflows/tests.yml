@@ -55,7 +55,7 @@ jobs:
       # apply as a delta and aborted the host app (#119). `.build` is a different
       # directory, so caching it does not bring that back.
       - name: Cache SwiftPM build products
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .build
           key: ${{ runner.os }}-xcode26.2-spm-${{ hashFiles('Package.resolved') }}
@@ -118,7 +118,7 @@ jobs:
         run: swift --version
 
       - name: Cache SwiftPM build products
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .build
           key: ${{ runner.os }}-xcode26.2-spm-${{ hashFiles('Package.resolved') }}
@@ -164,7 +164,7 @@ jobs:
         run: swift --version
 
       - name: Cache SwiftPM build products
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .build
           key: ${{ runner.os }}-xcode26.2-spm-${{ hashFiles('Package.resolved') }}

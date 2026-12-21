@@ -22,6 +22,40 @@ enum ColorExtractor {
         )
     }
 
+    /// Palettes already extracted, keyed by the cover URL they came from, so a page opened again
+    /// paints its backdrop without sampling the image again. `NSCache` needs class values and sheds
+    /// entries under memory pressure.
+    /// `NSCache` is thread-safe but not `Sendable`, so the static reference is held as
+    /// `nonisolated(unsafe)` on purpose.
+    nonisolated(unsafe) private static let paletteCache: NSCache<NSURL, PaletteBox> = {
+        let cache = NSCache<NSURL, PaletteBox>()
+        cache.countLimit = 512
+        return cache
+    }()
+
+    private final class PaletteBox: @unchecked Sendable {
+        let palette: ColorPalette
+
+        init(_ palette: ColorPalette) {
+            self.palette = palette
+        }
+    }
+
+    /// The palette extracted earlier for `url`, if one is cached.
+    static func cachedPalette(for url: URL) -> ColorPalette? {
+        Self.paletteCache.object(forKey: url as NSURL)?.palette
+    }
+
+    /// Remembers the palette extracted for `url`.
+    static func storePalette(_ palette: ColorPalette, for url: URL) {
+        Self.paletteCache.setObject(PaletteBox(palette), forKey: url as NSURL)
+    }
+
+    /// Drops every remembered palette.
+    static func clearPaletteCache() {
+        Self.paletteCache.removeAllObjects()
+    }
+
     /// Extracts a color palette from an NSImage.
     /// - Parameter image: The source image.
     /// - Returns: A ColorPalette with primary and secondary colors.

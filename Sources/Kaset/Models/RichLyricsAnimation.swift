@@ -100,6 +100,18 @@ struct RichLyricsTiming: Equatable, Sendable {
     /// Whether only a long word blooms. The Braccato demo hides the bloom on every other word.
     var glowOnlyOnLongWords: Bool = false
 
+    // MARK: Settled
+
+    /// Upward lift a finished line keeps, as a share of the font size, when the style leaves its
+    /// word animation where it stopped instead of clearing it.
+    ///
+    /// `nil` drops a finished line back onto the baseline — Better Lyrics cancels the animations of
+    /// a line it is no longer singing. Braccato leaves the demo's `translateY` wobble and letter
+    /// wave in place (`fill: forwards`), so a finished line stays at the wobble's held rest
+    /// (`0.0375em`) plus the wave's held settle (`0.02em`) and does not jump when the next line
+    /// starts.
+    var settledLiftEm: Double?
+
     // MARK: Line-synced
 
     /// How long a line the provider timed only as a whole takes to appear.
@@ -133,6 +145,7 @@ struct RichLyricsTiming: Equatable, Sendable {
         timing.glowOpacity = 0.9
         timing.glowShrinksRadius = true
         timing.glowOnlyOnLongWords = true
+        timing.settledLiftEm = timing.wobbleLiftRestEm + timing.letterWaveSettleEm
         return timing
     }()
 
@@ -434,8 +447,9 @@ enum RichLyricsAnimation {
     /// the way back, to the rest it holds once the float is over: a letter stays just above the
     /// baseline for as long as its line is being sung, which is what Better Lyrics gets from leaving
     /// the finished animation in place. A line that is no longer being sung draws every letter on
-    /// the baseline instead (`KaraokeLyricsLineView.isSettled`), so a finished line is level with the
-    /// sheet rather than a little above it.
+    /// the baseline instead (`KaraokeLyricsLineView.isSettled`) unless its timing keeps a settled
+    /// lift (`RichLyricsTiming.settledLiftEm`), which Braccato does so a finished line does not
+    /// drop back when the next line starts.
     static func letterFloat(
         of wave: RichLyricsLetterWave,
         word: KaraokeWord,
