@@ -79,13 +79,15 @@ struct PlaylistTrackRow: View, Equatable {
     /// Compares only what the row draws. The action closures and service references are
     /// deliberately excluded: `onPlay` and `onRemoveFromPlaylist` are stateless, and the
     /// menu reads favorites/like state from live services inside `PlaylistTrackMenuContent`.
+    /// `isPlaying` is compared only for the playing row: every other row draws no playback state,
+    /// and comparing it there made a play/pause re-run every realized row's body.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.index == rhs.index
             && lhs.showsIndex == rhs.showsIndex
             && lhs.isAddingToCurrentPlaylist == rhs.isAddingToCurrentPlaylist
             && lhs.isAlbum == rhs.isAlbum
             && lhs.isCurrentTrack == rhs.isCurrentTrack
-            && lhs.isPlaying == rhs.isPlaying
+            && (!lhs.isCurrentTrack || lhs.isPlaying == rhs.isPlaying)
             && lhs.showsSeparator == rhs.showsSeparator
             && lhs.isScrolling == rhs.isScrolling
             && lhs.song.videoId == rhs.song.videoId
@@ -263,6 +265,60 @@ struct PlaylistTrackRow: View, Equatable {
             onAddToPlaylist: { self.isShowingAddToPlaylist = true },
             onRemoveFromPlaylist: self.onRemoveFromPlaylist
         )
+    }
+}
+
+// MARK: - PlaybackTrackRow
+
+/// A `PlaylistTrackRow` that reads its own playback highlight from the player.
+///
+/// The playlist page used to read `playerService.isPlaying` and the per-row
+/// `isPlaybackTrack(videoId:)` while it built its list, which subscribed the whole page to playback:
+/// a play/pause or a track change re-ran the page body and rebuilt every row's arguments. The read
+/// lives here, one per row, so only the visible rows re-evaluate and `PlaylistTrackRow`'s `==` then
+/// skips every row whose highlight did not change.
+@available(macOS 26.0, *)
+struct PlaybackTrackRow: View {
+    @Environment(PlayerService.self) private var playerService
+
+    let song: Song
+    let index: Int
+    let isAlbum: Bool
+    let showsSeparator: Bool
+    var showsIndex: Bool = true
+    /// True while the list is scrolling; suppresses hover highlighting.
+    let isScrolling: Bool
+
+    let likeStatusManager: SongLikeStatusManager
+    let client: any YTMusicClientProtocol
+    let libraryViewModel: LibraryViewModel?
+
+    let onPlay: () -> Void
+    let onRemoveFromPlaylist: ((Song) -> Void)?
+    var onAddToCurrentPlaylist: (() -> Void)?
+    var isAddingToCurrentPlaylist: Bool = false
+
+    var body: some View {
+        // Variant-aware: a generated playlist lists the video while the queue plays its song.
+        PlaylistTrackRow(
+            song: self.song,
+            index: self.index,
+            isAlbum: self.isAlbum,
+            isCurrentTrack: self.playerService.isPlaybackTrack(videoId: self.song.videoId),
+            isPlaying: self.playerService.isPlaying,
+            showsSeparator: self.showsSeparator,
+            showsIndex: self.showsIndex,
+            isScrolling: self.isScrolling,
+            likeStatusManager: self.likeStatusManager,
+            playerService: self.playerService,
+            client: self.client,
+            libraryViewModel: self.libraryViewModel,
+            onPlay: self.onPlay,
+            onRemoveFromPlaylist: self.onRemoveFromPlaylist,
+            onAddToCurrentPlaylist: self.onAddToCurrentPlaylist,
+            isAddingToCurrentPlaylist: self.isAddingToCurrentPlaylist
+        )
+        .equatable()
     }
 }
 

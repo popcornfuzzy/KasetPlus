@@ -1228,22 +1228,15 @@ struct PlaylistDetailView: View {
     @ViewBuilder
     private func trackRows(_ detail: PlaylistDetail, tracks: [Song]) -> some View {
         let isAlbum = detail.isAlbum
-        // Each row only needs to know whether *it* is the current track, which keeps rows out of
-        // the observation dependency for playback. The check is variant-aware: a generated playlist
-        // lists the video while the queue plays its song.
-        let isPlaying = self.playerService.isPlaying
 
         ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-            PlaylistTrackRow(
+            PlaybackTrackRow(
                 song: track,
                 index: index,
                 isAlbum: isAlbum,
-                isCurrentTrack: self.playerService.isPlaybackTrack(videoId: track.videoId),
-                isPlaying: isPlaying,
                 showsSeparator: index < tracks.count - 1,
                 isScrolling: self.isScrolling,
                 likeStatusManager: self.likeStatusManager,
-                playerService: self.playerService,
                 client: self.viewModel.client,
                 libraryViewModel: self.libraryViewModel,
                 onPlay: { self.playTrack(in: tracks, at: index) },
@@ -1253,7 +1246,6 @@ struct PlaylistDetailView: View {
                     }
                 }
             )
-            .equatable()
             .listRowSeparator(.hidden)
             // Pulled back to the row view's full width, so the row spans the list and its highlight
             // can be full-bleed like the decoration `List` draws around the row a right-click lands
@@ -1283,8 +1275,6 @@ struct PlaylistDetailView: View {
     /// menu and no removal, only one button that adds them to this playlist.
     @ViewBuilder
     private func recommendationsSection(_ recommendations: PlaylistRecommendations) -> some View {
-        let isPlaying = self.playerService.isPlaying
-
         Text(verbatim: recommendations.title)
             .font(.title3)
             .fontWeight(.semibold)
@@ -1297,17 +1287,14 @@ struct PlaylistDetailView: View {
             .listRowBackground(Color.clear)
 
         ForEach(Array(recommendations.tracks.enumerated()), id: \.element.id) { index, track in
-            PlaylistTrackRow(
+            PlaybackTrackRow(
                 song: track,
                 index: index,
                 isAlbum: false,
-                isCurrentTrack: self.playerService.isPlaybackTrack(videoId: track.videoId),
-                isPlaying: isPlaying,
                 showsSeparator: index < recommendations.tracks.count - 1,
                 showsIndex: false,
                 isScrolling: self.isScrolling,
                 likeStatusManager: self.likeStatusManager,
-                playerService: self.playerService,
                 client: self.viewModel.client,
                 libraryViewModel: self.libraryViewModel,
                 onPlay: { self.playTrack(in: recommendations.tracks, at: index) },
@@ -1317,7 +1304,6 @@ struct PlaylistDetailView: View {
                 },
                 isAddingToCurrentPlaylist: self.addingRecommendationVideoIds.contains(track.videoId)
             )
-            .equatable()
             .listRowSeparator(.hidden)
             .listRowInsets(Self.edgeToEdgeRowInsets)
             .listRowBackground(Color.clear)

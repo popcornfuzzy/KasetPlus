@@ -488,14 +488,9 @@ struct PodcastShowView: View {
 
     @ViewBuilder
     private var episodeRows: some View {
-        let currentVideoId = self.playerService.currentTrack?.videoId
-        let isPlaying = self.playerService.isPlaying
-
         ForEach(Array(self.viewModel.previewEpisodes.enumerated()), id: \.element.id) { index, episode in
-            PodcastEpisodeRow(
+            PodcastEpisodePlaybackRow(
                 episode: episode,
-                isCurrent: episode.id == currentVideoId,
-                isPlaying: isPlaying && episode.id == currentVideoId,
                 showsSeparator: index < self.viewModel.previewEpisodes.count - 1,
                 isScrolling: self.isScrolling
             ) {
@@ -579,6 +574,40 @@ struct PodcastShowView: View {
     }
 }
 
+// MARK: - PodcastEpisodePlaybackRow
+
+/// An episode row that reads its own playback highlight from the player.
+///
+/// The pages used to read `playerService.currentTrack` and `isPlaying` while they built their
+/// lists, which subscribed the whole page (header, list, every row) to playback: a track change or
+/// a play/pause rebuilt all of it. The read lives in this small view, one per row, so only the
+/// visible rows re-evaluate; the row's `==` then skips its body when its flags did not change.
+@available(macOS 26.0, *)
+private struct PodcastEpisodePlaybackRow: View {
+    @Environment(PlayerService.self) private var playerService
+
+    let episode: PodcastEpisode
+    let showsSeparator: Bool
+    let isScrolling: Bool
+    let action: () -> Void
+
+    private var isCurrent: Bool {
+        self.playerService.currentTrack?.videoId == self.episode.id
+    }
+
+    var body: some View {
+        PodcastEpisodeRow(
+            episode: self.episode,
+            isCurrent: self.isCurrent,
+            isPlaying: self.isCurrent && self.playerService.isPlaying,
+            showsSeparator: self.showsSeparator,
+            isScrolling: self.isScrolling,
+            action: self.action
+        )
+        .equatable()
+    }
+}
+
 // MARK: - PodcastEpisodeRow
 
 /// One episode of a show, drawn as an AppKit-backed `List` row.
@@ -587,13 +616,22 @@ struct PodcastShowView: View {
 /// highlight spans the row rather than only the label inside it, and the divider starts at the title
 /// column rather than at the edge of the page.
 @available(macOS 26.0, *)
-struct PodcastEpisodeRow: View {
+struct PodcastEpisodeRow: View, Equatable {
     let episode: PodcastEpisode
     var isCurrent: Bool = false
     var isPlaying: Bool = false
     var showsSeparator: Bool = true
     var isScrolling: Bool = false
     let action: () -> Void
+
+    /// Compares only what the row draws; the action closure is excluded.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.episode == rhs.episode
+            && lhs.isCurrent == rhs.isCurrent
+            && lhs.isPlaying == rhs.isPlaying
+            && lhs.showsSeparator == rhs.showsSeparator
+            && lhs.isScrolling == rhs.isScrolling
+    }
 
     /// Display size of the episode artwork. `ImageCache` doubles it for Retina, so passing the display
     /// size keeps the cache from decoding a bitmap far larger than the slot.
@@ -900,14 +938,9 @@ struct AllEpisodesView: View {
 
     @ViewBuilder
     private var episodeRows: some View {
-        let currentVideoId = self.playerService.currentTrack?.videoId
-        let isPlaying = self.playerService.isPlaying
-
         ForEach(Array(self.episodes.enumerated()), id: \.element.id) { index, episode in
-            PodcastEpisodeRow(
+            PodcastEpisodePlaybackRow(
                 episode: episode,
-                isCurrent: episode.id == currentVideoId,
-                isPlaying: isPlaying && episode.id == currentVideoId,
                 showsSeparator: index < self.episodes.count - 1,
                 isScrolling: self.isScrolling
             ) {

@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 
 // MARK: - HomeFeedCollectionView
@@ -11,16 +12,18 @@ import SwiftUI
 /// card it draws — with a card that re-evaluated whenever the page did. That is not a cost a modifier
 /// tunes away; it is what the composition charges on macOS.
 ///
-/// This is the platform's own answer to that shape. One scroll view, one collection view, and a
-/// compositional layout whose shelves scroll orthogonally (`.continuous`):
+/// This is the platform's own answer to that shape. One scroll view and one collection view, whose
+/// rows AppKit recycles: a title row, and a shelf row that hosts the whole horizontal shelf in one
+/// SwiftUI view.
 ///
-/// - cells are recycled by AppKit instead of a live SwiftUI tree being kept per shelf;
-/// - a shelf clips its own content, so it no longer needs a mask to end cleanly against the
-///   Now Playing column;
-/// - the shelf's scrolling is AppKit's, not a nested SwiftUI scroll view's.
+/// One hosting view per shelf row, not one per card: a shelf entering the window used to add seven
+/// `NSHostingView`s, and each one ran SwiftUI's window-attach work — environment traits and the
+/// window's key view loop — in a single scroll step, which stalled vertical scrolling at every
+/// shelf. Inside the row the cards are plain SwiftUI views, so a row is recycled as one cell and
+/// the cards cost no hosting view each.
 ///
 /// The card itself is unchanged — still `HomeSectionItemCard`, with its hover, play badge, artwork
-/// and typography — hosted in a recycled cell. Only the container changed.
+/// and typography.
 @available(macOS 26.0, *)
 struct HomeFeedCollectionView: NSViewControllerRepresentable {
     let sections: [HomeSection]
@@ -59,7 +62,8 @@ enum HomeFeedSection: Hashable {
 /// What a collection-view item draws.
 enum HomeFeedItem: Hashable {
     case title(id: String, text: String)
-    case card(id: String, content: HomeSectionItem, rank: Int?)
+    /// One shelf row: its cards in order, drawn by a single hosting view.
+    case shelf(id: String, items: [HomeSectionItem], isChart: Bool)
 }
 
 // MARK: - HomeFeedSnapshot
@@ -83,16 +87,12 @@ enum HomeFeedSnapshot {
                 toSection: header
             )
 
-            let cards = section.items.enumerated().map { index, item in
-                HomeFeedItem.card(
-                    // The position is part of the identifier: one feed can show the same song in two
-                    // shelves, and duplicate item identifiers are a diffable-snapshot crash.
-                    id: "\(section.id)#\(index)#\(item.id)",
-                    content: item,
-                    rank: section.isChart ? index + 1 : nil
-                )
-            }
-            snapshot.appendItems(cards, toSection: shelf)
+            snapshot.appendItems(
+                // The section's own id: one feed can show the same song in two shelves, and
+                // duplicate item identifiers are a diffable-snapshot crash.
+                [.shelf(id: "\(section.id)#shelf", items: section.items, isChart: section.isChart)],
+                toSection: shelf
+            )
         }
 
         return snapshot
@@ -101,7 +101,7 @@ enum HomeFeedSnapshot {
 
 // MARK: - HomeCardEnvironment
 
-/// The services a card's context menu reads, handed to each hosted cell.
+/// The services a card's context menu reads, handed to each shelf row's hosting view.
 ///
 /// A cell's `NSHostingView` is its own SwiftUI root, so it does not inherit the page's environment.
 /// These are the same live instances the page holds — the menu reads them when it opens, as before.
@@ -114,12 +114,48 @@ struct HomeCardEnvironment {
     let libraryViewModel: LibraryViewModel?
 }
 
+// MARK: - HomeFeedScrollActivity
+
+/// Whether a scroll is in flight in the feed: the page's own, or any shelf's.
+///
+/// The cards read it to suspend their hover effects. A card that a scrolling shelf carries under a
+/// stationary pointer was not being pointed at, and the scale, shadow and material work that
+/// followed each card crossing the pointer ran on every scroll frame — the rule
+/// `InteractiveCardStyle.isHoverEnabled` and `PlaylistTrackRow` already state for list rows
+/// (ADR-0014, ADR-0045). It is a scroll phase, not a delay: hover is off from the moment a scroll
+/// begins until it ends, momentum included.
+@available(macOS 26.0, *)
+@MainActor
+@Observable
+final class HomeFeedScrollActivity {
+    private(set) var isScrolling = false
+    private var liveScrolls: Set<ObjectIdentifier> = []
+
+    func begin(_ scrollView: NSScrollView) {
+        self.liveScrolls.insert(ObjectIdentifier(scrollView))
+        self.update()
+    }
+
+    func end(_ scrollView: NSScrollView) {
+        self.liveScrolls.remove(ObjectIdentifier(scrollView))
+        self.update()
+    }
+
+    /// Writes `isScrolling` only when it changes, so cards re-evaluate on a transition, not an event.
+    private func update() {
+        let scrolling = !self.liveScrolls.isEmpty
+        if scrolling != self.isScrolling {
+            self.isScrolling = scrolling
+        }
+    }
+}
+
 // MARK: - ShelfFeedCollectionView
 
 /// A shelf feed's collection view: keeps the scroll view's document as tall as its layout.
 ///
-/// Shared by every feed made of orthogonal shelves — Home's and the podcasts page's — so the document
-/// sizing, the page-wide edge fade and the shelf scroll views' appearance are one implementation.
+/// Shared by the shelf feeds — Home's and the podcasts page's — so the document sizing and the
+/// page-wide edge fade are one implementation.
 ///
 /// As a representable's document view the collection view is framed to the *visible* area and AppKit
 /// never grows it: the page scrolled one screen and stopped, with the rest of the feed below an edge it
@@ -235,10 +271,11 @@ final class ShelfFeedCollectionView: NSCollectionView {
         self.edgeFade.locations = locations
     }
 
-    /// The compositional layout gives every orthogonal shelf its own scroll view, and those are not the
-    /// page's: they arrive with an opaque window-background fill — a rectangle a shade off the page
-    /// behind each row — and their own horizontal scroller, which drew a track along the bottom of every
-    /// shelf. A section has no setting for either, so the views are configured as the layout adds them.
+    /// A feed with orthogonal shelves (Podcasts) gives every shelf its own AppKit scroll view, and
+    /// those are not the page's: they arrive with an opaque window-background fill — a rectangle a
+    /// shade off the page behind each row — and their own horizontal scroller, which drew a track
+    /// along the bottom of every shelf. A section has no setting for either, so the views are
+    /// configured as the layout adds them.
     private var configuredShelfScrollViewCount = -1
 
     private func configureShelfScrollViews() {
@@ -273,6 +310,8 @@ final class HomeFeedCollectionViewController: NSViewController {
     private var sections: [HomeSection] = []
     private var onSelect: ((HomeSectionItem) -> Void)?
     private var hasAppliedSnapshot = false
+    /// What the cards read to suspend hover while the feed scrolls.
+    let scrollActivity = HomeFeedScrollActivity()
 
 
     init(
@@ -312,8 +351,8 @@ final class HomeFeedCollectionViewController: NSViewController {
             forItemWithIdentifier: HomeFeedHeaderItem.reuseIdentifier
         )
         self.collectionView.register(
-            HomeCardItem.self,
-            forItemWithIdentifier: HomeCardItem.reuseIdentifier
+            HomeShelfItem.self,
+            forItemWithIdentifier: HomeShelfItem.reuseIdentifier
         )
 
         scrollView.documentView = self.collectionView
@@ -323,6 +362,45 @@ final class HomeFeedCollectionViewController: NSViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         self.makeDataSource()
+        self.observeFeedScrolling()
+    }
+
+    /// Tells the cards when the feed — the page or a shelf — is scrolling.
+    ///
+    /// `willStartLiveScroll`/`didEndLiveScroll` bracket a trackpad gesture and its momentum; the
+    /// notifications come from the page's scroll view (this controller's ancestor) and from every
+    /// shelf's scroll view (a descendant of the collection view). A legacy mouse wheel is not
+    /// bracketed by that pair (Apple documents it), so it keeps the old hover behavior.
+    private func observeFeedScrolling() {
+        let center = NotificationCenter.default
+        // Selector observers are unregistered by NotificationCenter when this controller goes away.
+        center.addObserver(
+            self,
+            selector: #selector(self.feedScrollPhaseChanged(_:)),
+            name: NSScrollView.willStartLiveScrollNotification,
+            object: nil
+        )
+        center.addObserver(
+            self,
+            selector: #selector(self.feedScrollPhaseChanged(_:)),
+            name: NSScrollView.didEndLiveScrollNotification,
+            object: nil
+        )
+    }
+
+    @objc private func feedScrollPhaseChanged(_ notification: Notification) {
+        guard let scrollView = notification.object as? NSScrollView, self.owns(scrollView) else { return }
+        if notification.name == NSScrollView.willStartLiveScrollNotification {
+            self.scrollActivity.begin(scrollView)
+        } else {
+            self.scrollActivity.end(scrollView)
+        }
+    }
+
+    /// Whether a scroll view is part of this feed: the page's own scroll view, or one of its shelves.
+    private func owns(_ scrollView: NSScrollView) -> Bool {
+        scrollView === self.collectionView.enclosingScrollView
+            || scrollView.isDescendant(of: self.collectionView)
     }
 
     /// Applies `sections`. Called on every page render, so it does nothing unless the feed changed.
@@ -355,7 +433,7 @@ final class HomeFeedCollectionViewController: NSViewController {
     /// per shelf. Mirrors the layout constants in `section(at:)` and `shelfSection(itemCount:)`.
     private static func contentHeight(for sections: [HomeSection]) -> CGFloat {
         sections.reduce(0) { height, _ in
-            height + 56 + HomeCardItem.slotHeight
+            height + 56 + HomeCardLayout.slotHeight
         }
     }
 
@@ -374,15 +452,20 @@ final class HomeFeedCollectionViewController: NSViewController {
                 header.configure(text: text)
                 return header
 
-            case let .card(_, content, rank):
-                guard let card = collectionView.makeItem(
-                    withIdentifier: HomeCardItem.reuseIdentifier,
+            case let .shelf(_, items, isChart):
+                guard let shelf = collectionView.makeItem(
+                    withIdentifier: HomeShelfItem.reuseIdentifier,
                     for: indexPath
-                ) as? HomeCardItem else { return nil }
-                card.configure(content: content, rank: rank, environment: self.environment) { [weak self] selected in
+                ) as? HomeShelfItem else { return nil }
+                shelf.configure(
+                    items: items,
+                    isChart: isChart,
+                    environment: self.environment,
+                    scrollActivity: self.scrollActivity
+                ) { [weak self] selected in
                     self?.onSelect?(selected)
                 }
-                return card
+                return shelf
             }
         }
     }
@@ -397,13 +480,13 @@ final class HomeFeedCollectionViewController: NSViewController {
         configuration.interSectionSpacing = 0
 
         return NSCollectionViewCompositionalLayout(sectionProvider: { [weak self] index, _ in
-            guard let self else { return Self.shelfSection(itemCount: 0) }
+            guard let self else { return Self.shelfSection() }
             return self.section(at: index)
         }, configuration: configuration)
     }
 
     private func section(at index: Int) -> NSCollectionLayoutSection {
-        guard index < self.sectionKinds.count else { return Self.shelfSection(itemCount: 0) }
+        guard index < self.sectionKinds.count else { return Self.shelfSection() }
 
         switch self.sectionKinds[index] {
         case .header:
@@ -420,63 +503,50 @@ final class HomeFeedCollectionViewController: NSViewController {
             return section
 
         case .items:
-            return Self.shelfSection(itemCount: self.itemCount(for: self.sectionKinds[index]))
+            return Self.shelfSection()
         }
     }
 
-    /// A shelf: cards of one size, laid out continuously along the horizontal axis.
-    ///
-    /// One group, sized to exactly the cards it holds. A fractional-width group fills the page and
-    /// then starts a new group for the rest, which left the width the last group could not use as a
-    /// bare gap in the middle of the shelf — the shelf looked like it skipped a card every screen.
-    private static func shelfSection(itemCount: Int) -> NSCollectionLayoutSection {
-        let spacing: CGFloat = 0
-        let count = max(itemCount, 1)
-        let itemSize = NSCollectionLayoutSize(
-            widthDimension: .absolute(HomeCardItem.slotWidth),
-            heightDimension: .absolute(HomeCardItem.slotHeight)
+    /// A shelf row: one item the page's full width, the height of a card slot. The cards scroll
+    /// horizontally inside its SwiftUI view, so a shelf entering the window adds one hosting view,
+    /// not one per card.
+    private static func shelfSection() -> NSCollectionLayoutSection {
+        let size = NSCollectionLayoutSize(
+            widthDimension: .fractionalWidth(1),
+            heightDimension: .absolute(HomeCardLayout.slotHeight)
         )
-        let item = NSCollectionLayoutItem(layoutSize: itemSize)
-        let groupSize = NSCollectionLayoutSize(
-            widthDimension: .absolute((CGFloat(count) * HomeCardItem.slotWidth) + (CGFloat(count - 1) * spacing)),
-            heightDimension: .absolute(HomeCardItem.slotHeight)
-        )
-        let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, subitem: item, count: count)
-        group.interItemSpacing = .fixed(spacing)
-
-        let section = NSCollectionLayoutSection(group: group)
-        section.orthogonalScrollingBehavior = .continuous
-        section.interGroupSpacing = spacing
-        section.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 24)
-        return section
-    }
-
-    /// How many cards the shelf with this identifier holds.
-    private func itemCount(for section: HomeFeedSection) -> Int {
-        guard case let .items(id) = section else { return 0 }
-        return self.sections.first(where: { $0.id == id })?.items.count ?? 0
+        let item = NSCollectionLayoutItem(layoutSize: size)
+        let group = NSCollectionLayoutGroup.horizontal(layoutSize: size, subitems: [item])
+        return NSCollectionLayoutSection(group: group)
     }
 }
 
-// MARK: - HomeCardItem
+// MARK: - HomeCardLayout
 
-/// A recycled cell hosting one card.
+/// The slot the feed gives each card: the card itself, and the room around it for the hover scale
+/// and shadow (ADR-0045's bleed).
+///
+/// A hosting view clips to its own bounds, so a slot the size of the card cropped the shadow and the
+/// 1.02 scale exactly at the card's edge — the card appeared to lose its border on hover. The slot
+/// carries the bleed instead, and the row's spacing is 0: the gap between two cards is the two
+/// bleeds. The shelf's inset matches the edge fade's band, so a shelf at rest is never dimmed.
 @available(macOS 26.0, *)
-@MainActor
-final class HomeCardItem: NSCollectionViewItem {
-    static let reuseIdentifier = NSUserInterfaceItemIdentifier("HomeCardItem")
-
-    /// The card itself, and the room around it for the hover scale and shadow (ADR-0045's bleed).
-    ///
-    /// A hosting view clips to its own bounds, so a slot the size of the card cropped the shadow and
-    /// the 1.02 scale exactly at the card's edge — the card appeared to lose its border on hover. The
-    /// slot carries the bleed instead, and the shelf's item spacing is 0: the gap between two cards is
-    /// the two bleeds.
+enum HomeCardLayout {
     static let cardWidth: CGFloat = 160
     static let cardHeight: CGFloat = 224
     static let bleed: CGFloat = 10
     static var slotWidth: CGFloat { self.cardWidth + (2 * self.bleed) }
     static var slotHeight: CGFloat { self.cardHeight + (2 * self.bleed) }
+    static let contentInset: CGFloat = 24
+}
+
+// MARK: - HomeShelfItem
+
+/// A recycled cell hosting one shelf row: the shelf's title is its own item, the cards live here.
+@available(macOS 26.0, *)
+@MainActor
+final class HomeShelfItem: NSCollectionViewItem {
+    static let reuseIdentifier = NSUserInterfaceItemIdentifier("HomeShelfItem")
 
     private let hostingView = NSHostingView(rootView: AnyView(EmptyView()))
 
@@ -485,50 +555,69 @@ final class HomeCardItem: NSCollectionViewItem {
     }
 
     func configure(
-        content: HomeSectionItem,
-        rank: Int?,
+        items: [HomeSectionItem],
+        isChart: Bool,
         environment: HomeCardEnvironment,
+        scrollActivity: HomeFeedScrollActivity,
         onSelect: @escaping (HomeSectionItem) -> Void
     ) {
         self.hostingView.rootView = AnyView(
-            HomeCardCellContent(
-                item: content,
-                rank: rank,
+            HomeShelfCellContent(
+                items: items,
+                isChart: isChart,
                 environment: environment,
+                scrollActivity: scrollActivity,
                 onSelect: onSelect
             )
         )
     }
 }
 
-// MARK: - HomeCardCellContent
+// MARK: - HomeShelfCellContent
 
-/// The SwiftUI content of one card cell: the card, its context menu, and nothing else.
+/// The SwiftUI content of one shelf cell: a horizontal row of cards, and each card's context menu.
 @available(macOS 26.0, *)
-private struct HomeCardCellContent: View {
-    let item: HomeSectionItem
-    let rank: Int?
+private struct HomeShelfCellContent: View {
+    let items: [HomeSectionItem]
+    let isChart: Bool
     let environment: HomeCardEnvironment
+    /// The feed's scroll state: hover is suspended while a scroll is in flight.
+    let scrollActivity: HomeFeedScrollActivity
     let onSelect: (HomeSectionItem) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HomeSectionItemCard(item: self.item, rank: self.rank) {
-                self.onSelect(self.item)
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: 0) {
+                ForEach(Array(self.items.enumerated()), id: \.offset) { index, item in
+                    HomeSectionItemCard(
+                        item: item,
+                        rank: self.isChart ? index + 1 : nil,
+                        isHoverEnabled: !self.scrollActivity.isScrolling
+                    ) {
+                        self.onSelect(item)
+                    }
+                    .equatable()
+                    .contextMenu {
+                        HomeCardMenuContent(
+                            item: item,
+                            client: self.environment.client,
+                            likeStatusManager: self.environment.likeStatusManager,
+                            playerService: self.environment.playerService,
+                            libraryViewModel: self.environment.libraryViewModel
+                        )
+                    }
+                    .padding(HomeCardLayout.bleed)
+                    .frame(
+                        width: HomeCardLayout.slotWidth,
+                        height: HomeCardLayout.slotHeight,
+                        alignment: .topLeading
+                    )
+                }
             }
-            .contextMenu {
-                HomeCardMenuContent(
-                    item: self.item,
-                    client: self.environment.client,
-                    likeStatusManager: self.environment.likeStatusManager,
-                    playerService: self.environment.playerService,
-                    libraryViewModel: self.environment.libraryViewModel
-                )
-            }
-
+            .padding(.horizontal, HomeCardLayout.contentInset)
         }
-        .padding(HomeCardItem.bleed)
-        .frame(width: HomeCardItem.slotWidth, height: HomeCardItem.slotHeight, alignment: .topLeading)
+        // Fills the cell, so the scroll view clips at the page edges under the page's edge fade.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

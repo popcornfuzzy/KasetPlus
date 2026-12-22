@@ -39,8 +39,11 @@ struct InteractiveCardStyle: ButtonStyle {
                 y: self.showsHover ? 4 : 0
             )
             .animation(AppAnimation.spring, value: configuration.isPressed)
-            .animation(AppAnimation.spring, value: self.isHovering)
+            // Animated on what is drawn: suspending hover while scrolling starts no animation.
+            .animation(AppAnimation.spring, value: self.showsHover)
             .onHover { hovering in
+                // The pointer state is always recorded and only the drawn hover is gated, so a card
+                // the scroll stops under shows its hover without the pointer crossing it again.
                 self.isHovering = hovering
             }
     }

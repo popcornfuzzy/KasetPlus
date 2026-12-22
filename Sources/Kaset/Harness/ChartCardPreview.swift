@@ -102,7 +102,7 @@ private struct ChartCardPreviewContent: View {
             HStack(spacing: 0) {
                 ForEach(ranks, id: \.self) { rank in
                     HomeSectionItemCard(item: .song(Self.song(rank)), rank: rank) {}
-                        .padding(HomeCardItem.bleed)
+                        .padding(HomeCardLayout.bleed)
                 }
             }
         }

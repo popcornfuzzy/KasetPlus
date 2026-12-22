@@ -13,7 +13,8 @@ struct HomeFeedSnapshotTests {
 
         #expect(snapshot.numberOfSections == 2)
         #expect(snapshot.itemIdentifiers(inSection: .header(section.id)).count == 1)
-        #expect(snapshot.itemIdentifiers(inSection: .items(section.id)).count == 4)
+        // The whole shelf is one row item, hosted by one view and scrolled sideways inside it.
+        #expect(snapshot.itemIdentifiers(inSection: .items(section.id)).count == 1)
     }
 
     @Test("The same item in two shelves keeps unique identifiers")
@@ -24,19 +25,20 @@ struct HomeFeedSnapshotTests {
 
         let identifiers = snapshot.itemIdentifiers
         #expect(Set(identifiers).count == identifiers.count)
-        #expect(identifiers.count == 2 + first.items.count + second.items.count)
+        #expect(identifiers.count == 2 + 2)
     }
 
-    @Test("Only a chart shelf ranks its cards")
-    func chartsRankCards() {
+    @Test("Only a chart shelf carries its ranking flag")
+    func chartsCarryRankingFlag() {
         let chart = TestFixtures.makeHomeSection(title: "Top songs", itemCount: 3, isChart: true)
         let plain = TestFixtures.makeHomeSection(title: "New releases", itemCount: 3)
         let snapshot = HomeFeedSnapshot.make(sections: [chart, plain])
 
-        let ranks = snapshot.itemIdentifiers.compactMap { item -> Int? in
-            guard case let .card(_, _, rank) = item else { return nil }
-            return rank
+        let shelves = snapshot.itemIdentifiers.compactMap { item -> Bool? in
+            guard case let .shelf(_, items, isChart) = item else { return nil }
+            #expect(items.count == 3)
+            return isChart
         }
-        #expect(ranks == [1, 2, 3])
+        #expect(shelves == [true, false])
     }
 }

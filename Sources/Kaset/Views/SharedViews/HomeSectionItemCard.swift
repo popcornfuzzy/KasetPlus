@@ -12,6 +12,12 @@ import SwiftUI
 struct HomeSectionItemCard: View, Equatable {
     let item: HomeSectionItem
     let rank: Int?
+    /// Whether hover feedback (scale, shadow, the play badge) is active.
+    ///
+    /// The shelf feed passes `false` while it scrolls: a card the scrolling shelf carries under a
+    /// stationary pointer was not being pointed at, and its hover animation — spring scale, shadow
+    /// and the material play badge — ran on every scroll frame (ADR-0014, ADR-0045).
+    var isHoverEnabled: Bool = true
     let action: () -> Void
 
     /// Card dimensions.
@@ -23,19 +29,31 @@ struct HomeSectionItemCard: View, Equatable {
     /// the sort of per-card cost ADR-0014 removed from the playlist rows.
     private static let artworkSize = CGSize(width: cardWidth, height: cardHeight)
 
-    /// Hover state for play overlay.
+    /// Whether the pointer is over the card. Recorded even while hover is suspended: keeping it is
+    /// what lets the card the scroll stops under show its hover at once.
     @State private var isHovering = false
 
-    init(item: HomeSectionItem, rank: Int? = nil, action: @escaping () -> Void) {
+    /// Whether the hover feedback is drawn: the pointer is over the card and hover is enabled.
+    private var showsHover: Bool {
+        self.isHovering && self.isHoverEnabled
+    }
+
+    init(
+        item: HomeSectionItem,
+        rank: Int? = nil,
+        isHoverEnabled: Bool = true,
+        action: @escaping () -> Void
+    ) {
         self.item = item
         self.rank = rank
+        self.isHoverEnabled = isHoverEnabled
         self.action = action
     }
 
     /// Compares what the card draws. The action closure is a new value on every page render but never
     /// changes the card, so comparing it would defeat the point of the conformance.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.item == rhs.item && lhs.rank == rhs.rank
+        lhs.item == rhs.item && lhs.rank == rhs.rank && lhs.isHoverEnabled == rhs.isHoverEnabled
     }
 
     /// Fill for the play overlay shown on hover.
@@ -47,11 +65,9 @@ struct HomeSectionItemCard: View, Equatable {
         Button(action: self.action) {
             self.content(rank: self.rank)
         }
-        .buttonStyle(.interactiveCard)
+        .buttonStyle(.interactiveCard(isHoverEnabled: self.isHoverEnabled))
         .onHover { hovering in
-            withAnimation(AppAnimation.quick) {
-                self.isHovering = hovering
-            }
+            self.isHovering = hovering
         }
     }
 
@@ -92,18 +108,21 @@ struct HomeSectionItemCard: View, Equatable {
         .clipShape(.rect(cornerRadius: 8))
         .overlay {
             // Play overlay on hover (for songs)
-            if case .song = self.item, self.isHovering {
-                Circle()
-                    .fill(self.playOverlayStyle)
-                    .frame(width: 48, height: 48)
-                    .overlay {
-                        Image(systemName: "play.fill")
-                            .font(.title2)
-                            .foregroundStyle(.primary)
-                            .offset(x: 2)
-                    }
-                    .transition(.scale.combined(with: .opacity))
+            ZStack {
+                if case .song = self.item, self.showsHover {
+                    Circle()
+                        .fill(self.playOverlayStyle)
+                        .frame(width: 48, height: 48)
+                        .overlay {
+                            Image(systemName: "play.fill")
+                                .font(.title2)
+                                .foregroundStyle(.primary)
+                                .offset(x: 2)
+                        }
+                        .transition(.scale.combined(with: .opacity))
+                }
             }
+            .animation(AppAnimation.quick, value: self.showsHover)
         }
     }
 

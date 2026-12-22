@@ -98,7 +98,9 @@ final class YouTubeCommentsClient: YouTubeCommentsClientProtocol {
         // The watch page's `next` names the comment section's token; the threads themselves are the
         // page that token opens.
         let watchPage = try await self.request(endpoint: "next", body: ["videoId": videoId])
-        let tokens = CommentParser.sectionTokens(in: watchPage)
+        let tokens = await JSONPayload(value: watchPage).parseOffMain { payload in
+            CommentParser.sectionTokens(in: payload)
+        }
         guard !tokens.isEmpty else {
             self.logger.info("No comment section for \(videoId): comments are turned off")
             throw CommentsError.commentsTurnedOff
@@ -117,7 +119,9 @@ final class YouTubeCommentsClient: YouTubeCommentsClientProtocol {
 
         guard var page else { throw CommentsError.commentsTurnedOff }
         if page.totalCount == nil {
-            page.totalCount = CommentParser.parse(watchPage).totalCount
+            page.totalCount = await JSONPayload(value: watchPage).parseOffMain { payload in
+                CommentParser.parse(payload).totalCount
+            }
         }
         self.logger.info("Comments for \(videoId): \(page.comments.count) threads, total: \(page.totalCount ?? "-")")
         return page
@@ -126,7 +130,9 @@ final class YouTubeCommentsClient: YouTubeCommentsClientProtocol {
     func comments(continuation: String) async throws -> CommentPage {
         guard !continuation.isEmpty else { throw YTMusicError.invalidInput("A continuation is required") }
         let page = try await self.request(endpoint: "next", body: ["continuation": continuation])
-        return CommentParser.parse(page)
+        return await JSONPayload(value: page).parseOffMain { payload in
+            CommentParser.parse(payload)
+        }
     }
 
     // MARK: - Writing
