@@ -46,6 +46,11 @@ Cast by streaming Kaset's own decoded audio to the Cast Default Media Receiver o
    recording because it is invisible everywhere else: **every Core Audio call succeeds, the tap starts, and it
    even mutes the processes it covers, but it delivers only silence.** The streamer therefore checks captured
    buffers for digital silence and names the permission when it sees nothing else.
+   The capture rate is the aggregate device's nominal rate, not the tap's. With 44.1 kHz speakers the tap
+   (and the aggregate's input stream) still report 48 kHz while the I/O callback delivers 44,100 frames a
+   second. Labelled 48 kHz, that audio plays 8.8% fast and sharp, and the receiver runs dry and rebuffers
+   every few seconds. `AudioTapFormatLayout.captureFormat` takes the rate from the device. It is read once,
+   when casting starts: if the output device changes rate mid-cast, cast again.
 2. **Encode** — an `AudioConverter` produces AAC-LC access units at the tap's sample rate; each access unit is
    wrapped in a 7-byte ADTS header so the receiver can play the stream as `audio/aac`.
 
@@ -54,7 +59,9 @@ Cast by streaming Kaset's own decoded audio to the Cast Default Media Receiver o
    delivers a fraction of one, and answering the follow-up call with zero made the encoder flush and then
    produce nothing at all for the rest of the session. The encoder therefore queues captured PCM and only
    starts a conversion once it can satisfy the request from real audio, padding a request with silence only as
-   a last resort (metered by `paddedFrameCount`, because padding stretches playback).
+   a last resort (metered by `paddedFrameCount`, because padding stretches playback). Audio a conversion does
+   not consume stays queued: capture buffers need not add up to whole AAC frames, and discarding the
+   remainder dropped 8–27% of the stream for buffer sizes such as 480 frames.
 3. **Serve** — an `NWListener` HTTP server on an ephemeral port streams the encoded audio as endless chunked
    responses, advertised on the local address the control connection is using — the interface the device can
    actually reach.

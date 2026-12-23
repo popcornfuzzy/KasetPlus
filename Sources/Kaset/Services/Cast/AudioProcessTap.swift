@@ -50,7 +50,7 @@ enum AudioProcessTapError: LocalizedError {
 /// ``CATapMuteBehavior/mutedWhenTapped`` keeps the captured audio out of the local speakers, so
 /// casting does not play the same track twice.
 final class AudioProcessTap: @unchecked Sendable {
-    /// Stream format produced by the tap.
+    /// Format of the captured buffers, at the rate the capture device really delivers them.
     let format: AudioStreamBasicDescription
 
     /// How ``format`` maps onto captured buffers.
@@ -145,10 +145,22 @@ final class AudioProcessTap: @unchecked Sendable {
             }
         }
 
+        // The I/O callback runs at the aggregate's rate, which follows the output device. The tap's own
+        // format, and even the input stream's, can claim another one (see ADR-0015).
+        let captureFormat = AudioTapFormatLayout.captureFormat(
+            tapFormat: tapFormat,
+            deviceSampleRate: try? aggregateDevice.nominalSampleRate
+        )
+        if captureFormat.mSampleRate != tapFormat.mSampleRate {
+            DiagnosticsLogger.cast.info(
+                "The tap reports \(Int(tapFormat.mSampleRate)) Hz but is captured at \(Int(captureFormat.mSampleRate)) Hz"
+            )
+        }
+
         self.tap = tap
         self.aggregateDevice = aggregateDevice
-        self.format = tapFormat
-        self.layout = AudioTapFormatLayout(format: tapFormat)
+        self.format = captureFormat
+        self.layout = AudioTapFormatLayout(format: captureFormat)
         self.tappedProcessIDs = tappedProcessIDs
     }
 

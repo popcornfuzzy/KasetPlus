@@ -211,12 +211,18 @@ final class AACStreamEncoder {
         self.queuedFrameCount += buffer.frameCount
     }
 
-    /// Discards the queued audio, called once it has been handed to a conversion.
-    private func resetQueue() {
+    /// Drops the audio a conversion consumed and keeps the rest for the next one.
+    ///
+    /// Capture buffers rarely add up to whole AAC frames, so discarding the remainder would cut audio
+    /// out of the stream on every conversion.
+    private func dequeue(frameCount: Int) {
+        guard self.queuedFrameCount > 0 else { return }
+        let consumed = min(frameCount, self.queuedFrameCount)
         for index in 0 ..< self.queuedBuffers.count {
-            self.queuedBuffers[index].removeAll(keepingCapacity: true)
+            let bytesPerFrame = self.queuedBuffers[index].count / self.queuedFrameCount
+            self.queuedBuffers[index] = Data(self.queuedBuffers[index].dropFirst(consumed * bytesPerFrame))
         }
-        self.queuedFrameCount = 0
+        self.queuedFrameCount -= consumed
     }
 
     // MARK: - Conversion
@@ -246,8 +252,6 @@ final class AACStreamEncoder {
             )
             offset += bufferByteSizes[index]
         }
-
-        self.resetQueue()
 
         let outputCapacity = packetCapacity * self.maximumOutputPacketSize
         let outputBufferList = AudioBufferList.allocate(maximumBuffers: 1)
@@ -284,6 +288,8 @@ final class AACStreamEncoder {
                 descriptions.baseAddress
             )
         }
+
+        self.dequeue(frameCount: self.conversionContext.providedFrameCount)
 
         // A request the converter could not satisfy from real audio was padded, so ask for more input
         // next time rather than letting every conversion stretch the stream.
@@ -361,7 +367,9 @@ final class ConversionContext: @unchecked Sendable {
     private var bytesPerBufferFrame: [Int] = []
     private var channelsPerBuffer: UInt32 = 2
     private var totalFrameCount = 0
-    private var providedFrameCount = 0
+
+    /// Frames of captured audio handed over during the current conversion.
+    private(set) var providedFrameCount = 0
 
     /// Frames of silence handed over during the current conversion.
     private(set) var paddedFrameCount = 0
@@ -422,10 +430,9 @@ final class ConversionContext: @unchecked Sendable {
         let remaining = self.totalFrameCount - self.providedFrameCount
         let supplied = min(requested, remaining)
 
-        // Padding keeps a request answerable when the converter asks for more than the queued audio
-        // covers, which happens once per converter while it primes. Answering zero instead would end
-        // the stream for good.
-        let isPadding = supplied < requested
+        // A short answer is fine while real audio is left: the converter calls back for the rest.
+        // Only an exhausted queue is padded, because answering zero would end the stream for good.
+        let isPadding = supplied == 0
         let frames = isPadding ? requested : supplied
         let maximumBytesPerFrame = self.bytesPerBufferFrame.max() ?? 0
 

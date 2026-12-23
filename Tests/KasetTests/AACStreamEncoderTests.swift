@@ -95,6 +95,20 @@ struct AACStreamEncoderTests {
         #expect(parsed.frames.count == 92, "produced \(parsed.frames.count) frames")
     }
 
+    @Test("Loses no audio when capture buffers do not add up to AAC frames", arguments: [256, 471, 480, 557, 940, 1115])
+    func keepsTheRemainderOfEachConversion(bufferFrames: Int) throws {
+        let encoder = try AACStreamEncoder(anyFormat: interleaved48kStereo)
+        let frames = 480_000
+
+        let encoded = try self.encode(encoder: encoder, frames: frames, bufferFrames: bufferFrames)
+
+        let parsed = try #require(ADTSStream.parse(encoded))
+        // Everything but what is still queued or priming comes out: a few AAC frames, however long the stream.
+        #expect(parsed.frames.count >= frames / 1024 - 4, "produced \(parsed.frames.count) frames")
+        #expect(parsed.frames.count <= frames / 1024)
+        #expect(encoder.paddedFrameCount == 0)
+    }
+
     @Test("Queues the fraction of a frame that capture delivers")
     func queuesPartialFrames() throws {
         let encoder = try AACStreamEncoder(anyFormat: interleaved48kStereo)
@@ -207,6 +221,7 @@ struct AACStreamEncoderTests {
     private func encode(
         encoder: AACStreamEncoder,
         frames: Int,
+        bufferFrames: Int = 512,
         amplitude: Float = 0.5,
         usesNoise: Bool = false
     ) throws -> Data {
@@ -215,7 +230,7 @@ struct AACStreamEncoderTests {
         var sampleOffset = 0
 
         while remaining > 0 {
-            let frameCount = min(512, remaining)
+            let frameCount = min(bufferFrames, remaining)
             let buffer = self.interleavedBuffer(
                 frameCount: frameCount,
                 startFrame: sampleOffset,

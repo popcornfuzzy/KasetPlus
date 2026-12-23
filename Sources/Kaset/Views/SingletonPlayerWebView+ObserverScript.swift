@@ -77,11 +77,17 @@ extension SingletonPlayerWebView {
                 setTimeout(() => { isEnforcingVolume = false; }, 50);
             }
 
+            // The media is observed whether or not the player bar exists: a hidden page can play
+            // without ever rendering its bar, and waiting for it froze Kaset at 0:00.
+            function startObserving() {
+                waitForPlayerBar();
+                setupVideoListeners();
+            }
+
             function waitForPlayerBar() {
                 const playerBar = document.querySelector('ytmusic-player-bar');
                 if (playerBar) {
                     setupObserver(playerBar);
-                    setupVideoListeners();
                     return;
                 }
                 setTimeout(waitForPlayerBar, 500);
@@ -543,9 +549,9 @@ extension SingletonPlayerWebView {
             }
 
             if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', waitForPlayerBar);
+                document.addEventListener('DOMContentLoaded', startObserving);
             } else {
-                waitForPlayerBar();
+                startObserving();
             }
         })();
         """

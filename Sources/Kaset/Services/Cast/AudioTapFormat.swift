@@ -68,6 +68,20 @@ struct AudioTapFormatLayout: Sendable, Equatable {
         self.bytesPerFrame = max(Int(format.mBytesPerFrame), 1)
     }
 
+    /// The format captured buffers really have: the tap's sample layout at the capture device's rate.
+    ///
+    /// Labelling 44.1 kHz audio as 48 kHz makes the receiver play faster than audio arrives, so it
+    /// stops to rebuffer every few seconds.
+    static func captureFormat(
+        tapFormat: AudioStreamBasicDescription,
+        deviceSampleRate: Double?
+    ) -> AudioStreamBasicDescription {
+        guard let deviceSampleRate, deviceSampleRate > 0 else { return tapFormat }
+        var format = tapFormat
+        format.mSampleRate = deviceSampleRate
+        return format
+    }
+
     /// The total payload size expected for a buffer carrying `frameCount` frames.
     func payloadByteCount(frameCount: Int) -> Int {
         self.bytesPerFrame * frameCount
