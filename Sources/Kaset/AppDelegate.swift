@@ -170,9 +170,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let window = event.window
         let location = event.locationInWindow
         let hitView = window?.contentView?.hitTest(location)
+        // A click on a window mid-transition can carry a non-finite location (seen as NaN),
+        // and converting that to Int traps the Debug build.
+        let point = location.x.isFinite && location.y.isFinite
+            ? "\(Int(location.x)),\(Int(location.y))"
+            : "\(location.x),\(location.y)"
         let message = "Click: window=\(window.map { String(describing: type(of: $0)) } ?? "nil") "
             + "title=\(window?.title ?? "-") "
-            + "at=\(Int(location.x)),\(Int(location.y)) "
+            + "at=\(point) "
             + "hit=\(hitView.map { String(describing: type(of: $0)) } ?? "nil") "
             + "appActive=\(NSApp.isActive) windowIsKey=\(window?.isKeyWindow ?? false)"
         DiagnosticsLogger.ui.info("\(message, privacy: .public)")

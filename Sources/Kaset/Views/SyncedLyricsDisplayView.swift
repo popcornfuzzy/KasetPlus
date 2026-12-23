@@ -172,6 +172,9 @@ struct SyncedLyricsDisplayView: View {
     /// and what the panel and the sidebar leave it at. A caller that is tracing the rows rather than
     /// the words pins one.
     var animationStyle: LyricsAnimationStyle?
+    /// Forces the SwiftUI renderer for styles that also have a Core Animation scene. Used only by
+    /// the offscreen lyrics probe to compare the two renderers on the same style.
+    var forcesSwiftUIRenderer: Bool = false
     /// Whether the sheet may be scrolled by hand.
     ///
     /// The Now Playing sidebar shows this same sheet in a window three lines tall, where the
@@ -315,6 +318,7 @@ struct SyncedLyricsDisplayView: View {
         statedWindowVisible: Bool? = nil,
         allowsScrolling: Bool = true,
         animationStyle: LyricsAnimationStyle? = nil,
+        forcesSwiftUIRenderer: Bool = false,
         lineFontSize: CGFloat? = nil,
         palette: LyricsSheetPalette = .panel,
         onSeek: @escaping (Int) -> Void
@@ -324,6 +328,7 @@ struct SyncedLyricsDisplayView: View {
         self.isPlaying = isPlaying
         self.emphasis = emphasis
         self.animationStyle = animationStyle
+        self.forcesSwiftUIRenderer = forcesSwiftUIRenderer
         self.isCovered = isCovered
         self.statedWindowVisible = statedWindowVisible
         self.allowsScrolling = allowsScrolling
@@ -547,7 +552,8 @@ struct SyncedLyricsDisplayView: View {
             richTiming: self.richTiming(for: style),
             fontSize: self.lineFontSize ?? self.palette.lineFontSize,
             palette: self.palette,
-            seekAction: self.seekAction
+            seekAction: self.seekAction,
+            forcesSwiftUIRenderer: self.forcesSwiftUIRenderer
         )
         .equatable()
         .frame(maxWidth: .infinity, alignment: alignment)
@@ -1272,6 +1278,8 @@ struct SyncedLineView: View, @MainActor Equatable {
     /// The surface's colours and metrics (see ``LyricsSheetPalette``).
     var palette: LyricsSheetPalette = .panel
     let seekAction: LyricsSeekAction
+    /// Forces the SwiftUI renderer for A/B measurements (`KaraokeLayerScene` is skipped).
+    var forcesSwiftUIRenderer: Bool = false
 
     /// Equality of everything a row draws, so SwiftUI skips a row whose inputs did not change.
     /// The clock and layout cache are compared by identity; the seek box too, so its handler can
@@ -1293,6 +1301,7 @@ struct SyncedLineView: View, @MainActor Equatable {
             && lhs.fontSize == rhs.fontSize
             && lhs.palette == rhs.palette
             && lhs.seekAction === rhs.seekAction
+            && lhs.forcesSwiftUIRenderer == rhs.forcesSwiftUIRenderer
     }
 
     var body: some View {
@@ -1307,15 +1316,21 @@ struct SyncedLineView: View, @MainActor Equatable {
             style: self.style
         )
 
-        return KaraokeTimeSource(
-            line: self.line,
-            words: layout.words,
-            status: self.status,
-            isLive: self.isLive,
-            clock: self.clock,
-            minimumFrameInterval: self.minimumFrameInterval
-        ) { displayTimeMs in
-            self.content(at: displayTimeMs, layout: layout, backgroundLayout: backgroundLayout)
+        return Group {
+            if self.usesLayerRenderer(layout: layout, backgroundLayout: backgroundLayout) {
+                self.layerContent(layout: layout, backgroundLayout: backgroundLayout)
+            } else {
+                KaraokeTimeSource(
+                    line: self.line,
+                    words: layout.words,
+                    status: self.status,
+                    isLive: self.isLive,
+                    clock: self.clock,
+                    minimumFrameInterval: self.minimumFrameInterval
+                ) { displayTimeMs in
+                    self.content(at: displayTimeMs, layout: layout, backgroundLayout: backgroundLayout)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: self.alignment)
         .opacity(self.lineEmphasis.opacity)
@@ -1338,6 +1353,72 @@ struct SyncedLineView: View, @MainActor Equatable {
     /// The edge this row is drawn against: a duet's second singer gets the trailing one.
     private var alignment: Alignment {
         self.isTrailingAligned ? .trailing : .leading
+    }
+
+    /// Whether this row is drawn by the Core Animation renderer: the classic word-timed wipe.
+    ///
+    /// The classic style is the base the other styles extend; its scene (`KaraokeLayerScene`) is
+    /// the one the layer path starts with. The rich styles stay on the SwiftUI renderer until they
+    /// are ported, and a line-synced line (either part of the row) stays on SwiftUI because it is a
+    /// single text layer revealed once, which the view already draws without per-word layers.
+    private func usesLayerRenderer(layout: KaraokeLineLayout, backgroundLayout: KaraokeLineLayout?) -> Bool {
+        guard !self.forcesSwiftUIRenderer else { return false }
+        let hasLead = !self.line.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard hasLead else { return false }
+        // Braccato (word-timed and its staggered line-synced words) is ported to the layer scene.
+        if self.style == .braccato { return true }
+        guard self.style == .appleMusic else { return false }
+        guard !layout.isLineSynced else { return false }
+        if let backgroundLayout, backgroundLayout.isLineSynced { return false }
+        return true
+    }
+
+    /// The classic word-timed wipe as two layer scenes (lead and backing vocal), each advanced by
+    /// its own display link. Nothing here ticks with SwiftUI while the row is live.
+    private func layerContent(layout: KaraokeLineLayout, backgroundLayout: KaraokeLineLayout?) -> some View {
+        let hasLead = !self.line.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        return VStack(
+            alignment: self.palette.alignsContentToSingerEdge && self.isTrailingAligned ? .trailing : .leading,
+            spacing: self.palette.stackingSpacing
+        ) {
+            if hasLead {
+                KaraokeLayerLineView(
+                    layout: layout,
+                    line: self.line,
+                    status: self.status,
+                    isLive: self.isLive,
+                    clock: self.clock,
+                    minimumFrameInterval: self.minimumFrameInterval,
+                    color: self.palette.leadColor,
+                    emphasis: self.emphasis,
+                    showsGlow: self.showsGlow,
+                    lineSpacing: self.palette.lineSpacing,
+                    style: self.style,
+                    richTiming: self.richTiming,
+                    isTrailingAligned: self.isTrailingAligned
+                )
+                .fixedSize(horizontal: false, vertical: self.palette.fixesLineSize)
+            }
+            if let backgroundLayout {
+                KaraokeLayerLineView(
+                    layout: backgroundLayout,
+                    line: self.line.backingVocalLine,
+                    status: self.status,
+                    isLive: self.isLive,
+                    clock: self.clock,
+                    minimumFrameInterval: self.minimumFrameInterval,
+                    color: self.palette.backgroundVocalColor,
+                    emphasis: self.emphasis,
+                    showsGlow: self.showsGlow,
+                    lineSpacing: self.palette.lineSpacing,
+                    style: self.style,
+                    richTiming: self.richTiming,
+                    isTrailingAligned: self.isTrailingAligned
+                )
+                .fixedSize(horizontal: false, vertical: self.palette.fixesLineSize)
+            }
+        }
     }
 
     @ViewBuilder

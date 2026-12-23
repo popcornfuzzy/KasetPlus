@@ -1,5 +1,115 @@
 import AppKit
 
+// MARK: - WindowTitlebarDrag
+
+/// The app's own titlebar drag, used by the page's band and the fullscreen player's strip.
+///
+/// On macOS 27 the window server can refuse or cancel a native titlebar drag, so the window follows the
+/// pointer for a moment and then stays put. Moving the window from `mouseDragged` works every time. When
+/// the window server does take the drag (`windowWillMove`), the tracker stops moving the window, so the
+/// two never fight. See ADR-0035 and ADR-0078.
+@MainActor
+final class WindowTitlebarDrag {
+    /// Where the window was, and where the pointer was, when the press came in.
+    private var origin: NSPoint?
+    private var mouse: NSPoint?
+    private var serverTookOver = false
+    private var willMoveObserver: (any NSObjectProtocol)?
+
+    /// The pointer has to move this far before the window follows, so a click stays a click.
+    static let threshold: CGFloat = 2.5
+
+    func mouseDown(with event: NSEvent, in window: NSWindow) {
+        self.reset()
+        self.origin = window.frame.origin
+        self.mouse = NSEvent.mouseLocation
+        self.willMoveObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willMoveNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.serverTookOver = true
+            }
+        }
+        guard event.clickCount == 2 else { return }
+        self.reset()
+        Self.performDoubleClickAction(on: window)
+    }
+
+    func mouseDragged(in window: NSWindow) {
+        guard let origin = self.origin, let mouse = self.mouse, !self.serverTookOver else { return }
+        let now = NSEvent.mouseLocation
+        let delta = NSPoint(x: now.x - mouse.x, y: now.y - mouse.y)
+        guard abs(delta.x) > Self.threshold || abs(delta.y) > Self.threshold else { return }
+        window.setFrameOrigin(Self.draggedOrigin(from: origin, mouse: mouse, to: now))
+    }
+
+    /// The window's origin while the pointer is at `current`: the origin at the press plus the pointer's
+    /// move since. Stated as a function so the sign convention is covered without a window.
+    static func draggedOrigin(from origin: NSPoint, mouse: NSPoint, to current: NSPoint) -> NSPoint {
+        NSPoint(x: origin.x + (current.x - mouse.x), y: origin.y + (current.y - mouse.y))
+    }
+
+    func mouseUp() {
+        self.reset()
+    }
+
+    private func reset() {
+        if let willMoveObserver {
+            NotificationCenter.default.removeObserver(willMoveObserver)
+        }
+        self.willMoveObserver = nil
+        self.origin = nil
+        self.mouse = nil
+        self.serverTookOver = false
+    }
+
+    /// The system's double-click action on a titlebar (`AppleActionOnDoubleClick`).
+    private static func performDoubleClickAction(on window: NSWindow) {
+        switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize" {
+        case "Minimize":
+            window.performMiniaturize(nil)
+        case "None":
+            break
+        default:
+            window.performZoom(nil)
+        }
+    }
+}
+
+/// The fullscreen player's titlebar strip: a transparent view over the window's top band while the player
+/// covers the window. It takes the press the covered page band used to take and moves the window through
+/// `WindowTitlebarDrag`.
+@MainActor
+final class PlayerTitlebarDragStripView: NSView {
+    private let drag = WindowTitlebarDrag()
+
+    /// The drag is the app's here; the window server must not start one of its own.
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        self.drag.mouseDown(with: event, in: window)
+    }
+
+    override func mouseDragged(with _: NSEvent) {
+        guard let window else { return }
+        self.drag.mouseDragged(in: window)
+    }
+
+    override func mouseUp(with _: NSEvent) {
+        self.drag.mouseUp()
+    }
+
+    /// The window menu AppKit shows on a titlebar right-click.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        window?.contentView?.superview?.menu(for: event) ?? super.menu(for: event)
+    }
+}
+
 // MARK: - WindowBarBackdropView
 
 /// The bar's surface over the page column, and the page column's titlebar.
@@ -66,45 +176,29 @@ final class WindowBarBackdropView: NSView {
         return self.bounds.contains(local) ? self : nil
     }
 
-    /// Where the window was, and where the pointer was, when the press came in.
-    private var dragOrigin: NSPoint?
-    private var dragMouse: NSPoint?
-    /// The pointer has to move this far before the window follows, so a click stays a click.
-    private static let dragThreshold: CGFloat = 2.5
+    private let drag = WindowTitlebarDrag()
 
     /// Dragging the strip moves the window, exactly as dragging the titlebar does.
     ///
-    /// Tracked here rather than handed to the window server (`NSWindow.performDrag(with:)`): the strip
-    /// reported that press and the window never moved.
+    /// Tracked here rather than handed to the window server (see `WindowTitlebarDrag`).
     override func mouseDown(with event: NSEvent) {
         guard let window else { return }
-        self.dragOrigin = window.frame.origin
-        self.dragMouse = NSEvent.mouseLocation
-        guard event.clickCount == 2 else { return }
-        self.dragOrigin = nil
-        self.dragMouse = nil
-        Self.performDoubleClickAction(on: window)
+        self.drag.mouseDown(with: event, in: window)
     }
 
-    override func mouseDragged(with event: NSEvent) {
-        guard let window,
-              let origin = self.dragOrigin,
-              let start = self.dragMouse else { return }
-        let now = NSEvent.mouseLocation
-        let delta = NSPoint(x: now.x - start.x, y: now.y - start.y)
-        guard abs(delta.x) > Self.dragThreshold || abs(delta.y) > Self.dragThreshold else { return }
-        window.setFrameOrigin(Self.draggedOrigin(from: origin, mouse: start, to: now))
+    override func mouseDragged(with _: NSEvent) {
+        guard let window else { return }
+        self.drag.mouseDragged(in: window)
     }
 
     /// The window's origin while the pointer is at `current`: the origin at the press plus the pointer's
     /// move since. Stated as a function so the sign convention is covered without a window.
     static func draggedOrigin(from origin: NSPoint, mouse: NSPoint, to current: NSPoint) -> NSPoint {
-        NSPoint(x: origin.x + (current.x - mouse.x), y: origin.y + (current.y - mouse.y))
+        WindowTitlebarDrag.draggedOrigin(from: origin, mouse: mouse, to: current)
     }
 
     override func mouseUp(with _: NSEvent) {
-        self.dragOrigin = nil
-        self.dragMouse = nil
+        self.drag.mouseUp()
     }
 
     /// The window menu AppKit shows on a titlebar right-click.
@@ -121,18 +215,6 @@ final class WindowBarBackdropView: NSView {
             return
         }
         target.scrollWheel(with: event)
-    }
-
-    /// The system's double-click action on a titlebar (`AppleActionOnDoubleClick`).
-    private static func performDoubleClickAction(on window: NSWindow) {
-        switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize" {
-        case "Minimize":
-            window.performMiniaturize(nil)
-        case "None":
-            break
-        default:
-            window.performZoom(nil)
-        }
     }
 
     /// Enter/exit tracking is what tells the controller the pointer reached the band; the click path is

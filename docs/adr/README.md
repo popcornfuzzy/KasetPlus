@@ -107,3 +107,5 @@ What becomes easier or more difficult because of this change?
 | [0075](0075-comment-writes-and-gifs.md) | Comment Writes and Read-Only GIFs Stay on the Music Host | Accepted |
 | [0076](0076-lyrics-pause-when-window-is-hidden.md) | Lyrics Pause When Their Window Is Hidden or Occluded | Accepted |
 | [0077](0077-playlist-header-artwork-cache.md) | The Playlist Header Cover Reads from the Cache | Accepted |
+| [0078](0078-fullscreen-player-window-drag.md) | The Fullscreen Player Drags the Window Through the App's Own Titlebar Drag | Accepted |
+| [0079](0079-core-animation-karaoke-renderer.md) | The Classic Karaoke Wipe on Core Animation Layers | Accepted |

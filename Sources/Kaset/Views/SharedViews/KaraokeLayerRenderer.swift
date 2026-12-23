@@ -1,0 +1,2053 @@
+import AppKit
+import CoreImage
+import CoreText
+import QuartzCore
+import SwiftUI
+
+// MARK: - KaraokeFlow
+
+/// Greedy word flow shared by the SwiftUI layout (`KaraokeWordFlowLayout`) and the Core Animation
+/// renderer, so the two cannot wrap a line differently.
+enum KaraokeFlow {
+    struct Row: Equatable {
+        var indices: [Int] = []
+        var width: CGFloat = 0
+    }
+
+    /// Greedy first-fit rows, matching what `Text` does with the same words as one string.
+    static func rows(widths: [CGFloat], gaps: [CGFloat], maxWidth: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var current = Row()
+
+        for index in widths.indices {
+            let gap = gaps.indices.contains(index) ? gaps[index] : 0
+            let needed = current.indices.isEmpty ? widths[index] : gap + widths[index]
+            if !current.indices.isEmpty, current.width + needed > maxWidth {
+                rows.append(current)
+                current = Row()
+            }
+
+            current.width += current.indices.isEmpty ? widths[index] : needed
+            current.indices.append(index)
+        }
+
+        if !current.indices.isEmpty { rows.append(current) }
+        return rows
+    }
+
+    /// The height of a block of rows.
+    static func height(rowCount: Int, lineHeight: CGFloat, lineSpacing: CGFloat) -> CGFloat {
+        CGFloat(rowCount) * lineHeight + CGFloat(max(0, rowCount - 1)) * lineSpacing
+    }
+
+    /// Where each word of a row starts, measured from the leading edge of the line's box.
+    ///
+    /// Right-to-left text starts at the trailing edge by its own script; a trailing-aligned row is
+    /// shifted left by its own width so the row ends on the trailing edge while its words still read
+    /// forwards. Identical to `KaraokeWordFlowLayout.placeSubviews`.
+    static func origins(
+        row: Row,
+        widths: [CGFloat],
+        gaps: [CGFloat],
+        boundsWidth: CGFloat,
+        isRightToLeft: Bool,
+        isTrailingAligned: Bool
+    ) -> [(index: Int, x: CGFloat)] {
+        var pen = isRightToLeft
+            ? boundsWidth
+            : (isTrailingAligned ? boundsWidth - row.width : 0)
+        var placements: [(index: Int, x: CGFloat)] = []
+        placements.reserveCapacity(row.indices.count)
+
+        for (position, index) in row.indices.enumerated() {
+            if position > 0 {
+                let gap = gaps.indices.contains(index) ? gaps[index] : 0
+                pen += isRightToLeft ? -gap : gap
+            }
+            let width = widths.indices.contains(index) ? widths[index] : 0
+            placements.append((index, isRightToLeft ? pen - width : pen))
+            pen += isRightToLeft ? -width : width
+        }
+        return placements
+    }
+}
+
+// MARK: - KaraokeLayerScene
+
+/// One karaoke line as a Core Animation layer tree with its own timeline.
+///
+/// The tree is built once per line: each word is a set of text layers whose movement is a
+/// `CAKeyframeAnimation` on that tree, and the tree is scrubbed by one number — the root layer's
+/// `timeOffset` — on a container fixed at `speed = 0`. After build, no Swift runs per display frame
+/// to draw anything: Core Animation evaluates the keyframes and composites the layers on the GPU.
+///
+/// Two looks are built here from the same measured layout:
+/// - **Classic (`.appleMusic`)**: one masked lit copy per word, with a feathered gradient edge and a
+///   blurred halo. The mask's two gradient stops move across the word's fill window.
+/// - **Rich (`.braccato`, and the shared envelopes of `.betterLyrics`)**: per-letter layers masked
+///   to their character cells, a crisp moving band as the swipe, each letter's own float/scale from
+///   `RichLyricsAnimation.letterFloat`, the word's wobble from `RichLyricsAnimation.wobble`, and a
+///   blurred bloom on its own opacity envelope. Braccato's line-synced words draw as staggered
+///   per-word fades with the whole-word lift.
+///
+/// Text is rasterized **once per word** into a bitmap at the display's backing scale, not per frame
+/// and not per layout pass.
+@available(macOS 26.0, *)
+@MainActor
+final class KaraokeLayerScene {
+    /// The root of the line's layer tree. Host it at the line's size and set its `timeOffset`
+    /// through `setTime(_:)`; it stays at `speed = 0` so the clock is ours to scrub (seeking, pausing
+    /// and the row hand-off are all just another `timeOffset`).
+    let rootLayer: CALayer
+    /// The size the line laid out at, given the width it was built for.
+    let size: CGSize
+
+    /// The lyric time, in milliseconds, that local time zero corresponds to. All keyframe begin
+    /// times are positive offsets from it.
+    let originMs: Double
+
+    /// The position at which every animation on a rich line has finished and holds its settled
+    /// values (Braccato holds the wobble's rest lift and the wave's settle). `nil` for styles whose
+    /// settled frame is the ordinary frame at the clock's position.
+    let settledTimeMs: Double?
+
+    private let fontSize: CGFloat
+    private let emphasis: Double
+    private let showsGlow: Bool
+    private let dimOpacity: Double
+    private let lineHeight: CGFloat
+    private let style: LyricsAnimationStyle
+    private let timing: RichLyricsTiming
+    private var wordLayers: [WordLayers] = []
+    private var richWordLayers: [RichWordLayers] = []
+    private var lineWordLayers: [LineWordLayers] = []
+
+    /// One classic word's layers and the values needed to put them into a static state.
+    private struct WordLayers {
+        let word: KaraokeWord
+        let textWidth: CGFloat
+        let isRightToLeft: Bool
+        let fillMasks: [CAGradientLayer]
+        let glowMask: CAGradientLayer?
+        let glow: CALayer?
+        let dimLayers: [CALayer]
+        let crest: CrestLayers?
+    }
+
+    /// The classic word's lifted crest: the word is cut into the cells the crest carries and the
+    /// rest, and the crest is lifted while its swell is running (see `KaraokeWordView.lift`).
+    private struct CrestLayers {
+        let characters: [KaraokeCharacter]
+        let characterWidths: [CGFloat]
+        /// A mask is owned by one layer, so the dim and lit halves each carry their own pair.
+        let baseMasks: [CAShapeLayer]
+        let crestMasks: [CAShapeLayer]
+        let crestContainers: [CALayer]
+    }
+
+    /// One rich word's layers and the values needed to put them into a static state.
+    private struct RichWordLayers {
+        let word: KaraokeWord
+        let textWidth: CGFloat
+        let textHeight: CGFloat
+        let isRightToLeft: Bool
+        let wobble: CALayer
+        let letters: [RichLetterLayers]
+        let glow: CALayer?
+        let glowMask: CAGradientLayer?
+    }
+
+    private struct RichLetterLayers {
+        let layer: CALayer
+        let dim: CALayer
+        let mask: CAGradientLayer
+        let wave: RichLyricsLetterWave?
+        let center: CGPoint
+        /// The letter's cell as shares of the word's box, in reading order.
+        let startShare: Double
+        let endShare: Double
+    }
+
+    /// One word of a line-synced rich line and the layers a static evaluation touches.
+    private struct LineWordLayers {
+        let word: KaraokeWord
+        let container: CALayer
+        let dim: CALayer
+        let lit: CALayer
+    }
+
+    init(
+        layout: KaraokeLineLayout,
+        textColor: CGColor,
+        width: CGFloat,
+        lineSpacing: CGFloat,
+        dimOpacity: Double,
+        emphasis: Double,
+        showsGlow: Bool,
+        style: LyricsAnimationStyle = .appleMusic,
+        timing: RichLyricsTiming = .standard,
+        isTrailingAligned: Bool,
+        isRightToLeft: Bool,
+        scale: CGFloat
+    ) {
+        self.fontSize = layout.fontSize
+        self.emphasis = emphasis
+        self.showsGlow = showsGlow
+        self.dimOpacity = dimOpacity
+        self.lineHeight = layout.lineHeight
+        self.style = style
+        self.timing = timing
+
+        let rows = KaraokeFlow.rows(widths: layout.textWidths, gaps: layout.gaps, maxWidth: width)
+        let height = KaraokeFlow.height(
+            rowCount: rows.count,
+            lineHeight: layout.lineHeight,
+            lineSpacing: lineSpacing
+        )
+        let minStart = layout.words.map(\.fillStartMs).min() ?? 0
+        self.originMs = minStart - 3000
+        self.size = CGSize(width: width, height: max(height, 1))
+        self.settledTimeMs = Self.settledTime(layout: layout, style: style, timing: timing)
+
+        let root = CALayer()
+        root.anchorPoint = .zero
+        root.position = .zero
+        root.bounds = CGRect(origin: .zero, size: self.size)
+        root.masksToBounds = false
+        root.speed = 0
+        root.timeOffset = 0
+        self.rootLayer = root
+
+        let font = NSFont.systemFont(ofSize: layout.fontSize, weight: Self.nsWeight(for: layout.weight))
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        if style == .braccato || style == .betterLyrics {
+            self.buildRich(
+                layout: layout,
+                root: root,
+                rows: rows,
+                font: font,
+                textColor: textColor,
+                lineSpacing: lineSpacing,
+                dimOpacity: dimOpacity,
+                isTrailingAligned: isTrailingAligned,
+                isRightToLeft: isRightToLeft,
+                scale: scale
+            )
+        } else {
+            self.buildClassic(
+                layout: layout,
+                root: root,
+                rows: rows,
+                font: font,
+                textColor: textColor,
+                lineSpacing: lineSpacing,
+                dimOpacity: dimOpacity,
+                isTrailingAligned: isTrailingAligned,
+                isRightToLeft: isRightToLeft,
+                scale: scale
+            )
+        }
+    }
+
+    /// The settled time of a rich line: the latest moment any word's animation ends and holds.
+    /// Only Braccato holds its settled lift (`RichLyricsTiming.settledLiftEm`); the classic style
+    /// draws its settled frame at the clock's own position.
+    private static func settledTime(
+        layout: KaraokeLineLayout,
+        style: LyricsAnimationStyle,
+        timing: RichLyricsTiming
+    ) -> Double? {
+        guard style == .braccato else { return nil }
+        if layout.isLineSynced {
+            let hold = max(timing.wobbleDurationMs, timing.letterWaveDurationMs)
+            return layout.words.map { $0.fillStartMs + hold }.max()
+        }
+        var latest: Double = -.infinity
+        for (index, word) in layout.words.enumerated() {
+            let waves = layout.letterWaves.indices.contains(index) ? layout.letterWaves[index] : []
+            latest = max(latest, RichLyricsAnimation.settledTimeMs(for: word, waves: waves, timing: timing))
+        }
+        return latest.isFinite ? latest : nil
+    }
+
+    /// Sets the playback position the tree draws at. One property write: Core Animation evaluates
+    /// every keyframe on the GPU from there.
+    func setTime(_ displayTimeMs: Double) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.rootLayer.timeOffset = max(0, (displayTimeMs - self.originMs) / 1000)
+        CATransaction.commit()
+    }
+
+    // MARK: Static evaluation
+
+    /// Puts a tree into the state it has at a playback position using the model values, with no
+    /// animations involved. The live path never calls this — its state is the animations — so this
+    /// is for offscreen tests and pixel comparisons, where `CALayer.render(in:)` reads model values
+    /// and ignores animations.
+    func applyStaticState(at displayTimeMs: Double) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        for entry in self.wordLayers {
+            let fill = entry.word.fill(at: displayTimeMs)
+            let points = Self.maskPoints(
+                fill: fill,
+                wordWidth: entry.textWidth,
+                fontSize: self.fontSize,
+                emphasis: self.emphasis,
+                isRightToLeft: entry.isRightToLeft
+            )
+            for mask in entry.fillMasks {
+                mask.startPoint = points.start
+                mask.endPoint = points.end
+            }
+            entry.glowMask?.startPoint = points.start
+            entry.glowMask?.endPoint = points.end
+            entry.dimLayers.forEach { $0.opacity = fill >= 1 ? 0 : Float(self.dimOpacity) }
+            if let glow = entry.glow {
+                let strength = self.showsGlow && self.emphasis > 0
+                    ? entry.word.glowStrength(at: displayTimeMs)
+                    : 0
+                glow.opacity = Float(0.5 * self.emphasis * strength)
+            }
+            if let crest = entry.crest {
+                let frame = Self.classicCrestFrame(
+                    characters: crest.characters,
+                    characterWidths: crest.characterWidths,
+                    word: entry.word,
+                    textWidth: entry.textWidth,
+                    isRightToLeft: entry.isRightToLeft,
+                    fontSize: self.fontSize,
+                    emphasis: self.emphasis,
+                    at: displayTimeMs
+                )
+                let paths = Self.classicMaskPaths(
+                    frame: frame?.frame,
+                    width: entry.textWidth,
+                    height: self.lineHeight
+                )
+                let lift = frame?.liftPoints ?? 0
+                for shape in crest.baseMasks {
+                    shape.path = paths.base
+                }
+                for shape in crest.crestMasks {
+                    shape.path = paths.crest
+                }
+                for box in crest.crestContainers {
+                    box.transform = CATransform3DMakeTranslation(0, lift, 0)
+                }
+            }
+        }
+
+        for entry in self.richWordLayers {
+            let band = RichLyricsAnimation.band(for: entry.word, at: displayTimeMs, timing: self.timing)
+            let points = Self.bandPoints(
+                lit: band.lit,
+                tail: band.tail,
+                isRightToLeft: entry.isRightToLeft
+            )
+            for letter in entry.letters {
+                letter.mask.startPoint = points.start
+                letter.mask.endPoint = points.end
+                // As in `RichLyricsWordView.letter`: a fully lit letter is drawn without its dim
+                // copy underneath; an unlit or partly lit one keeps it.
+                letter.dim.opacity = band.lit >= letter.endShare ? 0 : Float(self.dimOpacity)
+                if let wave = letter.wave {
+                    let value = RichLyricsAnimation.letterFloat(
+                        of: wave,
+                        word: entry.word,
+                        at: displayTimeMs,
+                        timing: self.timing
+                    )
+                    letter.layer.transform = Self.letterTransform(
+                        center: letter.center,
+                        liftPoints: self.fontSize * CGFloat(value.liftEm),
+                        scale: CGFloat(value.scale)
+                    )
+                }
+            }
+            let wobble = self.emphasis > 0
+                ? RichLyricsAnimation.wobble(for: entry.word, at: displayTimeMs, timing: self.timing)
+                : RichLyricsWobble.identity
+            entry.wobble.transform = Self.wordTransform(
+                center: CGPoint(x: entry.textWidth / 2, y: entry.textHeight / 2),
+                travelPoints: self.fontSize * CGFloat(wobble.travelEm),
+                liftPoints: self.fontSize * CGFloat(wobble.liftEm),
+                scaleX: CGFloat(wobble.scale)
+            )
+            if let glow = entry.glow {
+                let strength = RichLyricsAnimation.glow(
+                    for: entry.word,
+                    at: displayTimeMs,
+                    timing: self.timing
+                )
+                let opacity = self.timing.glowShrinksRadius
+                    ? self.timing.glowOpacity * strength
+                    : self.timing.glowOpacity * self.emphasis * strength
+                glow.opacity = Float(opacity)
+                entry.glowMask?.startPoint = points.start
+                entry.glowMask?.endPoint = points.end
+            }
+        }
+
+        for entry in self.lineWordLayers {
+            let appear = RichLyricsAnimation.lineFadeIn(
+                for: entry.word,
+                at: displayTimeMs,
+                timing: self.timing
+            )
+            entry.dim.opacity = Float(appear < 1 ? self.dimOpacity : 0)
+            entry.lit.opacity = Float(appear)
+            let wobble = RichLyricsAnimation.wobble(for: entry.word, at: displayTimeMs, timing: self.timing)
+            let liftEm = wobble.liftEm + Self.lineSyncedWaveLiftEm(
+                word: entry.word,
+                at: displayTimeMs,
+                timing: self.timing
+            )
+            entry.container.transform = CATransform3DMakeTranslation(0, self.fontSize * CGFloat(liftEm), 0)
+        }
+    }
+
+    // MARK: Classic (.appleMusic)
+
+    private func buildClassic(
+        layout: KaraokeLineLayout,
+        root: CALayer,
+        rows: [KaraokeFlow.Row],
+        font: NSFont,
+        textColor: CGColor,
+        lineSpacing: CGFloat,
+        dimOpacity: Double,
+        isTrailingAligned: Bool,
+        isRightToLeft: Bool,
+        scale: CGFloat
+    ) {
+        var rowTop: CGFloat = 0
+        for row in rows {
+            let placements = KaraokeFlow.origins(
+                row: row,
+                widths: layout.textWidths,
+                gaps: layout.gaps,
+                boundsWidth: layout.widthForFlow(size: self.size),
+                isRightToLeft: isRightToLeft,
+                isTrailingAligned: isTrailingAligned
+            )
+            for placement in placements {
+                let index = placement.index
+                guard layout.words.indices.contains(index),
+                      layout.textWidths.indices.contains(index)
+                else { continue }
+                let word = layout.words[index]
+                let textWidth = layout.textWidths[index]
+                let wordIsRightToLeft = layout.wordDirections.indices.contains(index)
+                    ? layout.wordDirections[index]
+                    : isRightToLeft
+
+                let container = CALayer()
+                container.anchorPoint = .zero
+                container.position = .zero
+                container.bounds = CGRect(x: 0, y: 0, width: textWidth, height: layout.lineHeight)
+                container.position = CGPoint(
+                    x: placement.x,
+                    y: self.size.height - rowTop - layout.lineHeight
+                )
+                container.masksToBounds = false
+                root.addSublayer(container)
+
+                let image = Self.textImage(
+                    text: word.text,
+                    font: font,
+                    color: textColor,
+                    scale: scale,
+                    lineHeight: layout.lineHeight
+                )
+                let imageSize = image?.size ?? CGSize(width: ceil(textWidth), height: ceil(layout.lineHeight))
+
+                func makeTextLayer() -> CALayer {
+                    let layer = CALayer()
+                    layer.anchorPoint = .zero
+                    layer.position = .zero
+                    layer.bounds = CGRect(origin: .zero, size: imageSize)
+                    layer.contents = image?.image
+                    layer.contentsScale = scale
+                    layer.contentsGravity = .resize
+                    return layer
+                }
+
+                let characters: [KaraokeCharacter] = layout.characters.indices.contains(index)
+                    ? layout.characters[index]
+                    : []
+                let characterWidths: [CGFloat] = layout.characterWidths.indices.contains(index)
+                    ? layout.characterWidths[index]
+                    : []
+                let liftsCrest = !characters.isEmpty
+                    && self.emphasis > 0
+                    && self.fontSize * Self.classicLiftFraction * CGFloat(self.emphasis)
+                    >= Self.classicVisibleLiftPoints
+
+                var dimLayers: [CALayer] = []
+                var fillMasks: [CAGradientLayer] = []
+                var dimCrestBox: CALayer?
+                var litCrestBox: CALayer?
+                var baseMasks: [CAShapeLayer] = []
+                var crestMasks: [CAShapeLayer] = []
+
+                func addDimLayer(to box: CALayer) {
+                    let dim = makeTextLayer()
+                    dim.opacity = Float(dimOpacity)
+                    box.addSublayer(dim)
+                    dimLayers.append(dim)
+                    self.addClassicDimAnimation(to: dim, word: word)
+                }
+
+                let boxBounds = CGRect(x: 0, y: 0, width: textWidth, height: layout.lineHeight)
+                if liftsCrest {
+                    // The word is cut into the crest's cells and the rest, as `KaraokeWordView`
+                    // draws it: the base holds every character except the crest's, the crest copy
+                    // is lifted while its swell runs.
+                    let dimBaseMask = Self.classicMaskShape(width: textWidth, height: layout.lineHeight)
+                    let dimCrestMask = Self.classicMaskShape(width: textWidth, height: layout.lineHeight)
+                    baseMasks.append(dimBaseMask)
+                    crestMasks.append(dimCrestMask)
+                    let dimBaseBox = Self.classicMaskedBox(bounds: boxBounds, mask: dimBaseMask)
+                    container.addSublayer(dimBaseBox)
+                    addDimLayer(to: dimBaseBox)
+                    let crestDimBox = Self.classicMaskedBox(bounds: boxBounds, mask: dimCrestMask)
+                    container.addSublayer(crestDimBox)
+                    addDimLayer(to: crestDimBox)
+                    dimCrestBox = crestDimBox
+                } else {
+                    // The dim base: the word before it is sung.
+                    let dim = makeTextLayer()
+                    dim.opacity = Float(dimOpacity)
+                    container.addSublayer(dim)
+                    dimLayers.append(dim)
+                    self.addClassicDimAnimation(to: dim, word: word)
+                }
+
+                // The halo: the blurred image of the sung part of the word, drawn behind the lit copy.
+                // The mask is on the inner copy and the blur is on its container, so the bloom spreads
+                // past the word's box instead of being cut off at it.
+                var glowContainer: CALayer?
+                var glowMask: CAGradientLayer?
+                if self.showsGlow, self.emphasis > 0 {
+                    let radius = layout.fontSize * 0.16
+                    let margin = ceil(radius * 3 + 4)
+                    let glow = CALayer()
+                    glow.anchorPoint = .zero
+                    glow.position = .zero
+                    glow.bounds = CGRect(
+                        x: 0,
+                        y: 0,
+                        width: textWidth + 2 * margin,
+                        height: layout.lineHeight + 2 * margin
+                    )
+                    glow.position = CGPoint(x: -margin, y: -margin)
+                    glow.masksToBounds = false
+                    glow.opacity = 0
+                    if let filter = CIFilter(
+                        name: "CIGaussianBlur",
+                        parameters: ["inputRadius": Double(radius)]
+                    ) {
+                        glow.filters = [filter]
+                    }
+
+                    let source = makeTextLayer()
+                    source.position = CGPoint(x: margin, y: margin)
+                    let sourceMask = self.makeFillMask(
+                        width: textWidth,
+                        height: layout.lineHeight,
+                        isRightToLeft: wordIsRightToLeft
+                    )
+                    source.mask = sourceMask
+                    glow.addSublayer(source)
+                    container.addSublayer(glow)
+
+                    self.addMaskAnimations(
+                        to: sourceMask,
+                        word: word,
+                        textWidth: textWidth,
+                        isRightToLeft: wordIsRightToLeft
+                    )
+                    self.addGlowAnimation(to: glow, word: word)
+                    glowContainer = glow
+                    glowMask = sourceMask
+                }
+
+                // The lit copies, cut to the word's fill edge by gradient masks. With a crest
+                // there is one copy per half (base and crest, each masked to its cells).
+                func makeLitLayer(in box: CALayer?) -> CAGradientLayer {
+                    let lit = makeTextLayer()
+                    let mask = self.makeFillMask(
+                        width: textWidth,
+                        height: layout.lineHeight,
+                        isRightToLeft: wordIsRightToLeft
+                    )
+                    lit.mask = mask
+                    if let box {
+                        box.addSublayer(lit)
+                    } else {
+                        container.addSublayer(lit)
+                    }
+                    self.addMaskAnimations(
+                        to: mask,
+                        word: word,
+                        textWidth: textWidth,
+                        isRightToLeft: wordIsRightToLeft
+                    )
+                    fillMasks.append(mask)
+                    return mask
+                }
+
+                var crestLayers: CrestLayers?
+                if liftsCrest, let dimCrestBox {
+                    let litBaseMask = Self.classicMaskShape(width: textWidth, height: layout.lineHeight)
+                    let litCrestMask = Self.classicMaskShape(width: textWidth, height: layout.lineHeight)
+                    baseMasks.append(litBaseMask)
+                    crestMasks.append(litCrestMask)
+                    let litBaseBox = Self.classicMaskedBox(bounds: boxBounds, mask: litBaseMask)
+                    container.addSublayer(litBaseBox)
+                    makeLitLayer(in: litBaseBox)
+                    let crestLitBox = Self.classicMaskedBox(bounds: boxBounds, mask: litCrestMask)
+                    container.addSublayer(crestLitBox)
+                    makeLitLayer(in: crestLitBox)
+                    litCrestBox = crestLitBox
+
+                    let durationMs = max(1, word.durationMs)
+                    let (keyTimes, timesMs) = Self.keyframeTimes(
+                        startMs: word.fillStartMs,
+                        durationMs: durationMs
+                    )
+                    var basePaths: [CGPath] = []
+                    var crestPaths: [CGPath] = []
+                    var transforms: [NSValue] = []
+                    basePaths.reserveCapacity(timesMs.count)
+                    crestPaths.reserveCapacity(timesMs.count)
+                    transforms.reserveCapacity(timesMs.count)
+                    for time in timesMs {
+                        let state = Self.classicCrestFrame(
+                            characters: characters,
+                            characterWidths: characterWidths,
+                            word: word,
+                            textWidth: textWidth,
+                            isRightToLeft: wordIsRightToLeft,
+                            fontSize: self.fontSize,
+                            emphasis: self.emphasis,
+                            at: time
+                        )
+                        let paths = Self.classicMaskPaths(
+                            frame: state?.frame,
+                            width: textWidth,
+                            height: layout.lineHeight
+                        )
+                        basePaths.append(paths.base)
+                        crestPaths.append(paths.crest)
+                        transforms.append(
+                            NSValue(
+                                caTransform3D: CATransform3DMakeTranslation(0, state?.liftPoints ?? 0, 0)
+                            )
+                        )
+                    }
+                    for shape in baseMasks {
+                        self.addPathAnimation(
+                            to: shape,
+                            key: "basePath",
+                            word: word,
+                            durationMs: durationMs,
+                            keyTimes: keyTimes,
+                            paths: basePaths
+                        )
+                    }
+                    for shape in crestMasks {
+                        self.addPathAnimation(
+                            to: shape,
+                            key: "crestPath",
+                            word: word,
+                            durationMs: durationMs,
+                            keyTimes: keyTimes,
+                            paths: crestPaths
+                        )
+                    }
+                    for crestBox in [dimCrestBox, crestLitBox] {
+                        self.addTransformAnimation(
+                            to: crestBox,
+                            key: "crestLift",
+                            startMs: word.fillStartMs,
+                            durationMs: durationMs,
+                            values: transforms
+                        )
+                    }
+                    crestLayers = CrestLayers(
+                        characters: characters,
+                        characterWidths: characterWidths,
+                        baseMasks: baseMasks,
+                        crestMasks: crestMasks,
+                        crestContainers: [dimCrestBox, crestLitBox]
+                    )
+                } else {
+                    makeLitLayer(in: nil)
+                }
+
+                self.wordLayers.append(
+                    WordLayers(
+                        word: word,
+                        textWidth: textWidth,
+                        isRightToLeft: wordIsRightToLeft,
+                        fillMasks: fillMasks,
+                        glowMask: glowMask,
+                        glow: glowContainer,
+                        dimLayers: dimLayers,
+                        crest: crestLayers
+                    )
+                )
+            }
+            rowTop += layout.lineHeight + lineSpacing
+        }
+    }
+
+    /// The classic lift: a share of the font size, lifted about one crest at a time
+    /// (`KaraokeWordView.lift`), and not drawn below the point where the wave cannot be seen.
+    private static let classicLiftFraction: CGFloat = 0.02
+    private static let classicVisibleLiftPoints: CGFloat = 0.25
+    private static let classicMaskOverflow: CGFloat = 2000
+
+    /// Which run of characters the classic emphasis is lifting at a playback position, where that
+    /// run sits in the word's box, and how far it has risen, in points. `nil` when nothing moves.
+    static func classicCrestFrame(
+        characters: [KaraokeCharacter],
+        characterWidths: [CGFloat],
+        word: KaraokeWord,
+        textWidth: CGFloat,
+        isRightToLeft: Bool,
+        fontSize: CGFloat,
+        emphasis: Double,
+        at timeMs: Double
+    ) -> (frame: (x: CGFloat, width: CGFloat), liftPoints: CGFloat)? {
+        guard emphasis > 0,
+              fontSize * Self.classicLiftFraction * CGFloat(emphasis) >= Self.classicVisibleLiftPoints,
+              let crest = KaraokeFillModel.crest(
+                  of: characters,
+                  at: timeMs,
+                  minimumDurationMs: KaraokeTiming.standard.minimumCrestMs
+              )
+        else { return nil }
+        let amount = crest.swell(at: timeMs) * emphasis
+        guard amount > 0 else { return nil }
+        let upper = min(crest.range.upperBound, characterWidths.count - 1)
+        guard crest.range.lowerBound >= 0, upper >= crest.range.lowerBound else { return nil }
+        let width = characterWidths[crest.range.lowerBound ... upper].reduce(0, +)
+        let pen = characterWidths.prefix(crest.range.lowerBound).reduce(0, +)
+        let boxWidth = max(1, textWidth)
+        let x = isRightToLeft ? boxWidth - pen - width : pen
+        return ((x, width), fontSize * Self.classicLiftFraction * CGFloat(amount))
+    }
+
+    /// A shape layer spanning a word's box, used as the mask that cuts the word into its crest
+    /// cells and the rest. The path is replaced by the crest's motion animations.
+    private static func classicMaskShape(width: CGFloat, height: CGFloat) -> CAShapeLayer {
+        let shape = CAShapeLayer()
+        shape.anchorPoint = .zero
+        shape.position = .zero
+        shape.bounds = CGRect(x: 0, y: 0, width: max(1, width), height: max(1, height))
+        shape.fillColor = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
+        return shape
+    }
+
+    private static func classicMaskedBox(bounds: CGRect, mask: CAShapeLayer) -> CALayer {
+        let box = CALayer()
+        box.anchorPoint = .zero
+        box.position = .zero
+        box.bounds = bounds
+        box.masksToBounds = false
+        box.mask = mask
+        return box
+    }
+
+    /// The complementary paths cutting a word's box into the crest's cells and everything else.
+    /// Both span far past the line box so a lifted crest is never clipped by a mask.
+    static func classicMaskPaths(
+        frame: (x: CGFloat, width: CGFloat)?,
+        width: CGFloat,
+        height: CGFloat
+    ) -> (base: CGPath, crest: CGPath) {
+        let boxWidth = max(1, width)
+        let y = -Self.classicMaskOverflow
+        let span = height + 2 * Self.classicMaskOverflow
+        let base = CGMutablePath()
+        let crest = CGMutablePath()
+        guard let frame, frame.width > 0 else {
+            base.addRect(CGRect(x: 0, y: y, width: boxWidth, height: span))
+            return (base, crest)
+        }
+        let x0 = min(max(frame.x, 0), boxWidth)
+        let x1 = min(max(frame.x + frame.width, x0), boxWidth)
+        base.addRect(CGRect(x: 0, y: y, width: x0, height: span))
+        base.addRect(CGRect(x: x1, y: y, width: boxWidth - x1, height: span))
+        crest.addRect(CGRect(x: x0, y: y, width: x1 - x0, height: span))
+        return (base, crest)
+    }
+
+    /// Fades the dim copy out the moment the word is fully sung, as `KaraokeWordView` removes it
+    /// then: until that frame it sits at the full dim opacity under the lit copy.
+    private func addClassicDimAnimation(to layer: CALayer, word: KaraokeWord) {
+        let durationMs = max(1, word.durationMs)
+        let (keyTimes, timesMs) = Self.keyframeTimes(startMs: word.fillStartMs, durationMs: durationMs)
+        let values: [NSNumber] = timesMs.map { time in
+            NSNumber(value: word.fill(at: time) >= 1 ? 0 : self.dimOpacity)
+        }
+        let animation = CAKeyframeAnimation(keyPath: "opacity")
+        animation.values = values
+        animation.keyTimes = keyTimes
+        animation.calculationMode = .discrete
+        animation.beginTime = (word.fillStartMs - self.originMs) / 1000
+        animation.duration = durationMs / 1000
+        animation.fillMode = .both
+        animation.isRemovedOnCompletion = false
+        layer.add(animation, forKey: "dimFade")
+    }
+
+    private func addPathAnimation(
+        to shape: CAShapeLayer,
+        key: String,
+        word: KaraokeWord,
+        durationMs: Double,
+        keyTimes: [NSNumber],
+        paths: [CGPath]
+    ) {
+        let animation = CAKeyframeAnimation(keyPath: "path")
+        animation.values = paths
+        animation.keyTimes = keyTimes
+        animation.calculationMode = .discrete
+        animation.beginTime = (word.fillStartMs - self.originMs) / 1000
+        animation.duration = max(0.001, durationMs / 1000)
+        animation.fillMode = .both
+        animation.isRemovedOnCompletion = false
+        shape.add(animation, forKey: key)
+    }
+
+    /// A gradient whose first colour (white) is solid up to the lit edge, ramps to clear across the
+    /// feather, and is clear after it. Moving `startPoint` and `endPoint` is the whole fill.
+    private func makeFillMask(width: CGFloat, height: CGFloat, isRightToLeft: Bool) -> CAGradientLayer {
+        let mask = CAGradientLayer()
+        mask.type = .axial
+        mask.anchorPoint = .zero
+        mask.position = .zero
+        mask.bounds = CGRect(x: 0, y: 0, width: max(1, width), height: max(1, height))
+        mask.colors = [
+            CGColor(red: 1, green: 1, blue: 1, alpha: 1),
+            CGColor(red: 1, green: 1, blue: 1, alpha: 0),
+        ]
+        mask.locations = [0, 1]
+        let points = Self.maskPoints(
+            fill: 0,
+            wordWidth: width,
+            fontSize: self.fontSize,
+            emphasis: self.emphasis,
+            isRightToLeft: isRightToLeft
+        )
+        mask.startPoint = points.start
+        mask.endPoint = points.end
+        return mask
+    }
+
+    /// Where the fill mask's two stops sit at a fill amount, in unit coordinates of the word's box.
+    ///
+    /// The stops are **never clamped to the box and never coincide**. A `CAGradientLayer` whose
+    /// start and end points are equal does not draw a hard edge — it spreads a full ramp across the
+    /// layer — so an unlit word (both stops at or before the leading edge) and a lit one (both at or
+    /// after the trailing edge) would each draw the *opposite* of what they mean. Keeping the stops
+    /// `feather` apart and letting them cross the box edges makes the gradient extrapolate its end
+    /// colours instead: clear past an unlit edge, solid white past a completed one.
+    static func maskPoints(
+        fill: Double,
+        wordWidth: CGFloat,
+        fontSize: CGFloat,
+        emphasis: Double,
+        isRightToLeft: Bool
+    ) -> (start: CGPoint, end: CGPoint) {
+        let boxWidth = max(1, wordWidth)
+        let clamped = min(max(fill, 0), 1)
+        // A feather of at least half a point keeps the stops apart when the decorations are off
+        // (Reduce Motion), where the SwiftUI renderer draws a hard edge.
+        let feather = max(
+            min(fontSize * 0.7 * min(1, emphasis), boxWidth * 0.5),
+            min(0.5, boxWidth * 0.5)
+        )
+        let edge = clamped * (boxWidth + feather)
+        let startPx = edge - feather
+        let endPx = edge
+        let start = startPx / boxWidth
+        let end = endPx / boxWidth
+        if isRightToLeft {
+            return (
+                CGPoint(x: 1 - start, y: 0.5),
+                CGPoint(x: 1 - end, y: 0.5)
+            )
+        }
+        return (
+            CGPoint(x: start, y: 0.5),
+            CGPoint(x: end, y: 0.5)
+        )
+    }
+
+    private func addMaskAnimations(
+        to mask: CAGradientLayer,
+        word: KaraokeWord,
+        textWidth: CGFloat,
+        isRightToLeft: Bool
+    ) {
+        let durationMs = word.durationMs
+        let (keyTimes, timesMs) = Self.keyframeTimes(startMs: word.fillStartMs, durationMs: durationMs)
+        var starts: [NSValue] = []
+        var ends: [NSValue] = []
+        starts.reserveCapacity(timesMs.count)
+        ends.reserveCapacity(timesMs.count)
+
+        for time in timesMs {
+            let fill = word.fill(at: time)
+            let points = Self.maskPoints(
+                fill: fill,
+                wordWidth: textWidth,
+                fontSize: self.fontSize,
+                emphasis: self.emphasis,
+                isRightToLeft: isRightToLeft
+            )
+            starts.append(NSValue(point: NSPoint(x: points.start.x, y: points.start.y)))
+            ends.append(NSValue(point: NSPoint(x: points.end.x, y: points.end.y)))
+        }
+
+        let begin = (word.fillStartMs - self.originMs) / 1000
+        let duration = max(0.001, durationMs / 1000)
+        for (keyPath, values) in [("startPoint", starts), ("endPoint", ends)] {
+            let animation = CAKeyframeAnimation(keyPath: keyPath)
+            animation.values = values
+            animation.keyTimes = keyTimes
+            animation.calculationMode = .linear
+            animation.beginTime = begin
+            animation.duration = duration
+            animation.fillMode = .both
+            animation.isRemovedOnCompletion = false
+            mask.add(animation, forKey: keyPath)
+        }
+    }
+
+    private func addGlowAnimation(to layer: CALayer, word: KaraokeWord) {
+        let durationMs = word.durationMs
+        let (keyTimes, timesMs) = Self.keyframeTimes(startMs: word.fillStartMs, durationMs: durationMs)
+        let values: [NSNumber] = timesMs.map { time in
+            NSNumber(value: 0.5 * self.emphasis * word.glowStrength(at: time))
+        }
+
+        let animation = CAKeyframeAnimation(keyPath: "opacity")
+        animation.values = values
+        animation.keyTimes = keyTimes
+        animation.calculationMode = .linear
+        animation.beginTime = (word.fillStartMs - self.originMs) / 1000
+        animation.duration = max(0.001, durationMs / 1000)
+        animation.fillMode = .both
+        animation.isRemovedOnCompletion = false
+        layer.add(animation, forKey: "glowOpacity")
+    }
+
+    // MARK: Rich (Braccato / Better Lyrics envelopes)
+
+    private func buildRich(
+        layout: KaraokeLineLayout,
+        root: CALayer,
+        rows: [KaraokeFlow.Row],
+        font: NSFont,
+        textColor: CGColor,
+        lineSpacing: CGFloat,
+        dimOpacity: Double,
+        isTrailingAligned: Bool,
+        isRightToLeft: Bool,
+        scale: CGFloat
+    ) {
+        var rowTop: CGFloat = 0
+        for row in rows {
+            let placements = KaraokeFlow.origins(
+                row: row,
+                widths: layout.textWidths,
+                gaps: layout.gaps,
+                boundsWidth: layout.widthForFlow(size: self.size),
+                isRightToLeft: isRightToLeft,
+                isTrailingAligned: isTrailingAligned
+            )
+            for placement in placements {
+                let index = placement.index
+                guard layout.words.indices.contains(index),
+                      layout.textWidths.indices.contains(index)
+                else { continue }
+                let word = layout.words[index]
+                let textWidth = layout.textWidths[index]
+                let wordIsRightToLeft = layout.wordDirections.indices.contains(index)
+                    ? layout.wordDirections[index]
+                    : isRightToLeft
+                let origin = CGPoint(
+                    x: placement.x,
+                    y: self.size.height - rowTop - layout.lineHeight
+                )
+                let image = Self.textImage(
+                    text: word.text,
+                    font: font,
+                    color: textColor,
+                    scale: scale,
+                    lineHeight: layout.lineHeight
+                )
+                let imageSize = image?.size ?? CGSize(width: ceil(textWidth), height: ceil(layout.lineHeight))
+
+                let container = CALayer()
+                container.anchorPoint = .zero
+                container.position = .zero
+                container.bounds = CGRect(x: 0, y: 0, width: textWidth, height: layout.lineHeight)
+                container.position = origin
+                container.masksToBounds = false
+                root.addSublayer(container)
+
+                if layout.isLineSynced {
+                    self.buildLineSyncedRichWord(
+                        word: word,
+                        container: container,
+                        textWidth: textWidth,
+                        lineHeight: layout.lineHeight,
+                        image: image?.image,
+                        imageSize: imageSize,
+                        scale: scale,
+                        dimOpacity: dimOpacity
+                    )
+                } else {
+                    self.buildRichWord(
+                        word: word,
+                        container: container,
+                        index: index,
+                        layout: layout,
+                        textWidth: textWidth,
+                        textHeight: layout.lineHeight,
+                        image: image?.image,
+                        imageSize: imageSize,
+                        scale: scale,
+                        dimOpacity: dimOpacity,
+                        isRightToLeft: wordIsRightToLeft
+                    )
+                }
+            }
+            rowTop += layout.lineHeight + lineSpacing
+        }
+    }
+
+    private func makeTextLayer(
+        image: CGImage?,
+        imageSize: CGSize,
+        scale: CGFloat,
+        opacity: Float = 1
+    ) -> CALayer {
+        let layer = CALayer()
+        layer.anchorPoint = .zero
+        layer.position = .zero
+        layer.bounds = CGRect(origin: .zero, size: imageSize)
+        layer.contents = image
+        layer.contentsScale = scale
+        layer.contentsGravity = .resize
+        layer.opacity = opacity
+        return layer
+    }
+
+    private static func solidMask(bounds: CGRect) -> CALayer {
+        let layer = CALayer()
+        layer.anchorPoint = .zero
+        layer.position = .zero
+        layer.bounds = bounds
+        layer.backgroundColor = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
+        return layer
+    }
+
+    private func makeBandMask(width: CGFloat, height: CGFloat, isRightToLeft: Bool) -> CAGradientLayer {
+        let mask = CAGradientLayer()
+        mask.type = .axial
+        mask.anchorPoint = .zero
+        mask.position = .zero
+        mask.bounds = CGRect(x: 0, y: 0, width: max(1, width), height: max(1, height))
+        mask.colors = [
+            CGColor(red: 1, green: 1, blue: 1, alpha: 1),
+            CGColor(red: 1, green: 1, blue: 1, alpha: 0),
+        ]
+        mask.locations = [0, 1]
+        // The unlit band: both stops ahead of the leading edge, so the box is clear.
+        let points = Self.bandPoints(lit: -0.2, tail: -0.1, isRightToLeft: isRightToLeft)
+        mask.startPoint = points.start
+        mask.endPoint = points.end
+        return mask
+    }
+
+    /// The swipe's gradient stops at a band, in unit coordinates of the word's box: solid white up
+    /// to `lit`, ramping to clear at `tail`. The band is kept **unclamped and `tail > lit`**: the
+    /// band's narrow ramp is always distinct, and a band outside the box extrapolates its end colours
+    /// (clear before the word starts, solid white after the swipe runs off it), which a clamped pair
+    /// of coincident stops would not.
+    static func bandPoints(
+        lit: Double,
+        tail: Double,
+        isRightToLeft: Bool
+    ) -> (start: CGPoint, end: CGPoint) {
+        if isRightToLeft {
+            return (
+                CGPoint(x: 1 - lit, y: 0.5),
+                CGPoint(x: 1 - tail, y: 0.5)
+            )
+        }
+        return (
+            CGPoint(x: lit, y: 0.5),
+            CGPoint(x: tail, y: 0.5)
+        )
+    }
+
+    /// Animates a band mask over the word's swipe window.
+    private func addBandAnimations(
+        to mask: CAGradientLayer,
+        word: KaraokeWord,
+        isRightToLeft: Bool
+    ) {
+        let swipe = RichLyricsAnimation.swipe(for: word, timing: self.timing)
+        let (keyTimes, timesMs) = Self.keyframeTimes(startMs: swipe.startMs, durationMs: swipe.durationMs)
+        var starts: [NSValue] = []
+        var ends: [NSValue] = []
+        starts.reserveCapacity(timesMs.count)
+        ends.reserveCapacity(timesMs.count)
+
+        for time in timesMs {
+            let band = RichLyricsAnimation.band(for: word, at: time, timing: self.timing)
+            let points = Self.bandPoints(lit: band.lit, tail: band.tail, isRightToLeft: isRightToLeft)
+            starts.append(NSValue(point: NSPoint(x: points.start.x, y: points.start.y)))
+            ends.append(NSValue(point: NSPoint(x: points.end.x, y: points.end.y)))
+        }
+
+        let begin = (swipe.startMs - self.originMs) / 1000
+        let duration = max(0.001, swipe.durationMs / 1000)
+        for (keyPath, values) in [("startPoint", starts), ("endPoint", ends)] {
+            let animation = CAKeyframeAnimation(keyPath: keyPath)
+            animation.values = values
+            animation.keyTimes = keyTimes
+            animation.calculationMode = .linear
+            animation.beginTime = begin
+            animation.duration = duration
+            animation.fillMode = .both
+            animation.isRemovedOnCompletion = false
+            mask.add(animation, forKey: keyPath)
+        }
+    }
+
+    /// Hides a rich letter's dim copy once the swipe has fully lit that letter, as
+    /// `RichLyricsWordView.letter` draws a lit letter without a base underneath it.
+    private func addRichDimAnimation(to layer: CALayer, word: KaraokeWord, cellEndShare: Double) {
+        let swipe = RichLyricsAnimation.swipe(for: word, timing: self.timing)
+        let (keyTimes, timesMs) = Self.keyframeTimes(startMs: swipe.startMs, durationMs: swipe.durationMs)
+        let values: [NSNumber] = timesMs.map { time in
+            let band = RichLyricsAnimation.band(for: word, at: time, timing: self.timing)
+            return NSNumber(value: band.lit >= cellEndShare ? 0 : self.dimOpacity)
+        }
+        let animation = CAKeyframeAnimation(keyPath: "opacity")
+        animation.values = values
+        animation.keyTimes = keyTimes
+        animation.calculationMode = .discrete
+        animation.beginTime = (swipe.startMs - self.originMs) / 1000
+        animation.duration = max(0.001, swipe.durationMs / 1000)
+        animation.fillMode = .both
+        animation.isRemovedOnCompletion = false
+        layer.add(animation, forKey: "dimVisibility")
+    }
+
+    private func addOpacityAnimation(
+        to layer: CALayer,
+        key: String,
+        startMs: Double,
+        durationMs: Double,
+        values: [NSNumber]
+    ) {
+        let (keyTimes, _) = Self.keyframeTimes(startMs: startMs, durationMs: durationMs, count: values.count)
+        let animation = CAKeyframeAnimation(keyPath: "opacity")
+        animation.values = values
+        animation.keyTimes = keyTimes
+        animation.calculationMode = .linear
+        animation.beginTime = (startMs - self.originMs) / 1000
+        animation.duration = max(0.001, durationMs / 1000)
+        animation.fillMode = .both
+        animation.isRemovedOnCompletion = false
+        layer.add(animation, forKey: key)
+    }
+
+    private func addTransformAnimation(
+        to layer: CALayer,
+        key: String,
+        startMs: Double,
+        durationMs: Double,
+        values: [NSValue]
+    ) {
+        let (keyTimes, _) = Self.keyframeTimes(startMs: startMs, durationMs: durationMs, count: values.count)
+        let animation = CAKeyframeAnimation(keyPath: "transform")
+        animation.values = values
+        animation.keyTimes = keyTimes
+        animation.calculationMode = .linear
+        animation.beginTime = (startMs - self.originMs) / 1000
+        animation.duration = max(0.001, durationMs / 1000)
+        animation.fillMode = .both
+        animation.isRemovedOnCompletion = false
+        layer.add(animation, forKey: key)
+    }
+
+    /// One word-timed rich word: per-letter cells, the moving swipe band, word wobble, letter
+    /// floats, and the bloom.
+    private func buildRichWord(
+        word: KaraokeWord,
+        container: CALayer,
+        index: Int,
+        layout: KaraokeLineLayout,
+        textWidth: CGFloat,
+        textHeight: CGFloat,
+        image: CGImage?,
+        imageSize: CGSize,
+        scale: CGFloat,
+        dimOpacity: Double,
+        isRightToLeft: Bool
+    ) {
+        let characterWidths: [CGFloat] = layout.characterWidths.indices.contains(index)
+            ? layout.characterWidths[index]
+            : []
+        let waves: [RichLyricsLetterWave] = layout.letterWaves.indices.contains(index)
+            ? layout.letterWaves[index]
+            : []
+
+        // The word's wobble (its lift-only rise for Braccato, the pop for Better Lyrics) applies to
+        // everything on the word, so it sits on a layer above the per-letter layers.
+        let wobble = CALayer()
+        wobble.anchorPoint = .zero
+        wobble.position = .zero
+        wobble.bounds = CGRect(x: 0, y: 0, width: textWidth, height: textHeight)
+        wobble.masksToBounds = false
+        container.addSublayer(wobble)
+        self.addWobbleAnimation(to: wobble, word: word, textWidth: textWidth, textHeight: textHeight)
+
+        let boxWidth = max(1, textWidth)
+        let cellHeight = max(textHeight, imageSize.height)
+        var letterEntries: [RichLetterLayers] = []
+
+        for charIndex in characterWidths.indices {
+            let cellWidth = characterWidths[charIndex]
+            let pen = characterWidths.prefix(charIndex).reduce(0, +)
+            let cellX = isRightToLeft ? boxWidth - pen - cellWidth : pen
+
+            let letter = CALayer()
+            letter.anchorPoint = .zero
+            letter.position = .zero
+            letter.bounds = CGRect(x: 0, y: 0, width: textWidth, height: textHeight)
+            letter.masksToBounds = false
+            wobble.addSublayer(letter)
+
+            let cellMaskBounds = CGRect(x: 0, y: 0, width: max(0.001, cellWidth), height: cellHeight)
+
+            // The dim copy of the whole word, visible only through this letter's cell.
+            let dim = self.makeTextLayer(image: image, imageSize: imageSize, scale: scale, opacity: Float(dimOpacity))
+            let dimCell = Self.solidMask(bounds: cellMaskBounds)
+            dimCell.position = CGPoint(x: cellX, y: 0)
+            dim.mask = dimCell
+            letter.addSublayer(dim)
+            let startShare = Double(pen / boxWidth)
+            let endShare = Double((pen + cellWidth) / boxWidth)
+            self.addRichDimAnimation(to: dim, word: word, cellEndShare: endShare)
+
+            // The lit copy: clipped to the cell, and cut by the moving swipe band in the word's box.
+            let litClip = CALayer()
+            litClip.anchorPoint = .zero
+            litClip.position = .zero
+            litClip.bounds = CGRect(x: 0, y: 0, width: textWidth, height: textHeight)
+            let litCell = Self.solidMask(bounds: cellMaskBounds)
+            litCell.position = CGPoint(x: cellX, y: 0)
+            litClip.mask = litCell
+            letter.addSublayer(litClip)
+
+            let lit = self.makeTextLayer(image: image, imageSize: imageSize, scale: scale)
+            let bandMask = self.makeBandMask(
+                width: textWidth,
+                height: imageSize.height,
+                isRightToLeft: isRightToLeft
+            )
+            lit.mask = bandMask
+            litClip.addSublayer(lit)
+            self.addBandAnimations(to: bandMask, word: word, isRightToLeft: isRightToLeft)
+
+            let center = CGPoint(x: cellX + cellWidth / 2, y: textHeight / 2)
+            // The letter's own float and (on a long word) swell, about its own cell's centre.
+            // Reduce Motion (`emphasis == 0`) keeps every letter at rest, as
+            // `RichLyricsWordView.floats` does; the swipe and bloom stay.
+            if self.emphasis > 0, waves.indices.contains(charIndex) {
+                let wave = waves[charIndex]
+                let startMs = word.fillStartMs + wave.startMs
+                let durationMs = max(1, wave.durationMs)
+                let samples = self.sampleCount(durationMs: durationMs)
+                var transforms: [NSValue] = []
+                transforms.reserveCapacity(samples + 1)
+                for step in 0 ... samples {
+                    let time = startMs + durationMs * Double(step) / Double(samples)
+                    let value = RichLyricsAnimation.letterFloat(
+                        of: wave,
+                        word: word,
+                        at: time,
+                        timing: self.timing
+                    )
+                    transforms.append(
+                        NSValue(
+                            caTransform3D: Self.letterTransform(
+                                center: center,
+                                liftPoints: self.fontSize * CGFloat(value.liftEm),
+                                scale: CGFloat(value.scale)
+                            )
+                        )
+                    )
+                }
+                letter.transform = Self.letterTransform(
+                    center: center,
+                    liftPoints: self.fontSize * CGFloat(RichLyricsLetterFloat.rest.liftEm),
+                    scale: CGFloat(RichLyricsLetterFloat.rest.scale)
+                )
+                self.addTransformAnimation(
+                    to: letter,
+                    key: "letterFloat",
+                    startMs: startMs,
+                    durationMs: durationMs,
+                    values: transforms
+                )
+                letterEntries.append(
+                    RichLetterLayers(
+                        layer: letter,
+                        dim: dim,
+                        mask: bandMask,
+                        wave: wave,
+                        center: center,
+                        startShare: startShare,
+                        endShare: endShare
+                    )
+                )
+            } else {
+                letterEntries.append(
+                    RichLetterLayers(
+                        layer: letter,
+                        dim: dim,
+                        mask: bandMask,
+                        wave: nil,
+                        center: center,
+                        startShare: startShare,
+                        endShare: endShare
+                    )
+                )
+            }
+        }
+
+        let glow = self.addRichGlow(
+            to: wobble,
+            word: word,
+            textWidth: textWidth,
+            textHeight: textHeight,
+            image: image,
+            imageSize: imageSize,
+            scale: scale,
+            isRightToLeft: isRightToLeft
+        )
+        self.richWordLayers.append(
+            RichWordLayers(
+                word: word,
+                textWidth: textWidth,
+                textHeight: textHeight,
+                isRightToLeft: isRightToLeft,
+                wobble: wobble,
+                letters: letterEntries,
+                glow: glow?.layer,
+                glowMask: glow?.mask
+            )
+        )
+    }
+
+    /// The word's wobble: a translation and a horizontal scale about its centre.
+    private func addWobbleAnimation(
+        to layer: CALayer,
+        word: KaraokeWord,
+        textWidth: CGFloat,
+        textHeight: CGFloat
+    ) {
+        guard self.emphasis > 0 else {
+            layer.transform = CATransform3DIdentity
+            return
+        }
+        let durationMs = max(1, self.timing.wobbleDurationMs)
+        let startMs = word.fillStartMs
+        let samples = self.sampleCount(durationMs: durationMs)
+        let center = CGPoint(x: textWidth / 2, y: textHeight / 2)
+        var transforms: [NSValue] = []
+        transforms.reserveCapacity(samples + 1)
+        for step in 0 ... samples {
+            let time = startMs + durationMs * Double(step) / Double(samples)
+            let value = RichLyricsAnimation.wobble(for: word, at: time, timing: self.timing)
+            transforms.append(
+                NSValue(
+                    caTransform3D: Self.wordTransform(
+                        center: center,
+                        travelPoints: self.fontSize * CGFloat(value.travelEm),
+                        liftPoints: self.fontSize * CGFloat(value.liftEm),
+                        scaleX: CGFloat(value.scale)
+                    )
+                )
+            )
+        }
+        layer.transform = CATransform3DIdentity
+        self.addTransformAnimation(
+            to: layer,
+            key: "wobble",
+            startMs: startMs,
+            durationMs: durationMs,
+            values: transforms
+        )
+    }
+
+    /// The bloom behind a rich word: the blurred word cut by the same swipe band, fading on
+    /// `RichLyricsAnimation.glow`.
+    @discardableResult
+    private func addRichGlow(
+        to wobble: CALayer,
+        word: KaraokeWord,
+        textWidth: CGFloat,
+        textHeight: CGFloat,
+        image: CGImage?,
+        imageSize: CGSize,
+        scale: CGFloat,
+        isRightToLeft: Bool
+    ) -> (layer: CALayer, mask: CAGradientLayer)? {
+        let glowsForWord = !self.timing.glowOnlyOnLongWords
+            || RichLyricsAnimation.isLongWord(word, timing: self.timing)
+        guard self.showsGlow,
+              glowsForWord,
+              self.timing.glowShrinksRadius || self.emphasis > 0
+        else { return nil }
+
+        let radius = self.fontSize * CGFloat(self.timing.glowRadiusEm)
+        let margin = ceil(radius * 3 + 4)
+        let glow = CALayer()
+        glow.anchorPoint = .zero
+        glow.position = CGPoint(x: -margin, y: -margin)
+        glow.bounds = CGRect(
+            x: 0,
+            y: 0,
+            width: textWidth + 2 * margin,
+            height: textHeight + 2 * margin
+        )
+        glow.masksToBounds = false
+        glow.opacity = 0
+        if let filter = CIFilter(name: "CIGaussianBlur", parameters: ["inputRadius": Double(radius)]) {
+            glow.filters = [filter]
+        }
+
+        let source = self.makeTextLayer(image: image, imageSize: imageSize, scale: scale)
+        source.position = CGPoint(x: margin, y: margin)
+        let bandMask = self.makeBandMask(
+            width: textWidth,
+            height: imageSize.height,
+            isRightToLeft: isRightToLeft
+        )
+        source.mask = bandMask
+        glow.addSublayer(source)
+        wobble.addSublayer(glow)
+        self.addBandAnimations(to: bandMask, word: word, isRightToLeft: isRightToLeft)
+
+        let durationMs = max(
+            word.durationMs * self.timing.glowDurationRatio,
+            self.timing.glowMinimumDurationMs
+        )
+        let samples = self.sampleCount(durationMs: durationMs)
+        var values: [NSNumber] = []
+        values.reserveCapacity(samples + 1)
+        for step in 0 ... samples {
+            let time = word.fillStartMs + durationMs * Double(step) / Double(samples)
+            let strength = RichLyricsAnimation.glow(for: word, at: time, timing: self.timing)
+            let opacity: Double
+            if self.timing.glowShrinksRadius {
+                // Braccato shrinks the blur radius to nothing; the radius here is fixed and the
+                // bloom fades instead (`RichLyricsAnimation.glow`'s note in the SwiftUI renderer
+                // says the same of its own fixed radius).
+                opacity = self.timing.glowOpacity * strength
+            } else {
+                opacity = self.timing.glowOpacity * self.emphasis * strength
+            }
+            values.append(NSNumber(value: opacity))
+        }
+        self.addOpacityAnimation(
+            to: glow,
+            key: "glowOpacity",
+            startMs: word.fillStartMs,
+            durationMs: durationMs,
+            values: values
+        )
+        return (glow, bandMask)
+    }
+
+    /// One word of a Braccato line-synced line: it fades in on its own staggered start and lifts
+    /// with the demo's wobble and letter wave, with no bloom.
+    private func buildLineSyncedRichWord(
+        word: KaraokeWord,
+        container: CALayer,
+        textWidth: CGFloat,
+        lineHeight: CGFloat,
+        image: CGImage?,
+        imageSize: CGSize,
+        scale: CGFloat,
+        dimOpacity: Double
+    ) {
+        let dim = self.makeTextLayer(image: image, imageSize: imageSize, scale: scale, opacity: Float(dimOpacity))
+        let lit = self.makeTextLayer(image: image, imageSize: imageSize, scale: scale, opacity: 0)
+        container.addSublayer(dim)
+        container.addSublayer(lit)
+
+        let fadeMs = max(1, self.timing.lineFadeInMs)
+        let fadeSamples = self.sampleCount(durationMs: fadeMs)
+        var dimValues: [NSNumber] = []
+        var litValues: [NSNumber] = []
+        for step in 0 ... fadeSamples {
+            let time = word.fillStartMs + fadeMs * Double(step) / Double(fadeSamples)
+            let appear = RichLyricsAnimation.lineFadeIn(for: word, at: time, timing: self.timing)
+            // As in `BraccatoLineSyncedWordView`: the dim copy stays at full dim opacity under the
+            // fading-in lit copy and is removed once the word has fully appeared.
+            dimValues.append(NSNumber(value: appear < 1 ? dimOpacity : 0))
+            litValues.append(NSNumber(value: appear))
+        }
+        self.addOpacityAnimation(
+            to: dim,
+            key: "appearDim",
+            startMs: word.fillStartMs,
+            durationMs: fadeMs,
+            values: dimValues
+        )
+        self.addOpacityAnimation(
+            to: lit,
+            key: "appearLit",
+            startMs: word.fillStartMs,
+            durationMs: fadeMs,
+            values: litValues
+        )
+
+        let holdMs = max(1, max(self.timing.wobbleDurationMs, self.timing.letterWaveDurationMs))
+        let holdSamples = self.sampleCount(durationMs: holdMs)
+        var transforms: [NSValue] = []
+        transforms.reserveCapacity(holdSamples + 1)
+        for step in 0 ... holdSamples {
+            let time = word.fillStartMs + holdMs * Double(step) / Double(holdSamples)
+            let wobble = RichLyricsAnimation.wobble(for: word, at: time, timing: self.timing)
+            let liftEm = wobble.liftEm + Self.lineSyncedWaveLiftEm(
+                word: word,
+                at: time,
+                timing: self.timing
+            )
+            transforms.append(
+                NSValue(caTransform3D: CATransform3DMakeTranslation(0, self.fontSize * CGFloat(liftEm), 0))
+            )
+        }
+        container.transform = CATransform3DIdentity
+        self.addTransformAnimation(
+            to: container,
+            key: "lineLift",
+            startMs: word.fillStartMs,
+            durationMs: holdMs,
+            values: transforms
+        )
+        self.lineWordLayers.append(
+            LineWordLayers(word: word, container: container, dim: dim, lit: lit)
+        )
+        _ = textWidth
+        _ = lineHeight
+    }
+
+    /// The `0.9 s` letter wave at the word's own clock: rises to `0.05em` at 40% and settles at
+    /// `0.02em`, where it stays while the line is being sung (`BraccatoLineSyncedWordView`).
+    static func lineSyncedWaveLiftEm(
+        word: KaraokeWord,
+        at timeMs: Double,
+        timing: RichLyricsTiming
+    ) -> Double {
+        let elapsed = timeMs - word.fillStartMs
+        guard elapsed > 0 else { return 0 }
+        let duration = max(1, timing.letterWaveDurationMs)
+        if elapsed >= duration { return timing.letterWaveSettleEm }
+        let progress = elapsed / duration
+        let crest = timing.letterWaveCrestOffset
+        if progress < crest {
+            return timing.letterWaveLiftEm * RichLyricsCurve.easeInOut.value(at: progress / crest)
+        }
+        let fall = RichLyricsCurve.easeOut.value(at: (progress - crest) / (1 - crest))
+        return timing.letterWaveLiftEm
+            + (timing.letterWaveSettleEm - timing.letterWaveLiftEm) * fall
+    }
+
+    // MARK: Transforms
+
+    /// Scales about `center` and lifts by `liftPoints` (positive is up in the layer's y-up box).
+    ///
+    /// `CATransform3DConcat(a, b)` applies `a` first and then `b` (Core Animation's row-vector
+    /// matrices), so the order is: move the centre to the origin, scale, then put it back and lift.
+    /// Reversing it scales the centre itself, which displaces every letter sideways by its
+    /// distance from the origin instead of swelling it in its own cell.
+    static func letterTransform(center: CGPoint, liftPoints: CGFloat, scale: CGFloat) -> CATransform3D {
+        CATransform3DConcat(
+            CATransform3DConcat(
+                CATransform3DMakeTranslation(-center.x, -center.y, 0),
+                CATransform3DMakeScale(scale, scale, 1)
+            ),
+            CATransform3DMakeTranslation(center.x, center.y + liftPoints, 0)
+        )
+    }
+
+    /// Scales horizontally about `center` and translates by a sideways travel and an upward lift.
+    static func wordTransform(
+        center: CGPoint,
+        travelPoints: CGFloat,
+        liftPoints: CGFloat,
+        scaleX: CGFloat
+    ) -> CATransform3D {
+        CATransform3DConcat(
+            CATransform3DConcat(
+                CATransform3DMakeTranslation(-center.x, -center.y, 0),
+                CATransform3DMakeScale(scaleX, 1, 1)
+            ),
+            CATransform3DMakeTranslation(center.x + travelPoints, center.y + liftPoints, 0)
+        )
+    }
+
+    // MARK: Keyframe timing
+
+    private func sampleCount(durationMs: Double) -> Int {
+        min(96, max(8, Int(ceil(durationMs / 16))))
+    }
+
+    /// Evenly spaced keyframe times across a window, about one every 20 ms, bounded so a long held
+    /// word does not carry a huge keyframe list.
+    static func keyframeTimes(
+        startMs: Double,
+        durationMs: Double,
+        count: Int? = nil
+    ) -> (keyTimes: [NSNumber], timesMs: [Double]) {
+        let samples = count.map { max(1, $0 - 1) } ?? min(48, max(8, Int(ceil(durationMs / 20))))
+        var keyTimes: [NSNumber] = []
+        var timesMs: [Double] = []
+        keyTimes.reserveCapacity(samples + 1)
+        timesMs.reserveCapacity(samples + 1)
+        for step in 0 ... samples {
+            let fraction = Double(step) / Double(samples)
+            keyTimes.append(NSNumber(value: fraction))
+            timesMs.append(startMs + durationMs * fraction)
+        }
+        return (keyTimes, timesMs)
+    }
+
+    // MARK: Text
+
+    private static func nsWeight(for weight: Font.Weight) -> NSFont.Weight {
+        switch weight {
+        case .ultraLight: .ultraLight
+        case .thin: .thin
+        case .light: .light
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        case .heavy: .heavy
+        case .black: .black
+        default: .regular
+        }
+    }
+
+    /// Rasterizes one word once, at the display's backing scale, in the text colour.
+    static func textImage(
+        text: String,
+        font: NSFont,
+        color: CGColor,
+        scale: CGFloat,
+        lineHeight: CGFloat
+    ) -> (image: CGImage, size: CGSize)? {
+        guard !text.isEmpty else { return nil }
+        let nsColor = NSColor(cgColor: color) ?? NSColor.labelColor
+        let attributed = NSAttributedString(
+            string: text,
+            attributes: [.font: font, .foregroundColor: nsColor]
+        )
+        let line = CTLineCreateWithAttributedString(attributed)
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        let advance = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        let pointSize = CGSize(
+            width: max(1, ceil(advance)),
+            height: max(1, ceil(lineHeight))
+        )
+        let pixelWidth = max(1, Int(ceil(pointSize.width * scale)))
+        let pixelHeight = max(1, Int(ceil(pointSize.height * scale)))
+        guard let context = CGContext(
+            data: nil,
+            width: pixelWidth,
+            height: pixelHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        context.scaleBy(x: scale, y: scale)
+        context.setAllowsAntialiasing(true)
+        context.setShouldAntialias(true)
+        context.setShouldSmoothFonts(true)
+        // Baseline at the bottom of the line box, leaving the leading at the top the way a line box
+        // set by `KaraokeLineLayout.lineHeight` does.
+        context.textPosition = CGPoint(x: 0, y: -font.descender)
+        CTLineDraw(line, context)
+        guard let image = context.makeImage() else { return nil }
+        return (image, pointSize)
+    }
+}
+
+private extension KaraokeLineLayout {
+    /// The width a line's flow is bounded by: the scene's own width.
+    func widthForFlow(size: CGSize) -> CGFloat {
+        size.width
+    }
+}
+
+// MARK: - KaraokeLayerLineView
+
+/// A karaoke line drawn by `KaraokeLayerScene` and driven by the row's playback clock from a
+/// display link inside the view.
+///
+/// The SwiftUI side only configures the scene. Once it is live, the display link calls the playback
+/// clock and writes one `timeOffset` per frame — no SwiftUI body evaluation, no text layout and no
+/// view diffing per frame. That is the difference from the SwiftUI path, which rebuilt and
+/// re-rasterized the line's text layers on every tick.
+@available(macOS 26.0, *)
+struct KaraokeLayerLineView: NSViewRepresentable {
+    let layout: KaraokeLineLayout
+    let line: SyncedLyricLine
+    let status: SyncedLyrics.LineStatus
+    let isLive: Bool
+    let clock: LyricsPlaybackClock
+    let minimumFrameInterval: Double?
+    var color: Color = .primary
+    var dimOpacity: Double = 0.32
+    var emphasis: Double = 1.0
+    var showsGlow: Bool = true
+    var lineSpacing: CGFloat = 2
+    var style: LyricsAnimationStyle = .appleMusic
+    var richTiming: RichLyricsTiming = .standard
+    var isTrailingAligned: Bool = false
+
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.colorScheme) private var colorScheme
+
+    func makeNSView(context _: Context) -> KaraokeLayerHostView {
+        KaraokeLayerHostView()
+    }
+
+    func updateNSView(_ view: KaraokeLayerHostView, context _: Context) {
+        let naturalWidth = KaraokeFlow.rows(
+            widths: self.layout.textWidths,
+            gaps: self.layout.gaps,
+            maxWidth: .infinity
+        ).map(\.width).max() ?? 1
+        let width = view.bounds.width > 0 ? view.bounds.width : max(1, naturalWidth)
+        view.update(
+            layout: self.layout,
+            line: self.line,
+            status: self.status,
+            isLive: self.isLive,
+            clock: self.clock,
+            minimumFrameInterval: self.minimumFrameInterval,
+            color: self.color,
+            colorScheme: self.colorScheme,
+            dimOpacity: self.dimOpacity,
+            emphasis: self.emphasis,
+            showsGlow: self.showsGlow,
+            lineSpacing: self.lineSpacing,
+            style: self.style,
+            richTiming: self.richTiming,
+            isTrailingAligned: self.isTrailingAligned,
+            isRightToLeft: self.layoutDirection == .rightToLeft,
+            width: width
+        )
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView _: KaraokeLayerHostView, context _: Context) -> CGSize? {
+        guard !self.layout.isLineSynced || self.style == .braccato else { return nil }
+        let maxWidth = proposal.width ?? .infinity
+        let rows = KaraokeFlow.rows(
+            widths: self.layout.textWidths,
+            gaps: self.layout.gaps,
+            maxWidth: maxWidth
+        )
+        let naturalWidth = rows.map(\.width).max() ?? 0
+        let width = proposal.width ?? naturalWidth
+        let height = KaraokeFlow.height(
+            rowCount: rows.count,
+            lineHeight: self.layout.lineHeight,
+            lineSpacing: self.lineSpacing
+        )
+        return CGSize(width: width, height: height)
+    }
+}
+
+// MARK: - KaraokeLayerHostView
+
+/// Hosts one `KaraokeLayerScene` and advances it on a display link while the row is live.
+@available(macOS 26.0, *)
+@MainActor
+final class KaraokeLayerHostView: NSView {
+    private struct Inputs: Equatable {
+        let layout: KaraokeLineLayout
+        let lineSpacing: CGFloat
+        let dimOpacity: Double
+        let emphasis: Double
+        let showsGlow: Bool
+        let style: LyricsAnimationStyle
+        let richTiming: RichLyricsTiming
+        let isTrailingAligned: Bool
+        let isRightToLeft: Bool
+        let color: Color
+        let colorScheme: ColorScheme
+    }
+
+    private var scene: KaraokeLayerScene?
+    private var inputs: Inputs?
+    private var currentWidth: CGFloat = 0
+
+    private var line: SyncedLyricLine?
+    private var words: [KaraokeWord] = []
+    private var status: SyncedLyrics.LineStatus = .upcoming
+    private var isLive = false
+    private var style: LyricsAnimationStyle = .appleMusic
+    private var clock: LyricsPlaybackClock?
+    private var minimumFrameInterval: Double?
+
+    private var link: CADisplayLink?
+    private var lastTickDate: Date?
+
+    override var isOpaque: Bool { false }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        self.wantsLayer = true
+        self.layer?.masksToBounds = false
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        self.wantsLayer = true
+        self.layer?.masksToBounds = false
+    }
+
+    /// Nothing in a line is a target; the row above owns the seek tap.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        if abs(self.bounds.width - self.currentWidth) > 0.5, self.inputs != nil {
+            self.rebuildScene(width: self.bounds.width)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        self.updateTicking()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            self.stopLink()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if self.inputs != nil {
+            self.rebuildScene(width: self.currentWidth)
+        }
+    }
+
+    func update(
+        layout: KaraokeLineLayout,
+        line: SyncedLyricLine,
+        status: SyncedLyrics.LineStatus,
+        isLive: Bool,
+        clock: LyricsPlaybackClock,
+        minimumFrameInterval: Double?,
+        color: Color,
+        colorScheme: ColorScheme,
+        dimOpacity: Double,
+        emphasis: Double,
+        showsGlow: Bool,
+        lineSpacing: CGFloat,
+        style: LyricsAnimationStyle,
+        richTiming: RichLyricsTiming,
+        isTrailingAligned: Bool,
+        isRightToLeft: Bool,
+        width: CGFloat
+    ) {
+        self.line = line
+        self.words = layout.words
+        self.status = status
+        self.isLive = isLive
+        self.style = style
+        self.clock = clock
+        self.minimumFrameInterval = minimumFrameInterval
+
+        let inputs = Inputs(
+            layout: layout,
+            lineSpacing: lineSpacing,
+            dimOpacity: dimOpacity,
+            emphasis: emphasis,
+            showsGlow: showsGlow,
+            style: style,
+            richTiming: richTiming,
+            isTrailingAligned: isTrailingAligned,
+            isRightToLeft: isRightToLeft,
+            color: color,
+            colorScheme: colorScheme
+        )
+        let widthChanged = abs(width - self.currentWidth) > 0.5
+        if self.scene == nil || inputs != self.inputs || widthChanged {
+            self.inputs = inputs
+            self.rebuildScene(width: max(1, width))
+        }
+
+        self.updateTicking()
+        if isLive {
+            self.scene?.setTime(clock.displayPositionMs)
+        } else {
+            self.renderStatic()
+        }
+    }
+
+    // MARK: Scene
+
+    private var backingScale: CGFloat {
+        self.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    }
+
+    private func rebuildScene(width: CGFloat) {
+        guard let inputs = self.inputs else { return }
+        self.currentWidth = width
+        let scene = KaraokeLayerScene(
+            layout: inputs.layout,
+            textColor: self.resolve(inputs.color, colorScheme: inputs.colorScheme),
+            width: width,
+            lineSpacing: inputs.lineSpacing,
+            dimOpacity: inputs.dimOpacity,
+            emphasis: inputs.emphasis,
+            showsGlow: inputs.showsGlow,
+            style: inputs.style,
+            timing: inputs.richTiming,
+            isTrailingAligned: inputs.isTrailingAligned,
+            isRightToLeft: inputs.isRightToLeft,
+            scale: self.backingScale
+        )
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+        scene.rootLayer.frame = CGRect(origin: .zero, size: self.bounds.size)
+        self.layer?.addSublayer(scene.rootLayer)
+        CATransaction.commit()
+        self.scene = scene
+
+        if self.isLive {
+            scene.setTime(self.clock?.displayPositionMs ?? 0)
+        } else {
+            self.renderStatic()
+        }
+    }
+
+    /// Resolves a SwiftUI colour to a concrete sRGB `CGColor` in the row's appearance, because text
+    /// is rasterized into a bitmap once and cannot carry a dynamic colour.
+    private func resolve(_ color: Color, colorScheme: ColorScheme) -> CGColor {
+        let nsColor = NSColor(color)
+        let appearanceName: NSAppearance.Name = colorScheme == .dark ? .darkAqua : .aqua
+        let appearance = NSAppearance(named: appearanceName)
+        var resolved: CGColor = NSColor.labelColor.cgColor
+        if let appearance {
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = (nsColor.usingColorSpace(.sRGB) ?? nsColor).cgColor
+            }
+        } else {
+            resolved = (nsColor.usingColorSpace(.sRGB) ?? nsColor).cgColor
+        }
+        return resolved
+    }
+
+    // MARK: Clock
+
+    private func updateTicking() {
+        guard self.isLive, self.window != nil else {
+            self.stopLink()
+            return
+        }
+
+        if self.link == nil {
+            // A display link from the screen, not from the view: `NSView.displayLink` stops ticking for
+            // a window that is offscreen (the offscreen probe hosts one), while the screen's link keeps
+            // the row's clock advancing whenever the row is live. A row in a hidden, covered or
+            // occluded window is not live (`KaraokeFrameBudget.plan`), so its link is stopped anyway.
+            let link = (self.window?.screen ?? NSScreen.main)?.displayLink(
+                target: self,
+                selector: #selector(self.tick(_:))
+            ) ?? self.displayLink(target: self, selector: #selector(self.tick(_:)))
+            let fps = 1.0 / max(0.001, self.minimumFrameInterval ?? KaraokeFrameBudget.live)
+            let rate = Float(min(max(fps, 1), 240))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
+            link.add(to: .main, forMode: .common)
+            self.link = link
+            self.lastTickDate = nil
+        }
+    }
+
+    private func stopLink() {
+        self.link?.invalidate()
+        self.link = nil
+        self.lastTickDate = nil
+    }
+
+    @objc private func tick(_: CADisplayLink) {
+        guard let clock = self.clock, let scene = self.scene else { return }
+        let now = Date()
+        if let minimum = self.minimumFrameInterval, let last = self.lastTickDate,
+           now.timeIntervalSince(last) < minimum * 0.9
+        {
+            return
+        }
+        self.lastTickDate = now
+        let time = clock.advance(to: now)
+        #if DEBUG
+        KaraokeDrawProbe.record(isLive: true)
+        #endif
+        scene.setTime(time)
+    }
+
+    private func renderStatic() {
+        guard let scene = self.scene, let line = self.line else { return }
+        let time: Double
+        if self.style == .braccato, self.status == .previous, let settled = scene.settledTimeMs {
+            // Braccato holds its settled lift (`fill: forwards`): the settled frame is the latest
+            // moment any word's animation ends, not the end of its fill.
+            time = settled
+        } else {
+            time = KaraokeFillModel.staticTimeMs(for: self.status, words: self.words, line: line)
+        }
+        scene.setTime(time)
+        #if DEBUG
+        KaraokeDrawProbe.record(isLive: false)
+        #endif
+    }
+}

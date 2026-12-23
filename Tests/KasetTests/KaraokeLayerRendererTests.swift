@@ -1,0 +1,590 @@
+import CoreGraphics
+import CoreImage
+import Foundation
+import QuartzCore
+import Testing
+@testable import Kaset
+
+/// The Core Animation karaoke renderer: its flow, its layer tree, its keyframes, and what a
+/// static frame renders to.
+///
+/// The live path's motion is Core Animation's, so these tests hold the baked-in structure: the
+/// tree is built once, each word carries its fill window as keyframes on its mask, and a static
+/// evaluation draws the fill where the model says it is.
+@MainActor
+@Suite
+struct KaraokeLayerRendererTests {
+    private static let black = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+
+    private static func line(_ text: String, words: [TimedWord], duration: Int = 2000) -> SyncedLyricLine {
+        SyncedLyricLine(timeInMs: 0, duration: duration, text: text, words: words)
+    }
+
+    private static func scene(
+        line: SyncedLyricLine,
+        fontSize: CGFloat = 40,
+        width: CGFloat = 320,
+        lineSpacing: CGFloat = 2,
+        emphasis: Double = 1,
+        showsGlow: Bool = true,
+        style: LyricsAnimationStyle = .appleMusic,
+        timing: RichLyricsTiming = .standard,
+        isTrailingAligned: Bool = false,
+        isRightToLeft: Bool = false
+    ) -> KaraokeLayerScene {
+        let layout = KaraokeLineLayout(line: line, fontSize: fontSize, style: style)
+        return KaraokeLayerScene(
+            layout: layout,
+            textColor: Self.black,
+            width: width,
+            lineSpacing: lineSpacing,
+            dimOpacity: 0.32,
+            emphasis: emphasis,
+            showsGlow: showsGlow,
+            style: style,
+            timing: timing,
+            isTrailingAligned: isTrailingAligned,
+            isRightToLeft: isRightToLeft,
+            scale: 1
+        )
+    }
+
+    // MARK: Flow
+
+    @Test("Flow wraps greedily and places trailing and right-to-left rows from the trailing edge")
+    func flowPlacement() throws {
+        let widths: [CGFloat] = [40, 50, 30, 60]
+        let gaps: [CGFloat] = [0, 10, 10, 10]
+
+        let rows = KaraokeFlow.rows(widths: widths, gaps: gaps, maxWidth: 100)
+        #expect(rows.count == 2)
+        #expect(rows[0].indices == [0, 1])
+        #expect(rows[0].width == 100)
+        #expect(rows[1].indices == [2, 3])
+        #expect(rows[1].width == 100)
+
+        let lead = KaraokeFlow.origins(
+            row: rows[0],
+            widths: widths,
+            gaps: gaps,
+            boundsWidth: 200,
+            isRightToLeft: false,
+            isTrailingAligned: false
+        )
+        #expect(lead.map(\.x) == [0, 50])
+
+        let trailing = KaraokeFlow.origins(
+            row: rows[0],
+            widths: widths,
+            gaps: gaps,
+            boundsWidth: 200,
+            isRightToLeft: false,
+            isTrailingAligned: true
+        )
+        #expect(trailing.map(\.x) == [100, 150])
+
+        let rtl = KaraokeFlow.origins(
+            row: rows[0],
+            widths: widths,
+            gaps: gaps,
+            boundsWidth: 200,
+            isRightToLeft: true,
+            isTrailingAligned: false
+        )
+        // Reading order starts at the trailing edge: the first word's right edge is the bounds' edge.
+        #expect(rtl[0].x == 160)
+        #expect(rtl[1].x == 100)
+    }
+
+    // MARK: Tree
+
+    @Test("A word-timed line is one container per word, each with a masked lit copy")
+    func layerTreeStructure() throws {
+        let line = Self.line(
+            "alpha bravo",
+            words: [TimedWord(timeInMs: 0, word: "alpha"), TimedWord(timeInMs: 500, word: " bravo")]
+        )
+        let layout = KaraokeLineLayout(line: line, fontSize: 40, style: .appleMusic)
+        let scene = Self.scene(line: line)
+
+        let containers = try #require(scene.rootLayer.sublayers)
+        #expect(containers.count == 2)
+
+        let firstWidth = layout.textWidths[0]
+        let secondWidth = layout.textWidths[1]
+        let gap = layout.gaps[1]
+        #expect(abs(containers[0].frame.minX) < 0.01)
+        #expect(abs(containers[1].frame.minX - (firstWidth + gap)) < 0.01)
+        #expect(containers[0].frame.minY == scene.size.height - layout.lineHeight)
+        #expect(abs(containers[0].frame.height - layout.lineHeight) < 0.01)
+        #expect(abs(containers[0].frame.width - firstWidth) < 0.01)
+        #expect(abs(containers[1].frame.width - secondWidth) < 0.01)
+
+        for container in containers {
+            let sublayers = try #require(container.sublayers)
+            // Dim base, dim crest, halo, lit base, lit crest.
+            #expect(sublayers.count == 5)
+            let dimBase = sublayers[0], dimCrest = sublayers[1], glow = sublayers[2]
+            let litBase = sublayers[3], litCrest = sublayers[4]
+            #expect(glow.filters != nil)
+            for box in [dimBase, dimCrest] {
+                #expect(box.mask is CAShapeLayer)
+                let dim = try #require(box.sublayers?.first)
+                #expect(abs(Double(dim.opacity) - 0.32) < 0.0001)
+                #expect(dim.animation(forKey: "dimFade") is CAKeyframeAnimation)
+            }
+            #expect((dimBase.mask as? CAShapeLayer)?.animation(forKey: "basePath") is CAKeyframeAnimation)
+            #expect((dimCrest.mask as? CAShapeLayer)?.animation(forKey: "crestPath") is CAKeyframeAnimation)
+            #expect(dimCrest.animation(forKey: "crestLift") is CAKeyframeAnimation)
+            #expect((litBase.mask as? CAShapeLayer)?.animation(forKey: "basePath") is CAKeyframeAnimation)
+            #expect((litCrest.mask as? CAShapeLayer)?.animation(forKey: "crestPath") is CAKeyframeAnimation)
+            #expect(litCrest.animation(forKey: "crestLift") is CAKeyframeAnimation)
+
+            for box in [litBase, litCrest] {
+                let lit = try #require(box.sublayers?.first)
+                let mask = try #require(lit.mask as? CAGradientLayer)
+                #expect(mask.colors?.count == 2)
+                #expect(mask.locations?.count == 2)
+
+                let start = try #require(mask.animation(forKey: "startPoint") as? CAKeyframeAnimation)
+                let end = try #require(mask.animation(forKey: "endPoint") as? CAKeyframeAnimation)
+                #expect(start.beginTime == end.beginTime)
+                #expect(abs(start.duration - end.duration) < 0.0001)
+                #expect(start.fillMode == .both)
+                #expect(!start.isRemovedOnCompletion)
+                #expect(start.values?.isEmpty == false)
+                #expect(start.values?.count == end.values?.count)
+                #expect(start.keyTimes?.count == start.values?.count)
+            }
+        }
+    }
+
+    @Test("The fill mask's keyframes run from clear to lit across the word's fill window")
+    func fillKeyframesCoverTheWordWindow() throws {
+        let line = Self.line(
+            "MMMM",
+            words: [TimedWord(timeInMs: 0, word: "MMMM")],
+            duration: 1000
+        )
+        let layout = KaraokeLineLayout(line: line, fontSize: 40, style: .appleMusic)
+        let word = try #require(layout.words.first)
+        let scene = Self.scene(line: line)
+        let container = try #require(scene.rootLayer.sublayers?.first)
+        let lit = try #require(container.sublayers?.last?.sublayers?.first)
+        let mask = try #require(lit.mask as? CAGradientLayer)
+
+        let start = try #require(mask.animation(forKey: "startPoint") as? CAKeyframeAnimation)
+        #expect(abs(start.beginTime - (word.fillStartMs - scene.originMs) / 1000) < 0.0001)
+        #expect(abs(start.duration - word.durationMs / 1000) < 0.0001)
+
+        let values = try #require(start.values as? [NSValue]).map(\.pointValue)
+        let ends = try #require((mask.animation(forKey: "endPoint") as? CAKeyframeAnimation)?.values as? [NSValue])
+            .map(\.pointValue)
+        // First keyframe: nothing lit — the stops sit before the leading edge, clear across the box.
+        #expect(values.first!.x < 0)
+        #expect(abs(ends.first!.x) < 0.0001)
+        #expect(abs(values.first!.y - 0.5) < 0.0001)
+        // Last keyframe: everything lit — the stops sit at and past the trailing edge.
+        #expect(abs(values.last!.x - 1) < 0.0001)
+        #expect(ends.last!.x > 1)
+        #expect(abs(values.last!.y - 0.5) < 0.0001)
+        // Distinct stops throughout: a CAGradientLayer with equal points spreads a full ramp.
+        for (starts, finish) in zip(values, ends) {
+            #expect(finish.x > starts.x)
+        }
+        // Monotone, so the fill never moves backwards.
+        for (previous, next) in zip(values, values.dropFirst()) {
+            #expect(next.x >= previous.x - 0.0001)
+        }
+    }
+
+    @Test("The halo layer carries the blur filter and a zero-ended opacity envelope")
+    func glowLayerEnvelope() throws {
+        let line = Self.line("MMMM", words: [TimedWord(timeInMs: 0, word: "MMMM")], duration: 1000)
+        let scene = Self.scene(line: line, emphasis: 1, showsGlow: true)
+        let container = try #require(scene.rootLayer.sublayers?.first)
+        let sublayers = try #require(container.sublayers)
+        #expect(sublayers.count == 5)
+        let glow = sublayers[2]
+
+        let filter = try #require((glow.filters as? [CIFilter])?.first)
+        #expect(filter.name == "CIGaussianBlur")
+
+        let animation = try #require(glow.animation(forKey: "glowOpacity") as? CAKeyframeAnimation)
+        let values = try #require(animation.values as? [NSNumber]).map(\.doubleValue)
+        #expect(abs(values.first ?? -1) < 0.0001)
+        #expect(abs(values.last ?? -1) < 0.0001)
+        #expect((values.max() ?? 0) > 0.1)
+        #expect((values.max() ?? 0) <= 0.5 + 0.0001)
+
+        // No decorations: no halo layer at all.
+        let plain = Self.scene(line: line, emphasis: 0, showsGlow: true)
+        let plainContainer = try #require(plain.rootLayer.sublayers?.first)
+        #expect(plainContainer.sublayers?.count == 2)
+
+        let hidden = Self.scene(line: line, emphasis: 1, showsGlow: false)
+        let hiddenContainer = try #require(hidden.rootLayer.sublayers?.first)
+        #expect(hiddenContainer.sublayers?.count == 4)
+    }
+
+    @Test("Right-to-left words fill from the trailing edge")
+    func rightToLeftMaskMirrors() {
+        let ltr = KaraokeLayerScene.maskPoints(
+            fill: 0.4,
+            wordWidth: 100,
+            fontSize: 20,
+            emphasis: 1,
+            isRightToLeft: false
+        )
+        let rtl = KaraokeLayerScene.maskPoints(
+            fill: 0.4,
+            wordWidth: 100,
+            fontSize: 20,
+            emphasis: 1,
+            isRightToLeft: true
+        )
+        #expect(abs(ltr.start.x - rtl.start.x - (2 * ltr.start.x - 1)) < 0.0001)
+        #expect(abs(rtl.start.x + ltr.start.x - 1) < 0.0001)
+        #expect(abs(rtl.end.x + ltr.end.x - 1) < 0.0001)
+        #expect(rtl.start.x > rtl.end.x)
+    }
+
+    // MARK: Static frames
+
+    @Test("A static evaluation puts the fill mask where the model says the fill is")
+    func staticStateMatchesTheModel() throws {
+        let line = Self.line("MMMM", words: [TimedWord(timeInMs: 0, word: "MMMM")], duration: 1000)
+        let layout = KaraokeLineLayout(line: line, fontSize: 40, style: .appleMusic)
+        let word = try #require(layout.words.first)
+        let scene = Self.scene(line: line)
+        let container = try #require(scene.rootLayer.sublayers?.first)
+        let lit = try #require(container.sublayers?.last?.sublayers?.first)
+        let mask = try #require(lit.mask as? CAGradientLayer)
+
+        let unsung = KaraokeLayerScene.maskPoints(
+            fill: word.fill(at: -500),
+            wordWidth: layout.textWidths[0],
+            fontSize: 40,
+            emphasis: 1,
+            isRightToLeft: false
+        )
+        scene.applyStaticState(at: -500)
+        #expect(abs(mask.startPoint.x - unsung.start.x) < 0.0001)
+        #expect(abs(mask.endPoint.x - unsung.end.x) < 0.0001)
+        #expect(mask.startPoint.x < 0)
+        #expect(abs(mask.endPoint.x) < 0.0001)
+
+        let halfFill = word.fill(at: 480)
+        #expect(halfFill > 0.1 && halfFill < 0.95)
+        let half = KaraokeLayerScene.maskPoints(
+            fill: halfFill,
+            wordWidth: layout.textWidths[0],
+            fontSize: 40,
+            emphasis: 1,
+            isRightToLeft: false
+        )
+        scene.applyStaticState(at: 480)
+        #expect(abs(mask.startPoint.x - half.start.x) < 0.0001)
+        #expect(abs(mask.endPoint.x - half.end.x) < 0.0001)
+        #expect(mask.startPoint.x < mask.endPoint.x)
+
+        scene.applyStaticState(at: 60_000)
+        #expect(abs(mask.startPoint.x - 1) < 0.0001)
+        #expect(mask.endPoint.x > 1)
+    }
+
+    @Test("The scene's timeline scrubs to a position without rebuilding")
+    func timelineScrubsByTimeOffset() throws {
+        let line = Self.line("MMMM", words: [TimedWord(timeInMs: 0, word: "MMMM")], duration: 1000)
+        let scene = Self.scene(line: line)
+        #expect(scene.rootLayer.speed == 0)
+        scene.setTime(scene.originMs + 1500)
+        #expect(abs(scene.rootLayer.timeOffset - 1.5) < 0.0001)
+        scene.setTime(scene.originMs - 500)
+        #expect(scene.rootLayer.timeOffset == 0)
+    }
+
+    @Test("Wrapped words are placed on more than one row")
+    func wrappingAddsRows() throws {
+        let line = Self.line(
+            "alpha bravo charlie",
+            words: [
+                TimedWord(timeInMs: 0, word: "alpha"),
+                TimedWord(timeInMs: 400, word: " bravo"),
+                TimedWord(timeInMs: 800, word: " charlie"),
+            ]
+        )
+        let layout = KaraokeLineLayout(line: line, fontSize: 20, style: .appleMusic)
+        let width = layout.textWidths[0] + layout.gaps[1] + layout.textWidths[1] + 2
+        let scene = Self.scene(line: line, fontSize: 20, width: width)
+
+        let rows = KaraokeFlow.rows(
+            widths: layout.textWidths,
+            gaps: layout.gaps,
+            maxWidth: width
+        )
+        #expect(rows.count == 2)
+        let expectedHeight = KaraokeFlow.height(
+            rowCount: rows.count,
+            lineHeight: layout.lineHeight,
+            lineSpacing: 2
+        )
+        #expect(abs(scene.size.height - expectedHeight) < 0.01)
+
+        let containers = try #require(scene.rootLayer.sublayers)
+        #expect(containers.count == 3)
+        // The third word starts the second row.
+        #expect(containers[2].frame.minY < containers[0].frame.minY)
+    }
+
+    // MARK: Braccato
+
+    @Test("A Braccato word is per-letter layers with a moving band, a float and a word wobble")
+    func braccatoWordLayers() throws {
+        let line = Self.line("la", words: [TimedWord(timeInMs: 0, word: "la")], duration: 500)
+        let scene = Self.scene(line: line, style: .braccato, timing: .braccato)
+        #expect(scene.settledTimeMs != nil)
+
+        let container = try #require(scene.rootLayer.sublayers?.first)
+        let wobble = try #require(container.sublayers?.first)
+        let letters = try #require(wobble.sublayers)
+        // A short word does not bloom (`glowOnlyOnLongWords`), so only its letters are here.
+        #expect(letters.count == 2)
+
+        let wobbleAnimation = try #require(wobble.animation(forKey: "wobble") as? CAKeyframeAnimation)
+        #expect(wobbleAnimation.fillMode == .both)
+        #expect(!wobbleAnimation.isRemovedOnCompletion)
+        #expect((wobbleAnimation.values?.count ?? 0) >= 9)
+
+        for letter in letters {
+            let sublayers = try #require(letter.sublayers)
+            #expect(sublayers.count == 2)
+            let dim = try #require(sublayers.first)
+            let litClip = try #require(sublayers.last)
+            #expect(dim.mask != nil)
+            #expect(litClip.mask != nil)
+            let lit = try #require(litClip.sublayers?.first)
+            let band = try #require(lit.mask as? CAGradientLayer)
+            #expect(band.animation(forKey: "startPoint") != nil)
+            #expect(band.animation(forKey: "endPoint") != nil)
+
+            let float = try #require(letter.animation(forKey: "letterFloat") as? CAKeyframeAnimation)
+            #expect(float.fillMode == .both)
+            #expect(!float.isRemovedOnCompletion)
+            let transforms = try #require(float.values as? [NSValue]).map(\.caTransform3DValue)
+            // The float rises above the rest position at some point in its window.
+            let lift = transforms.map { $0.m42 }
+            #expect((lift.max() ?? 0) > 0)
+            #expect(abs(lift.first ?? 1) < 0.0001)
+        }
+    }
+
+    @Test("A long Braccato word carries a blurred bloom, and a short one does not")
+    func braccatoLongWordBloom() throws {
+        let short = Self.line("la", words: [TimedWord(timeInMs: 0, word: "la")], duration: 500)
+        let long = Self.line("la", words: [TimedWord(timeInMs: 0, word: "la")], duration: 2000)
+
+        let shortScene = Self.scene(line: short, style: .braccato, timing: .braccato)
+        let shortWobble = try #require(shortScene.rootLayer.sublayers?.first?.sublayers?.first)
+        #expect(shortWobble.sublayers?.count == 2)
+
+        let longScene = Self.scene(line: long, style: .braccato, timing: .braccato)
+        let longWobble = try #require(longScene.rootLayer.sublayers?.first?.sublayers?.first)
+        let sublayers = try #require(longWobble.sublayers)
+        #expect(sublayers.count == 3)
+        let glow = try #require(sublayers.last)
+        let filter = try #require((glow.filters as? [CIFilter])?.first)
+        #expect(filter.name == "CIGaussianBlur")
+        let opacity = try #require(glow.animation(forKey: "glowOpacity") as? CAKeyframeAnimation)
+        let values = try #require(opacity.values as? [NSNumber]).map(\.doubleValue)
+        #expect(abs(values.first ?? -1) < 0.0001)
+        #expect(abs(values.last ?? -1) < 0.0001)
+        #expect((values.max() ?? 0) > 0.1 && (values.max() ?? 0) <= 0.9 + 0.0001)
+    }
+
+    @Test("Braccato's line-synced words fade in staggered and hold the lifted rest")
+    func braccatoLineSyncedWords() throws {
+        let line = SyncedLyricLine(timeInMs: 0, duration: 1000, text: "alpha bravo", words: nil)
+        let layout = KaraokeLineLayout(line: line, fontSize: 20, style: .braccato)
+        #expect(layout.isLineSynced)
+        #expect(layout.words.count == 2)
+
+        let scene = Self.scene(
+            line: line,
+            fontSize: 20,
+            style: .braccato,
+            timing: .braccato
+        )
+        let containers = try #require(scene.rootLayer.sublayers)
+        #expect(containers.count == 2)
+
+        let settled = try #require(scene.settledTimeMs)
+        #expect(settled > 0)
+
+        for container in containers {
+            let sublayers = try #require(container.sublayers)
+            #expect(sublayers.count == 2)
+            #expect(sublayers[0].animation(forKey: "appearDim") != nil)
+            #expect(sublayers[1].animation(forKey: "appearLit") != nil)
+            let lift = try #require(container.animation(forKey: "lineLift") as? CAKeyframeAnimation)
+            let transforms = try #require(lift.values as? [NSValue]).map(\.caTransform3DValue)
+            let lastLift = transforms.last?.m42 ?? 0
+            let expectedHold = 20 * CGFloat((RichLyricsTiming.braccato.settledLiftEm ?? 0))
+            #expect(abs(lastLift - expectedHold) < 0.01)
+        }
+    }
+
+    @Test("Letter and word transforms scale about their own centre and then lift")
+    func transformAnchorOrder() {
+        func apply(_ t: CATransform3D, _ point: CGPoint) -> CGPoint {
+            CGPoint(
+                x: point.x * t.m11 + point.y * t.m21 + t.m41,
+                y: point.x * t.m12 + point.y * t.m22 + t.m42
+            )
+        }
+
+        let center = CGPoint(x: 45, y: 5)
+        let letter = KaraokeLayerScene.letterTransform(center: center, liftPoints: 6, scale: 1.1)
+        let letterCenter = apply(letter, center)
+        #expect(abs(letterCenter.x - 45) < 0.0001)
+        #expect(abs(letterCenter.y - 11) < 0.0001)
+        let letterLeft = apply(letter, CGPoint(x: 40, y: 5))
+        #expect(abs(letterLeft.x - 39.5) < 0.0001)
+        #expect(abs(letterLeft.y - 11) < 0.0001)
+        let letterRight = apply(letter, CGPoint(x: 50, y: 5))
+        #expect(abs(letterRight.x - 50.5) < 0.0001)
+
+        let word = KaraokeLayerScene.wordTransform(center: center, travelPoints: 3, liftPoints: 4, scaleX: 1.1)
+        let wordCenter = apply(word, center)
+        #expect(abs(wordCenter.x - 48) < 0.0001)
+        #expect(abs(wordCenter.y - 9) < 0.0001)
+        let wordLeft = apply(word, CGPoint(x: 40, y: 5))
+        #expect(abs(wordLeft.x - 42.5) < 0.0001)
+        #expect(abs(wordLeft.y - 9) < 0.0001)
+    }
+
+    @Test("Reduce Motion keeps a Braccato word's letters and wobble at rest")
+    func braccatoReduceMotionKeepsMotionOff() throws {
+        let line = Self.line("la", words: [TimedWord(timeInMs: 0, word: "la")], duration: 500)
+        let scene = Self.scene(line: line, emphasis: 0, style: .braccato, timing: .braccato)
+        let container = try #require(scene.rootLayer.sublayers?.first)
+        let wobble = try #require(container.sublayers?.first)
+        #expect(wobble.animation(forKey: "wobble") == nil)
+        #expect(CATransform3DIsIdentity(wobble.transform))
+        for letter in try #require(wobble.sublayers) {
+            #expect(letter.animation(forKey: "letterFloat") == nil)
+            #expect(CATransform3DIsIdentity(letter.transform))
+        }
+        // The swipe and its masks stay: Reduce Motion keeps the highlight, not the bounce.
+        let letter = try #require(wobble.sublayers?.first)
+        let litClip = try #require(letter.sublayers?.last)
+        let band = try #require(litClip.sublayers?.first?.mask as? CAGradientLayer)
+        #expect(band.animation(forKey: "startPoint") != nil)
+    }
+
+    @Test("A classic word's crest lifts while it is sung and settles with the word")
+    func classicCrestLifts() throws {
+        let line = Self.line("MMMM", words: [TimedWord(timeInMs: 0, word: "MMMM")], duration: 1000)
+        let scene = Self.scene(line: line)
+        let container = try #require(scene.rootLayer.sublayers?.first)
+        let crest = try #require(container.sublayers?[4])
+
+        scene.applyStaticState(at: -500)
+        #expect(abs(crest.transform.m42) < 0.0001)
+        let settled = crest.transform
+
+        scene.applyStaticState(at: 400)
+        #expect(crest.transform.m42 > 0.05)
+        #expect(!CATransform3DEqualToTransform(crest.transform, settled))
+
+        scene.applyStaticState(at: 60_000)
+        #expect(abs(crest.transform.m42) < 0.0001)
+    }
+
+    // MARK: Helpers
+
+    private static func renderAlpha(
+        _ scene: KaraokeLayerScene,
+        size: CGSize,
+        at timeMs: Double
+    ) throws -> [UInt8] {
+        scene.applyStaticState(at: timeMs)
+        let width = Int(size.width)
+        let height = Int(size.height)
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let context = try #require(
+            CGContext(
+                data: &rgba,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        scene.rootLayer.render(in: context)
+        CATransaction.commit()
+        return (0 ..< (width * height)).map { rgba[$0 * 4 + 3] }
+    }
+
+    @Test("The band gradient keeps its stops distinct and mirrors for right-to-left text")
+    func bandPointsMirrorAndStayDistinct() {
+        let unlit = KaraokeLayerScene.bandPoints(lit: -0.2, tail: -0.1, isRightToLeft: false)
+        #expect(unlit.start.x == -0.2 && unlit.end.x == -0.1)
+        let full = KaraokeLayerScene.bandPoints(lit: 1.4, tail: 1.5, isRightToLeft: false)
+        #expect(full.start.x == 1.4 && full.end.x == 1.5)
+
+        let mid = KaraokeLayerScene.bandPoints(lit: 0.3, tail: 0.4, isRightToLeft: false)
+        #expect(abs(mid.start.x - 0.3) < 0.0001)
+        #expect(abs(mid.end.x - 0.4) < 0.0001)
+        let mirrored = KaraokeLayerScene.bandPoints(lit: 0.3, tail: 0.4, isRightToLeft: true)
+        #expect(abs(mirrored.start.x - 0.7) < 0.0001)
+        #expect(abs(mirrored.end.x - 0.6) < 0.0001)
+        // Never coincident: a CAGradientLayer with equal start and end spreads a full ramp.
+        #expect(unlit.start.x != unlit.end.x)
+        #expect(full.start.x != full.end.x)
+    }
+
+    @Test("A static classic frame draws a dim unsung word, a split half-filled one and a bright sung one")
+    func staticClassicPixels() throws {
+        let line = Self.line("MMMM", words: [TimedWord(timeInMs: 0, word: "MMMM")], duration: 1000)
+        let layout = KaraokeLineLayout(line: line, fontSize: 40, style: .appleMusic)
+        let columns = Int(ceil(layout.textWidths[0])) + 60
+        let size = CGSize(width: columns, height: Int(ceil(layout.lineHeight)) + 20)
+
+        let unsung = try Self.renderAlpha(Self.scene(line: line, width: size.width), size: size, at: -500)
+        #expect(abs(Double(unsung.max() ?? 0) - 0.32 * 255) < 20, "unsung max alpha \(unsung.max() ?? 0)")
+
+        let sung = try Self.renderAlpha(Self.scene(line: line, width: size.width), size: size, at: 60_000)
+        #expect((sung.max() ?? 0) >= 235)
+
+        let half = try Self.renderAlpha(Self.scene(line: line, width: size.width), size: size, at: 480)
+        #expect((half.max() ?? 0) > (unsung.max() ?? 0))
+        // A half-filled word has less total ink than a fully sung one, and its leading side is
+        // brighter than its trailing side.
+        let halfMean = Double(half.reduce(0) { $0 + Int($1) }) / Double(half.count)
+        let sungMean = Double(sung.reduce(0) { $0 + Int($1) }) / Double(sung.count)
+        #expect(halfMean < sungMean)
+        let halfWidth = Int(size.width) / 2
+        let halfHeight = Int(size.height)
+        func leftMean() -> Double {
+            var sum = 0
+            for y in 0 ..< halfHeight {
+                for x in 0 ..< halfWidth { sum += Int(half[y * Int(size.width) + x]) }
+            }
+            return Double(sum)
+        }
+        func rightMean() -> Double {
+            var sum = 0
+            for y in 0 ..< halfHeight {
+                for x in halfWidth ..< Int(size.width) { sum += Int(half[y * Int(size.width) + x]) }
+            }
+            return Double(sum)
+        }
+        #expect(leftMean() > rightMean())
+    }
+
+}

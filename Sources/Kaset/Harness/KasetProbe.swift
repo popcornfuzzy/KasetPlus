@@ -34,7 +34,23 @@ enum KasetProbe {
         // The lyrics probe measures CPU and hosts its own sheet, so it skips the app window
         // (whose feed and animations would mix into the measurement).
         if arguments.first == "lyrics" {
-            let report = LyricsProbe.report(mode: arguments.dropFirst().first)
+            // `lyrics [mode] [style] [swiftui]`: the mode and the animation style can be given in
+            // either order (`lyrics playing braccato` or `lyrics braccato`). `swiftui` forces the
+            // SwiftUI renderer for a style that also has a layer scene, for an A/B measurement.
+            let rest = Array(arguments.dropFirst())
+            var mode: String?
+            var style: LyricsAnimationStyle?
+            var forcesSwiftUIRenderer = false
+            for argument in rest {
+                if let parsed = LyricsAnimationStyle(rawValue: argument) {
+                    style = parsed
+                } else if argument == "swiftui" {
+                    forcesSwiftUIRenderer = true
+                } else if mode == nil {
+                    mode = argument
+                }
+            }
+            let report = LyricsProbe.report(mode: mode, style: style, forcesSwiftUIRenderer: forcesSwiftUIRenderer)
             self.emit(report)
             exit(0)
         }

@@ -127,7 +127,7 @@ struct KaraokeLineLayout: Equatable {
         self.isLineSynced = isLineSynced
     }
 
-    private static func nsWeight(for weight: Font.Weight) -> NSFont.Weight {
+    static func nsWeight(for weight: Font.Weight) -> NSFont.Weight {
         switch weight {
         case .ultraLight: .ultraLight
         case .thin: .thin
@@ -891,29 +891,9 @@ struct KaraokeWordFlowLayout: Layout {
         }
     }
 
-    private struct Row {
-        var indices: [Int] = []
-        var width: CGFloat = 0
-    }
+    private typealias Row = KaraokeFlow.Row
 
     private func rows(fitting maxWidth: CGFloat) -> [Row] {
-        var rows: [Row] = []
-        var current = Row()
-
-        for index in self.widths.indices {
-            let needed = current.indices.isEmpty
-                ? self.widths[index]
-                : self.gaps[index] + self.widths[index]
-            if !current.indices.isEmpty, current.width + needed > maxWidth {
-                rows.append(current)
-                current = Row()
-            }
-
-            current.width += current.indices.isEmpty ? self.widths[index] : needed
-            current.indices.append(index)
-        }
-
-        if !current.indices.isEmpty { rows.append(current) }
-        return rows
+        KaraokeFlow.rows(widths: self.widths, gaps: self.gaps, maxWidth: maxWidth)
     }
 }
