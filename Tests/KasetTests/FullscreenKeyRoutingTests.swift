@@ -60,6 +60,8 @@ struct FullscreenKeyRoutingTests {
             defer: false
         )
         other.setFrameAutosaveName("KasetTestsOtherWindow")
+        // Keep the test window off the reader's screen.
+        other.alphaValue = 0
         other.orderFront(nil)
         let named = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),

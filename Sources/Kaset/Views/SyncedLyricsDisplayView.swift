@@ -1355,19 +1355,19 @@ struct SyncedLineView: View, @MainActor Equatable {
         self.isTrailingAligned ? .trailing : .leading
     }
 
-    /// Whether this row is drawn by the Core Animation renderer: the classic word-timed wipe.
+    /// Whether this row is drawn by the Core Animation renderer.
     ///
-    /// The classic style is the base the other styles extend; its scene (`KaraokeLayerScene`) is
-    /// the one the layer path starts with. The rich styles stay on the SwiftUI renderer until they
-    /// are ported, and a line-synced line (either part of the row) stays on SwiftUI because it is a
-    /// single text layer revealed once, which the view already draws without per-word layers.
+    /// Braccato (word-timed and its staggered line-synced words), Better Lyrics word-timed and the
+    /// classic word-timed wipe all use `KaraokeLayerScene`. A line timed only as a whole (either
+    /// part of the row) for the non-Braccato styles stays on SwiftUI: it is one text layer revealed
+    /// once, which the view already draws without per-word layers.
     private func usesLayerRenderer(layout: KaraokeLineLayout, backgroundLayout: KaraokeLineLayout?) -> Bool {
         guard !self.forcesSwiftUIRenderer else { return false }
         let hasLead = !self.line.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard hasLead else { return false }
         // Braccato (word-timed and its staggered line-synced words) is ported to the layer scene.
         if self.style == .braccato { return true }
-        guard self.style == .appleMusic else { return false }
+        guard self.style == .appleMusic || self.style == .betterLyrics else { return false }
         guard !layout.isLineSynced else { return false }
         if let backgroundLayout, backgroundLayout.isLineSynced { return false }
         return true

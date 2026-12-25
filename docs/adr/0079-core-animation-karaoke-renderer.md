@@ -171,3 +171,128 @@ the app process's CPU time (`getrusage`) for an offscreen window; it does not me
 WindowServer/compositing CPU, energy, or a live on-screen window. On the layer path the per-frame
 fill and transforms run in Core Animation's render server rather than in the app process, which is
 where the measured saving comes from.
+
+## Amendment: render cost of the layer tree
+
+The layer scene cut app CPU per frame, but the live app still felt laggy: the layer tree kept
+every state of every word composited at once. This amendment replaces that tree (and supersedes
+the mask/filter details of the amendments above).
+
+**Cause.** Each Braccato letter carried three always-composited mask layers (dim cell mask, lit
+cell mask and moving band mask) plus its dim and lit image layers, so the render server did mask
+passes for every letter of every row, settled or not. Bloom used live `CIGaussianBlur` `CIFilter`
+layer filters. Classic crest boxes built and animated `CAShapeLayer` path masks for every word,
+even at rest. Each row also built its scene twice, first with an unknown width and then at its
+real width.
+
+**Fix.** Words now hold the same state variants as the SwiftUI views and switch between them:
+
+- **Only the current state is composited.** Visibility is a discrete `CAKeyframeAnimation` on
+  `hidden` (`fillMode = .both`, `isRemovedOnCompletion = false`, as Lottie does), so Core
+  Animation culls the other variants. Classic words show the dim copy while unsung, the band mask
+  while filling and one plain unmasked lit image once sung; crest cells exist only while the
+  crest is filling. Rich words use the shared-float branch while the letters are uniform and the
+  per-letter branch only while a wave makes them differ; a fully lit letter is one plain unmasked
+  image layer, and a letter is cropped from the single word bitmap with `contentsRect` (no cell
+  masks). Reduce Motion skips the per-letter branch.
+- **No live filters.** The bloom is baked once into a bitmap by three `vImageBoxConvolve` box
+  passes (a Gaussian to within a few percent), padded for the spread; the live tree draws it under
+  the moving gradient mask.
+- **One sampling grid.** A 16 ms grid over the wave span evaluates each letter's float once and
+  feeds the letter transforms, the shared-word float and the uniform/letters switch.
+- **One scene build.** The host defers building until `layout()` knows the width and rebuilds only
+  when inputs or width change. `applyStaticState(at:)` applies the same visibility rules, so
+  `KaraokeLookParityTests` still passes.
+
+**Measurements** (same probe as above, fullscreen palette, 2 s rounds; debug build):
+
+- Scene builds per probe run fell from 96 to 24 (single build per visible row).
+- Braccato scene build fell from 21 ms per line (state-switched tree with the Core Image context)
+  to ~9.5 ms per line (classic ~6.6 ms); the first build no longer pays a ~100 ms `CIContext`
+  setup spike.
+- Probe app CPU stayed ~90–110 ms per 2 s Braccato round against ~2.17 s for the SwiftUI renderer.
+- On-screen WindowServer CPU over the probe run was 4.95–5.07 s for the layer renderer against
+  4.7–5.1 s `idle` (before this amendment: 8.3 s against 5.7 s idle); `.appleMusic` measured
+  4.62–4.77 s. The probe app used 0.25–0.35 s for a layer run and 6.5 s for SwiftUI.
+  **Limits:** WindowServer CPU includes unrelated system activity and varies between runs; these
+  are single-machine samples, not an energy measurement.
+
+## Amendment: Better Lyrics on the layer scene, and static rows
+
+**Cause of the remaining lag.** The default word animation is `.betterLyrics`
+(`LyricsAnimationStyle.standard`), and `SyncedLineView.usesLayerRenderer` still routed only
+`.braccato` and `.appleMusic` word-timed rows to `KaraokeLayerScene`. A default word-by-word sheet
+therefore kept running the SwiftUI renderer at ~2.16 s app CPU per 2 s of playback: an entire core
+saturated by view-tree rebuilds, while Core Animation's GPU side saw almost no work. The build
+looked laggy everywhere because the lyric row was eating the main thread.
+
+**Fix — routing and light static rows.**
+
+- Word-timed `.betterLyrics` rows now use `KaraokeLayerScene` (line-synced rows stay on SwiftUI,
+  as before). Its rich branch already implements the Better Lyrics timing, pop, wobble and glow.
+- `KaraokeLayerScene.StaticRowState` (`.upcoming` / `.previous`) builds a minimal tree for rows that
+  are neither live nor current: one plain text layer per word, no animations, masks, bloom or
+  per-letter layers. The host passes `staticState` in its inputs and rebuilds when a row crosses
+  current/previous/upcoming, so the full animated tree exists only for the live/current rows.
+  Settled `.betterLyrics` previous rows use the same settled baseline as SwiftUI `isSettled`
+  (resting lift, no wobble, no glow).
+- Word boxes in classic, rich and static scenes are snapped to the backing pixel grid, and rich
+  letter crops use snapped pixel edges, matching SwiftUI's pixel snapping and keeping glyphs sharp.
+  The Better Lyrics wobble scales about the word's own content width (sum of letter widths).
+- `KaraokeLookParityTests` now includes Better Lyrics cases (word, panel size, long word, wrapped
+  trailing line, word slide, Reduce Motion, settled) and smooths the column profile with a 5-column
+  box before correlating, because cropped/snapped bitmap layers add subpixel antialias that the raw
+  per-column correlation penalizes (raw for Better Lyrics panel/wrapped was 0.985; smoothed passes
+  the existing threshold).
+
+**Probe measurements** (debug build, `.build/debug/Kaset --probe lyrics [mode] betterLyrics`,
+2 s rounds, fullscreen palette):
+
+| Mode | Layer scene (new default) | SwiftUI renderer (old default) |
+|---|---:|---:|
+| `playing betterLyrics` | 62–69 ms | 2157–2175 ms |
+| `playing` (no style argument) | 65–70 ms | — |
+| `covered betterLyrics` | 47–50 ms, 0 live draws | — |
+| `hidden betterLyrics` | 47–48 ms, 0 live draws | — |
+
+The default (`playing`, no style) now measures the same ~65–70 ms as explicit Better Lyrics,
+confirming the default path is the layer scene (~33× less app CPU than SwiftUI). As before, the
+probe prices app CPU and draw callbacks for an offscreen window, not GPU/WindowServer cost or the
+live on-screen appearance; frozen-frame parity is covered by `KaraokeLookParityTests`.
+
+**Test window visibility.** Every gated window-hosting suite now sets its test window's
+`alphaValue = 0` before ordering it in, so running the window suites no longer flashes white
+windows on screen. `LyricsEmphasisAnimationTests` also pins the SwiftUI word renderer inside its
+row: its bitmap trace (`cacheDisplay`) reads model values and cannot see Core Animation keyframes,
+which made the layer-rendered row trace read as fully lit; the row emphasis animation itself is
+still traced from the same SwiftUI row wrapper.
+
+## Amendment: zero begin time anchored visibility to commit time
+
+**Cause of the delayed fill and apparent lyric lag (Braccato, and every live layer row).**
+`addVisibilityAnimation` set each layer's discrete `hidden` keyframes to begin at
+`(start - originMs) / 1000`. Every visibility track starts at the timeline's origin, so that value
+was exactly `0`. Core Animation does not read a `beginTime` of `0` as timeline zero: it means
+**"start now"**, and resolves it to the root layer's local time when the scene is first committed.
+The paused root's local time is `timeOffset = (playbackTime - originMs) / 1000`, which for a line
+already on screen is roughly 3 seconds. The visibility animations therefore began at the current
+playback position instead of at the line's origin, shifting their switches later by that whole
+amount. The band masks (`beginTime` around 2.9 s) and the wobble/letter-float transforms (around
+2.8 s) are non-zero and stayed on time, so words lifted with the song while their lit band stayed
+hidden and the highlight appeared seconds late. The broken visibility also left the unsung dim
+word visible over the band, making the line read as stuck and laggy.
+
+**Fix.** `KaraokeLayerScene.timelineBegin(_:)` returns `0.000001` s when a time equals
+`originMs`, and the normal offset otherwise. All animation begin times in the scene go through
+it. A 1 µs offset is imperceptible and keeps the origin-anchored visibility switches on the same
+paused timeline as every other animation. Verified in an on-screen debug probe with a black
+window background: before the fix the current Braccato row stayed entirely dim while its fill was
+hidden; after it, the white fill sweeps `alpha1` then `bravo1` in step with the probe's clock.
+`KaraokeLayerRendererTests` now walks every animation and mask of classic, Braccato and Better
+Lyrics scenes and asserts no animation begins at zero (or negative), with the origin-anchored
+visibility switch at `0.000001`.
+
+This bug affected all live layer-rendered styles (the classic wipe's visibility switches were
+shifted in the same way). Probe app CPU stayed ~66–73 ms per 2 s for Braccato before and after the
+fix; the reported "lag" was the animation state being anchored to commit time, not a CPU or frame
+rate regression.

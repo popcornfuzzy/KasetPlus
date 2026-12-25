@@ -59,6 +59,8 @@ struct NowPlayingSidebarQueuePageTests {
             defer: false
         )
         window.contentView = hosting
+        // Keep the test window off the reader's screen.
+        window.alphaValue = 0
         window.orderBack(nil)
         self.pump(0.4)
         return window
@@ -111,6 +113,8 @@ struct NowPlayingSidebarQueuePageTests {
             defer: false
         )
         window.contentView = hosting
+        // Keep the test window off the reader's screen.
+        window.alphaValue = 0
         window.orderBack(nil)
         self.pump(0.3)
 

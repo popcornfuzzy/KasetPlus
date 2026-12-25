@@ -62,11 +62,13 @@ struct KaraokeLookParityTests {
     private static func renderOld(
         layout: KaraokeLineLayout,
         style: LyricsAnimationStyle,
+        timing: RichLyricsTiming,
         at timeMs: Double,
         width: CGFloat,
         height: CGFloat,
         emphasis: Double,
-        isTrailingAligned: Bool
+        isTrailingAligned: Bool,
+        isSettled: Bool
     ) throws -> Raster {
         let view = KaraokeLyricsLineView(
             layout: layout,
@@ -76,8 +78,8 @@ struct KaraokeLookParityTests {
             showsGlow: false,
             lineSpacing: 2,
             style: style,
-            isSettled: false,
-            richTiming: style == .braccato ? .braccato : .standard,
+            isSettled: isSettled,
+            richTiming: timing,
             isTrailingAligned: isTrailingAligned
         )
         .frame(width: width, height: height, alignment: .topLeading)
@@ -106,11 +108,13 @@ struct KaraokeLookParityTests {
     private static func renderNew(
         layout: KaraokeLineLayout,
         style: LyricsAnimationStyle,
+        timing: RichLyricsTiming,
         at timeMs: Double,
         width: CGFloat,
         height: CGFloat,
         emphasis: Double,
-        isTrailingAligned: Bool
+        isTrailingAligned: Bool,
+        isSettled: Bool
     ) throws -> Raster {
         let scene = KaraokeLayerScene(
             layout: layout,
@@ -121,12 +125,12 @@ struct KaraokeLookParityTests {
             emphasis: emphasis,
             showsGlow: false,
             style: style,
-            timing: style == .braccato ? .braccato : .standard,
+            timing: timing,
             isTrailingAligned: isTrailingAligned,
             isRightToLeft: false,
             scale: Self.scale
         )
-        scene.applyStaticState(at: timeMs)
+        scene.applyStaticState(at: timeMs, isSettled: isSettled)
         let w = Int((width * Self.scale).rounded())
         let h = Int((height * Self.scale).rounded())
         var rgba = [UInt8](repeating: 0, count: w * h * 4)
@@ -163,6 +167,25 @@ struct KaraokeLookParityTests {
                 columnsNew[x] += Double(new.alpha(x: x, y: y))
             }
         }
+        // A 5-pixel box smooth keeps sub-pixel antialias differences (SwiftUI's snapshot
+        // rasterizer against Core Animation's scaled bitmap layers) from reading as a profile
+        // difference; real shifts, missing ink or a moved edge still show in the correlation.
+        func smoothed(_ columns: [Double]) -> [Double] {
+            guard columns.count > 4 else { return columns }
+            var out = [Double](repeating: 0, count: columns.count)
+            for x in columns.indices {
+                var sum = 0.0
+                var n = 0.0
+                for d in -2 ... 2 where columns.indices.contains(x + d) {
+                    sum += columns[x + d]
+                    n += 1
+                }
+                out[x] = sum / n
+            }
+            return out
+        }
+        columnsOld = smoothed(columnsOld)
+        columnsNew = smoothed(columnsNew)
         let meanOld = columnsOld.reduce(0, +) / Double(w)
         let meanNew = columnsNew.reduce(0, +) / Double(w)
         var cov = 0.0
@@ -184,11 +207,13 @@ struct KaraokeLookParityTests {
         let name: String
         let line: SyncedLyricLine
         let style: LyricsAnimationStyle
+        let timing: RichLyricsTiming
         let width: CGFloat
         let fontSize: CGFloat
         let times: [Double]
         var emphasis: Double = 1
         var isTrailingAligned: Bool = false
+        var isSettled: Bool = false
     }
 
     @Test("The layer renderer draws the same frozen frames as the SwiftUI renderer")
@@ -201,17 +226,21 @@ struct KaraokeLookParityTests {
             fontSize: CGFloat,
             times: [Double],
             emphasis: Double = 1,
-            isTrailingAligned: Bool = false
+            isTrailingAligned: Bool = false,
+            isSettled: Bool = false,
+            timing: RichLyricsTiming? = nil
         ) -> Case {
             Case(
                 name: name,
                 line: line,
                 style: style,
+                timing: timing ?? (style == .braccato ? .braccato : .standard),
                 width: width,
                 fontSize: fontSize,
                 times: times,
                 emphasis: emphasis,
-                isTrailingAligned: isTrailingAligned
+                isTrailingAligned: isTrailingAligned,
+                isSettled: isSettled
             )
         }
 
@@ -260,6 +289,13 @@ struct KaraokeLookParityTests {
             makeCase("braccato wrapped trailing", wrapped, .braccato, width: 260, fontSize: 36, times: [300, 900, 1500, 3000], isTrailingAligned: true),
             makeCase("braccato arabic", arabic, .braccato, width: 600, fontSize: 36, times: [300, 1300, 3600]),
             makeCase("braccato reduce motion", wordLine, .braccato, width: 600, fontSize: 36, times: [300, 1300, 3600], emphasis: 0),
+            makeCase("better lyrics word", wordLine, .betterLyrics, width: 600, fontSize: 36, times: [-100, 0, 300, 800, 1300, 2400, 3600]),
+            makeCase("better lyrics panel", wordLine, .betterLyrics, width: 248, fontSize: 16, times: [300, 900, 2400], emphasis: 0.55),
+            makeCase("better lyrics long word", longWord, .betterLyrics, width: 900, fontSize: 36, times: [200, 900, 1500, 2300, 5000]),
+            makeCase("better lyrics wrapped trailing", wrapped, .betterLyrics, width: 260, fontSize: 36, times: [300, 900, 1500, 3000], isTrailingAligned: true),
+            makeCase("better lyrics word slide", wordLine, .betterLyrics, width: 600, fontSize: 36, times: [300, 800, 1300], timing: .withWordSlide),
+            makeCase("better lyrics reduce motion", wordLine, .betterLyrics, width: 600, fontSize: 36, times: [300, 1300, 3600], emphasis: 0),
+            makeCase("better lyrics settled", wordLine, .betterLyrics, width: 600, fontSize: 36, times: [1800], isSettled: true),
         ]
 
         for testCase in cases {
@@ -270,20 +306,24 @@ struct KaraokeLookParityTests {
                 let old = try Self.renderOld(
                     layout: layout,
                     style: testCase.style,
+                    timing: testCase.timing,
                     at: time,
                     width: testCase.width,
                     height: height,
                     emphasis: testCase.emphasis,
-                    isTrailingAligned: testCase.isTrailingAligned
+                    isTrailingAligned: testCase.isTrailingAligned,
+                    isSettled: testCase.isSettled
                 )
                 let new = try Self.renderNew(
                     layout: layout,
                     style: testCase.style,
+                    timing: testCase.timing,
                     at: time,
                     width: testCase.width,
                     height: height,
                     emphasis: testCase.emphasis,
-                    isTrailingAligned: testCase.isTrailingAligned
+                    isTrailingAligned: testCase.isTrailingAligned,
+                    isSettled: testCase.isSettled
                 )
                 let label = "\(testCase.name) at \(Int(time)) ms"
                 let oldSum = old.totalAlpha

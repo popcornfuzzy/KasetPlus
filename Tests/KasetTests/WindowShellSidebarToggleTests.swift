@@ -106,6 +106,8 @@ struct WindowShellSidebarToggleTests {
             self.window = window
             window.contentViewController = hosting
             window.setContentSize(NSSize(width: width, height: 820))
+            // Keep the test window off the reader's screen.
+            window.alphaValue = 0
             window.makeKeyAndOrderFront(nil)
             window.layoutIfNeeded()
 
