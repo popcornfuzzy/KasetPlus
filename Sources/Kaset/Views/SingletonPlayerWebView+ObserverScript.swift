@@ -66,7 +66,19 @@ extension SingletonPlayerWebView {
                 const targetVol = window.__kasetTargetVolume;
                 if (typeof targetVol !== 'number') return;
                 const v = videoOverride || getVideo();
-                if (!v || Math.abs(v.volume - targetVol) <= 0.01) return;
+                if (!v) return;
+                // While vocal balance plays the mix, the page stays audible to WebKit at a tiny
+                // volume: WebKit pauses media it sees as silent when the app is not in front.
+                // YouTube's volume API is left alone here; setVolume(0) would make it silent again.
+                if (window.__kasetSilentPlayback) {
+                    if (!v.muted && v.volume === targetVol) return;
+                    isEnforcingVolume = true;
+                    v.muted = false;
+                    v.volume = targetVol;
+                    setTimeout(() => { isEnforcingVolume = false; }, 50);
+                    return;
+                }
+                if (Math.abs(v.volume - targetVol) <= 0.01) return;
                 isEnforcingVolume = true;
                 v.volume = targetVol;
                 const ytVol = Math.round(targetVol * 100);

@@ -1,51 +1,63 @@
 import Accelerate
 import Foundation
 
-/// The signal maths around the HTDemucs Core ML model.
+/// The signal processing that surrounds the HTDemucs Core ML model.
 ///
-/// The model is the real-valued core of Meta's HTDemucs (`facebookresearch/demucs`, MIT): one
-/// 7.8 s stereo segment in, its four stems out. What surrounds it is what Demucs itself does:
-/// `_spec` (the reflect-padded, normalized STFT the model takes beside the raw waveform), `_ispec`
-/// of the frequency branch added to the time branch, and `apply_model`'s overlapping segments with
-/// triangular crossfades. The constants and layout match the model card and the browser separation
-/// in Better Lyrics Composer (`src/audio/separation/demucs-spec.ts`, `chunker.ts`, `stft.ts`).
+/// A Swift port of the host-side code in Meta's Demucs (`facebookresearch/demucs`, MIT):
+/// `HTDemucs._spec` and `_ispec` (`demucs/htdemucs.py`) with the STFT of `demucs/spec.py`, and
+/// the overlapping-segment mixing of `apply_model` (`demucs/apply.py`, quarter overlap,
+/// linear transition). One segment is 7.8 s of 44.1 kHz stereo; the Core ML model is the
+/// real-valued core that takes the mix and its spectrogram and returns the time and frequency
+/// branches of the four stems.
 ///
-/// See docs/adr/0081-vocal-separation.md.
+/// The notices are in `THIRD-PARTY-NOTICES.md`; see docs/adr/0081-vocal-separation.md.
 enum HTDemucsDSP {
     /// Sample rate the model expects.
     static let sampleRate = 44_100
     /// Samples in one model segment (7.8 s).
     static let segmentSamples = 343_980
+    /// STFT size (`HTDemucs.nfft`).
     static let nFFT = 4096
+    /// Hop between STFT frames (`HTDemucs.hop_length`).
     static let hop = 1024
-    /// Frequency bins the model takes: nFFT / 2 (the Nyquist bin is dropped).
+    /// Frequency bins the model takes: nFFT / 2, which drops the Nyquist bin.
     static let bins = nFFT / 2
-    /// Spectrogram frames per segment: ceil(segment / hop).
+    /// STFT frames in a segment: ceil(segmentSamples / hop).
     static let frames = (segmentSamples + hop - 1) / hop
-    /// Extra `_spec` padding on each side, before the STFT's own centre padding.
+    /// The `_spec` re-pad on each side: 3/4 of the hop, outside the STFT's own centre pad.
     static let pad = hop / 2 * 3
 
-    /// Periodic Hann window (`torch.hann_window(size, periodic: true)`): the divisor is the size,
-    /// not size - 1. The symmetric variant distorts the magnitude branch.
-    static let window: [Float] = (0..<nFFT).map { 0.5 - 0.5 * cos(2 * Float.pi * Float($0) / Float(nFFT)) }
+    /// Periodic Hann window of `nFFT` samples: `torch.hann_window(size, periodic=True)` divides
+    /// by the size, not size - 1. The symmetric variant would bias the magnitude branch.
+    static let window: [Float] = (0 ..< nFFT).map { index in
+        let phase = 2 * Float.pi * Float(index) / Float(nFFT)
+        return 0.5 - 0.5 * cos(phase)
+    }
 
-    /// One over the overlap-added squared window across a segment of `_ispec` output.
+    /// Reciprocal of the window squared, summed at every sample of a segment's inverse STFT.
+    /// Before slicing, frames start at -`nFFT / 2 - pad`; the slice drops that lead-in.
     private static let inverseEnvelope: [Float] = {
-        var envelope = [Float](repeating: 0, count: nFFT + hop * (frames + 3))
-        for frame in 0 ..< (frames + 4) {
+        // The four frames before frame 0 and the frames after the segment still overlap it.
+        let frameCount = frames + 4
+        var squaredWindowSum = [Float](repeating: 0, count: nFFT + hop * (frameCount - 1))
+        for frameIndex in 0 ..< frameCount {
+            let offset = frameIndex * hop
             for k in 0 ..< nFFT {
-                envelope[frame * hop + k] += window[k] * window[k]
+                squaredWindowSum[offset + k] += window[k] * window[k]
             }
         }
-        let start = nFFT / 2 + pad
-        return envelope[start ..< start + segmentSamples].map { 1 / $0 }
+        let leadIn = nFFT / 2 + pad
+        return squaredWindowSum[leadIn ..< leadIn + segmentSamples].map { 1 / $0 }
     }()
 
-    /// Crossfade weight of each sample inside one segment: a triangle that is 1 at the centre and
-    /// falls to 0 at both ends, so the quarter-overlap of two segments adds to a constant.
+    /// The transition weight of each sample inside a segment: it rises from near zero to 1 at
+    /// the half-way point and falls back, so two segments a quarter apart sum to a constant.
     static let segmentWeights: [Float] = {
         let half = segmentSamples / 2
-        return (0 ..< segmentSamples).map { Float($0 < half ? $0 + 1 : segmentSamples - $0) / Float(half) }
+        return (0 ..< segmentSamples).map { index in
+            let distance = index < half ? index + 1 : segmentSamples - index
+            return Float(distance) / Float(half)
+        }
     }()
 
     // MARK: - Segmentation
@@ -53,12 +65,12 @@ enum HTDemucsDSP {
     /// Start sample of every segment of a track, overlapping by a quarter.
     static func segmentOffsets(totalSamples: Int) -> [Int] {
         guard totalSamples > 0 else { return [] }
-        let step = self.segmentSamples * 3 / 4
-        return Swift.stride(from: 0, to: totalSamples, by: step).map { $0 }
+        let stride = segmentSamples * 3 / 4
+        return Swift.stride(from: 0, to: totalSamples, by: stride).map { $0 }
     }
 
     /// The segment at `offset`: `segmentSamples` samples centred on `[offset, offset + count)`,
-    /// zero outside the audio (Demucs' `TensorChunk.padded`).
+    /// with zeroes outside the audio (`TensorChunk.padded`).
     static func segment(of channels: [[Float]], at offset: Int) -> [[Float]] {
         let length = channels.first?.count ?? 0
         let count = min(segmentSamples, length - offset)
@@ -101,25 +113,26 @@ enum HTDemucsDSP {
         }
 
         let offsets = self.segmentOffsets(totalSamples: length)
-        var accumulator = [[Float]](repeating: [Float](repeating: 0, count: length), count: 2)
-        var weights = [Float](repeating: 0, count: length)
         var vocals = [[Float]](repeating: [Float](repeating: 0, count: length), count: 2)
         var instrumental = vocals
+        var weightedVocals = [[Float]](repeating: [Float](repeating: 0, count: length), count: 2)
+        var totalWeight = [Float](repeating: 0, count: length)
         var finalized = 0
 
         for (index, offset) in offsets.enumerated() {
             try Task.checkCancellation()
-            let segment = self.segment(of: audio, at: offset)
-            let stem = try await self.vocals(ofSegment: segment, model: model)
+            let mix = self.segment(of: audio, at: offset)
+            let segmentVocals = try await self.vocals(ofSegment: mix, model: model)
             let count = min(self.segmentSamples, length - offset)
+            // The segment is centred on the audio: a short final segment starts with zeroes.
             let trim = (self.segmentSamples - count) / 2
             for channel in 0 ..< 2 {
                 for k in 0 ..< count {
-                    accumulator[channel][offset + k] += self.segmentWeights[k] * stem[channel][trim + k]
+                    weightedVocals[channel][offset + k] += self.segmentWeights[k] * segmentVocals[channel][trim + k]
                 }
             }
             for k in 0 ..< count {
-                weights[offset + k] += self.segmentWeights[k]
+                totalWeight[offset + k] += self.segmentWeights[k]
             }
 
             // No later segment starts before the next offset, so `finalized..<nextStart` is done.
@@ -129,9 +142,10 @@ enum HTDemucsDSP {
                 let range = finalized ..< end
                 for channel in 0 ..< 2 {
                     for i in range {
-                        let value = accumulator[channel][i] / weights[i]
+                        let value = weightedVocals[channel][i] / totalWeight[i]
                         vocals[channel][i] = value
-                        // Demucs' instrumental is the mix less the vocals stem, so the sum is the song itself.
+                        // The instrumental is the mix less the vocals, as in Demucs, so the two
+                        // stems add up to the song itself.
                         instrumental[channel][i] = audio[channel][i] - value
                     }
                 }
@@ -152,6 +166,7 @@ enum HTDemucsDSP {
         let planes = self.bins * self.frames
         var spec = [Float]()
         spec.reserveCapacity(4 * planes)
+        // Layout `[L_re, L_im, R_re, R_im]`, each bin-major.
         for channel in mix {
             let (real, imaginary) = self.spectrogram(channel)
             spec += real
@@ -165,35 +180,35 @@ enum HTDemucsDSP {
             throw VocalSeparationError.separationFailed("The model returned an unexpected shape.")
         }
 
-        // Stem order is drums, bass, other, vocals; vocals is index 3.
+        // The stems are drums, bass, other and vocals; index 3 is vocals.
         let vocalsIndex = 3
         return (0 ..< 2).map { channel in
             let freqBase = (vocalsIndex * 4 + channel * 2) * planes
-            let wave = self.inverseSpectrogram(
+            let fromFrequencyBranch = self.inverseSpectrogram(
                 real: freq[freqBase ..< freqBase + planes],
                 imaginary: freq[freqBase + planes ..< freqBase + 2 * planes]
             )
             let timeBase = (vocalsIndex * 2 + channel) * self.segmentSamples
-            return vDSP.add(wave, Array(time[timeBase ..< timeBase + self.segmentSamples]))
+            let fromTimeBranch = time[timeBase ..< timeBase + self.segmentSamples]
+            return vDSP.add(fromFrequencyBranch, Array(fromTimeBranch))
         }
     }
 
     // MARK: - STFT
 
-    /// `HTDemucs._spec` of one segment: bins 0..<2048 by frames, as `[bin * frames + frame]`
-    /// planes, normalized by 1 / sqrt(nFFT).
+    /// `HTDemucs._spec` of one segment: 2048 frequency bins (without Nyquist) by 336 frames of
+    /// a normalized, reflect-padded STFT, in `[bin * frames + frame]` planes.
     static func spectrogram(_ channel: [Float]) -> (real: [Float], imaginary: [Float]) {
         let n = self.nFFT
         let h = self.hop
-        let padded = self.reflectPad(
-            self.reflectPad(
-                channel,
-                left: self.pad,
-                right: self.pad + self.frames * h - channel.count
-            ),
-            left: n / 2,
-            right: n / 2
+        // First the _spec re-pad, then torch.stft's centre pad of nFFT / 2 on both sides.
+        let rePadded = self.reflectPad(
+            channel,
+            left: self.pad,
+            right: self.pad + self.frames * h - channel.count
         )
+        let padded = self.reflectPad(rePadded, left: n / 2, right: n / 2)
+
         // swiftlint:disable force_try
         let transform = try! vDSP.DiscreteFourierTransform(
             count: n,
@@ -202,20 +217,27 @@ enum HTDemucsDSP {
             ofType: Float.self
         )
         // swiftlint:enable force_try
-        let zeros = [Float](repeating: 0, count: n)
-        var frame = zeros
-        var re = zeros
-        var im = zeros
+        let zeroes = [Float](repeating: 0, count: n)
+        var frame = zeroes
+        var frameReal = zeroes
+        var frameImaginary = zeroes
         var real = [Float](repeating: 0, count: self.bins * self.frames)
         var imaginary = real
         let scale = 1 / Float(n).squareRoot()
         for f in 0 ..< self.frames {
+            // The centre pad shifts the window lead-in by nFFT / 2, so frame f starts at
+            // (f + 2) * hop into the padded signal (2 hop = nFFT / 2 / hop).
             let start = (f + 2) * h
             vDSP.multiply(padded[start ..< start + n], self.window, result: &frame)
-            transform.transform(inputReal: frame, inputImaginary: zeros, outputReal: &re, outputImaginary: &im)
+            transform.transform(
+                inputReal: frame,
+                inputImaginary: zeroes,
+                outputReal: &frameReal,
+                outputImaginary: &frameImaginary
+            )
             for bin in 0 ..< self.bins {
-                real[bin * self.frames + f] = re[bin] * scale
-                imaginary[bin * self.frames + f] = im[bin] * scale
+                real[bin * self.frames + f] = frameReal[bin] * scale
+                imaginary[bin * self.frames + f] = frameImaginary[bin] * scale
             }
         }
         return (real, imaginary)
@@ -233,36 +255,44 @@ enum HTDemucsDSP {
             ofType: Float.self
         )
         // swiftlint:enable force_try
-        let zeros = [Float](repeating: 0, count: n)
-        var inReal = zeros
-        var inImaginary = zeros
-        var outReal = zeros
-        var outImaginary = zeros
-        // Output sample i is sample i + nFFT / 2 + pad of the overlap-add, where spectrogram frame
-        // f is frame f + 2.
-        let origin = n / 2 + self.pad
+        let zeroes = [Float](repeating: 0, count: n)
+        var inputReal = zeroes
+        var inputImaginary = zeroes
+        var outputReal = zeroes
+        var outputImaginary = zeroes
+        // Sample i of the overlap-add belongs nFFT / 2 + pad samples after the start, and the
+        // spectrogram's frame f is frame f + 2 of that overlap-add.
+        let leadIn = n / 2 + self.pad
         var output = [Float](repeating: 0, count: self.segmentSamples)
         let scale = 1 / Float(n).squareRoot()
         for f in 0 ..< self.frames {
             for bin in 0 ..< self.bins {
-                inReal[bin] = real[real.startIndex + bin * self.frames + f]
-                inImaginary[bin] = imaginary[imaginary.startIndex + bin * self.frames + f]
+                let planeIndex = real.startIndex + bin * self.frames + f
+                inputReal[bin] = real[planeIndex]
+                inputImaginary[bin] = imaginary[imaginary.startIndex + bin * self.frames + f]
             }
-            transform.transform(inputReal: inReal, inputImaginary: inImaginary, outputReal: &outReal, outputImaginary: &outImaginary)
-            // irfft of a one-sided spectrum: twice the real part of the inverse, less the DC
-            // counted twice.
-            let frameStart = (f + 2) * h - origin
-            let lower = max(0, -frameStart)
-            let upper = min(n, self.segmentSamples - frameStart)
-            guard lower < upper else { continue }
-            for k in lower ..< upper {
-                output[frameStart + k] += (2 * outReal[k] - inReal[0]) * scale * self.window[k]
+            transform.transform(
+                inputReal: inputReal,
+                inputImaginary: inputImaginary,
+                outputReal: &outputReal,
+                outputImaginary: &outputImaginary
+            )
+            // One-sided inverse of a real signal: twice the real output, with the DC bin counted
+            // once instead of twice.
+            let frameStart = (f + 2) * h - leadIn
+            let firstSample = max(0, -frameStart)
+            let endSample = min(n, self.segmentSamples - frameStart)
+            guard firstSample < endSample else { continue }
+            for k in firstSample ..< endSample {
+                let value = (2 * outputReal[k] - inputReal[0]) * scale * self.window[k]
+                output[frameStart + k] += value
             }
         }
         return vDSP.multiply(output, self.inverseEnvelope)
     }
 
-    /// Mirror padding around a signal, matching `torch.stft`'s reflect mode.
+    /// Reflect padding of a signal, as `pad1d(..., mode: "reflect")` and torch.stft's centre
+    /// padding do it: the first and last samples are not repeated.
     static func reflectPad(_ signal: [Float], left: Int, right: Int) -> [Float] {
         let count = signal.count
         guard count > 1 else {
@@ -271,12 +301,10 @@ enum HTDemucsDSP {
         var out = [Float](repeating: 0, count: count + left + right)
         out.replaceSubrange(left ..< left + count, with: signal)
         for i in 0 ..< left {
-            let src = min(i + 1, count - 1)
-            out[left - 1 - i] = signal[src]
+            out[left - 1 - i] = signal[min(i + 1, count - 1)]
         }
         for i in 0 ..< right {
-            let src = max(0, count - 2 - i)
-            out[left + count + i] = signal[src]
+            out[left + count + i] = signal[max(0, count - 2 - i)]
         }
         return out
     }

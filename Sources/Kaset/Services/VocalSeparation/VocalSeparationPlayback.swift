@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import os
 
 /// Maps the vocal balance slider to the two stem gains.
 ///
@@ -19,41 +20,95 @@ enum VocalBalanceGains {
     }
 }
 
+/// Turns the WebView's playback time into a smooth position for the stems.
+///
+/// The hidden WebView reports `currentTime` about ten times a second, so the last report is up to
+/// one poll interval behind the song. Extrapolating from the last report removes that jitter;
+/// using the raw report made a late update look like drift and re-seeked the stems, which was
+/// heard as a skip.
+struct VocalPlaybackClock {
+    private var reportedMs = 0
+    private var reportedAt: ContinuousClock.Instant?
+    private var playing = false
+
+    /// Takes the latest report and returns the song position in seconds at `now`.
+    mutating func update(timeMs: Int, isPlaying: Bool, at now: ContinuousClock.Instant) -> Double {
+        if self.reportedAt == nil || timeMs != self.reportedMs {
+            self.reportedMs = timeMs
+            self.reportedAt = now
+        }
+        if isPlaying != self.playing {
+            self.playing = isPlaying
+            self.reportedAt = now
+        }
+        return self.position(at: now)
+    }
+
+    /// The song position in seconds at `now`.
+    func position(at now: ContinuousClock.Instant) -> Double {
+        let base = Double(self.reportedMs) / 1000
+        guard self.playing, let reportedAt = self.reportedAt else { return base }
+        let duration = now - reportedAt
+        let elapsed = Double(duration.components.seconds)
+            + Double(duration.components.attoseconds) * 1e-18
+        // No cap: WebKit can stop the player's timers while the window is not in front, and the
+        // song still runs in real time, so the clock must keep going with it.
+        return base + max(0, elapsed)
+    }
+}
+
 /// The two stems of one track, filled in as separation delivers them and read by the audio thread.
 ///
 /// The separation task appends finished sample ranges while the render thread plays from the
 /// current position; the service moves the position to the WebView's clock.
 final class VocalStemStream: @unchecked Sendable {
     let totalSamples: Int
-    private let lock = NSLock()
-    private var vocals: [[Float]]
-    private var instrumental: [[Float]]
-    private var available = 0
-    private var position = 0
-    private var playing = false
-    private var vocalGain: Float = 1
-    private var musicGain: Float = 1
+
+    private struct State: @unchecked Sendable {
+        var vocals: [[Float]]
+        var instrumental: [[Float]]
+        var available = 0
+        var position = 0
+        var playing = false
+        var vocalGain: Float = 1
+        var musicGain: Float = 1
+    }
+
+    /// An unfair lock rather than `NSLock`: the audio thread waits on it while the separation task
+    /// copies a range in, and an unfair lock hands the audio thread priority while it waits.
+    private let state: OSAllocatedUnfairLock<State>
 
     init(totalSamples: Int) {
         self.totalSamples = max(0, totalSamples)
-        self.vocals = [[Float]](repeating: [Float](repeating: 0, count: self.totalSamples), count: 2)
-        self.instrumental = [[Float]](repeating: [Float](repeating: 0, count: self.totalSamples), count: 2)
+        self.state = OSAllocatedUnfairLock(initialState: State(
+            vocals: [[Float]](repeating: [Float](repeating: 0, count: self.totalSamples), count: 2),
+            instrumental: [[Float]](repeating: [Float](repeating: 0, count: self.totalSamples), count: 2)
+        ))
+    }
+
+    /// Creates a stream whose whole track is already separated (cached stems read from disk).
+    init(stems vocals: [[Float]], instrumental: [[Float]]) {
+        let length = min(vocals[0].count, vocals[1].count, instrumental[0].count, instrumental[1].count)
+        self.totalSamples = max(0, length)
+        self.state = OSAllocatedUnfairLock(initialState: State(
+            vocals: vocals,
+            instrumental: instrumental,
+            available: self.totalSamples
+        ))
     }
 
     /// Samples separated so far, always a prefix of the track.
     var availableSamples: Int {
-        self.lock.withLock { self.available }
+        self.state.withLock { $0.available }
     }
 
     /// Current playback sample.
     var currentSample: Int {
-        self.lock.withLock { self.position }
+        self.state.withLock { $0.position }
     }
 
     /// Appends the stems for `range`, where each slice starts at the range's lower bound.
     func append(range: Range<Int>, vocals vocalSlice: [[Float]], instrumental musicSlice: [[Float]]) {
-        self.lock.lock()
-        defer { self.lock.unlock() }
         guard vocalSlice.count == 2, musicSlice.count == 2, range.lowerBound >= 0,
               range.lowerBound < self.totalSamples
         else { return }
@@ -67,27 +122,30 @@ final class VocalStemStream: @unchecked Sendable {
         )
         guard count > 0 else { return }
         let end = range.lowerBound + count
-        self.vocals[0].replaceSubrange(range.lowerBound ..< end, with: vocalSlice[0][0 ..< count])
-        self.vocals[1].replaceSubrange(range.lowerBound ..< end, with: vocalSlice[1][0 ..< count])
-        self.instrumental[0].replaceSubrange(range.lowerBound ..< end, with: musicSlice[0][0 ..< count])
-        self.instrumental[1].replaceSubrange(range.lowerBound ..< end, with: musicSlice[1][0 ..< count])
-        self.available = max(self.available, end)
+        let target = range.lowerBound ..< end
+        self.state.withLock { state in
+            state.vocals[0].replaceSubrange(target, with: vocalSlice[0][0 ..< count])
+            state.vocals[1].replaceSubrange(target, with: vocalSlice[1][0 ..< count])
+            state.instrumental[0].replaceSubrange(target, with: musicSlice[0][0 ..< count])
+            state.instrumental[1].replaceSubrange(target, with: musicSlice[1][0 ..< count])
+            state.available = max(state.available, end)
+        }
     }
 
     func setPosition(sample: Int) {
-        self.lock.withLock {
-            self.position = max(0, min(sample, self.totalSamples))
+        self.state.withLock { state in
+            state.position = max(0, min(sample, self.totalSamples))
         }
     }
 
     func setPlaying(_ value: Bool) {
-        self.lock.withLock { self.playing = value }
+        self.state.withLock { $0.playing = value }
     }
 
     func setGains(vocals: Float, music: Float) {
-        self.lock.withLock {
-            self.vocalGain = vocals
-            self.musicGain = music
+        self.state.withLock { state in
+            state.vocalGain = vocals
+            state.musicGain = music
         }
     }
 
@@ -96,38 +154,34 @@ final class VocalStemStream: @unchecked Sendable {
     func render(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: Int) {
         left.update(repeating: 0, count: frames)
         right.update(repeating: 0, count: frames)
-        self.lock.lock()
-        defer { self.lock.unlock() }
-        guard self.playing else { return }
-        let limit = min(self.available, self.totalSamples)
-        guard self.position < limit else { return }
-        let count = min(frames, limit - self.position)
-        let vocalGain = self.vocalGain
-        let musicGain = self.musicGain
-        let start = self.position
-        self.vocals[0].withUnsafeBufferPointer { vocal in
-            self.instrumental[0].withUnsafeBufferPointer { music in
-                for i in 0 ..< count {
-                    left[i] = vocalGain * vocal[start + i] + musicGain * music[start + i]
-                }
+        // The lock's body is @Sendable; pointers are passed through their address value.
+        let leftAddress = Int(bitPattern: left)
+        let rightAddress = Int(bitPattern: right)
+        self.state.withLock { state in
+            guard state.playing else { return }
+            let limit = min(state.available, self.totalSamples)
+            guard state.position < limit else { return }
+            let count = min(frames, limit - state.position)
+            let vocalGain = state.vocalGain
+            let musicGain = state.musicGain
+            let start = state.position
+            guard let left = UnsafeMutablePointer<Float>(bitPattern: leftAddress),
+                  let right = UnsafeMutablePointer<Float>(bitPattern: rightAddress)
+            else { return }
+            for i in 0 ..< count {
+                left[i] = vocalGain * state.vocals[0][start + i] + musicGain * state.instrumental[0][start + i]
+                right[i] = vocalGain * state.vocals[1][start + i] + musicGain * state.instrumental[1][start + i]
             }
+            state.position = start + count
         }
-        self.vocals[1].withUnsafeBufferPointer { vocal in
-            self.instrumental[1].withUnsafeBufferPointer { music in
-                for i in 0 ..< count {
-                    right[i] = vocalGain * vocal[start + i] + musicGain * music[start + i]
-                }
-            }
-        }
-        self.position = start + count
     }
 }
 
 /// Plays a track's two stems as one mix through `AVAudioEngine`.
 ///
-/// While vocal balance is on, the WebView keeps playing (muted) so its clock stays the authority for
-/// position, lyrics, seeking and the queue; this engine only replaces the sound, kept on the
-/// WebView's position by ``VocalSeparationService``.
+/// While vocal balance is on, the WebView keeps playing at a tiny inaudible volume so its clock
+/// stays the authority for position, lyrics, seeking and the queue; this engine only replaces the
+/// sound, kept on the WebView's position by ``VocalSeparationService``.
 @MainActor
 final class VocalSeparationPlayback {
     static let format = AVAudioFormat(

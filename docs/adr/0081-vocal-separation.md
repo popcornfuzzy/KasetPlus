@@ -37,13 +37,31 @@ Hugging Face into an `.mlpackage` directory, the weights are checked against the
 and Core ML compiles the package once to a sibling `.mlmodelc`. The first press of the button asks
 for the download; it is never part of the app bundle.
 
-The host-side maths (`HTDemucsDSP`) is our own Swift port of what Demucs does around the network —
+The model lives in a folder named after its whole spec — the pinned revision plus a digest of the
+repository, file paths, sizes and checksums (`VocalSeparationModelStore.versionName`). After an
+app update that changes the model in any way, the new folder is not installed yet, so the app asks
+to download again, and `VocalSeparationModelStore.removeOutdated()` (called at start-up and before
+a download) deletes every other folder under `Models`, so the old ~200 MB model does not stay on
+disk. An install from the older unversioned layout is adopted only when its weights match the
+pinned checksum; otherwise it is deleted too.
+
+The host-side maths (`HTDemucsDSP`) is a Swift port of what Demucs does around the network —
 `_spec` (reflect-padded, normalized 4096-point STFT, periodic Hann, hop 1024, bins 0..<2048),
 `_ispec` of the frequency branch added to the time branch, and `apply_model`'s overlapping
-segments (a quarter overlap, triangular crossfades, centred zero padding of short edges). It follows
-the same constants and layout as Composer's `demucs-spec.ts`, `stft.ts`, `chunker.ts` and
-`demucs-postprocess.ts`. The instrumental is the song less the vocals stem, so at balance 0.5 the
-sum of both stems is the song itself.
+segments (a quarter overlap, triangular crossfades, centred zero padding of short edges) — taken
+from Demucs's own MIT source (`demucs/htdemucs.py`, `demucs/spec.py`, `demucs/apply.py`). The
+instrumental is the song less the vocals stem, so at balance 0.5 the sum of both stems is the song
+itself.
+
+### Licensing
+
+The separation code must be redistributable with Kaset+ (GPL-3.0-or-later). The Swift DSP port
+is based only on Meta's Demucs source (MIT); the notices are in `THIRD-PARTY-NOTICES.md`. The
+Core ML conversion is fetched at runtime and not distributed with the app; its Hugging Face card
+labels it MIT. The weights themselves come from Meta's Demucs, and the Demucs author has stated
+that the pretrained weights are not covered by the MIT license and are for scientific purposes
+(`facebookresearch/demucs` issue #327). That position is recorded in `THIRD-PARTY-NOTICES.md` and
+the README; the app never bundles the weights, and users download them explicitly.
 
 Core ML is one chunk at a time (about 0.4 s per segment on an Apple Silicon Mac after warm-up).
 
@@ -80,22 +98,58 @@ about 20× faster than real time and finishes in the background while the song p
 
 While vocal balance is on:
 
-- the hidden WebView keeps playing, muted with `setVolume(0)`, so its position, queue, lyrics and
-  the system Now Playing stay authoritative;
+- the hidden WebView keeps playing, silenced to an inaudible element volume of `0.001` (not
+  muted and not zero), so its position, queue, lyrics and the system Now Playing stay
+  authoritative. WebKit pauses media it sees as silent when the app is inactive, which stopped the
+  song the moment the window lost focus; at `0.001` the page counts as audible and nothing is heard.
+  YouTube's volume API is not called in that mode (it rounds the level to zero); the observer's
+  volume enforcement holds the element at the tiny level;
 - the two stems live in one `VocalStemStream` — locked `[Float]` buffers filled range by range —
   rendered by an `AVAudioSourceNode` on one `AVAudioEngine`, with the balance gains applied per
   sample and the main mixer for the app's volume;
 - a 150 ms loop (`VocalSeparationService.syncPlayback`) compares the engine's position with
-  `PlayerService.currentTimeMs`, follows play/pause, re-seeks the stems when they drift by more
-  than 180 ms, and mirrors app-volume changes onto the engine while keeping the WebView silent;
+  `PlayerService.currentTimeMs`, follows play/pause, and mirrors app-volume changes onto the engine
+  while keeping the WebView silent. The WebView reports time about ten times a second, so
+  `VocalPlaybackClock` extrapolates from the last report instead of using the stale number (a late
+  report looked like drift and made the stems jump). The stems are only re-seeked when the error
+  stays above 400 ms on two ticks in a row, and the loop restarts the lyrics poll if a lyrics view
+  stopped it, because the poll is the clock;
 - if the play position moves ahead of the separated range (a seek during background separation),
   the WebView is unmuted and the engine pauses until the stems reach that position again; the
   WebView is muted again when they do;
 - leaving the fullscreen player or changing the track turns the balance off and restores the
   WebView's volume; a failure on the engine's side also restores it.
 
-The slider runs from 0 (music only) through 0.5 (original mix) to 1 (vocals only): on each side of
-the centre one stem stays at full level while the other fades (`VocalBalanceGains`).
+The UI is the right-edge pill of the fullscreen player (`VocalBalanceControl`): a vertical liquid
+Glass capsule holding the vocal balance button and the exit button. It hides after three still
+seconds and comes back on any pointer movement; it stays while separation is working. When the
+balance is on, the slider opens to the left of the pill, drawn like the iOS Control Center volume
+slider (a vertical capsule that fills from the bottom, masked by its track capsule so the fill
+never sticks out past the rounded ends). It runs from 0 (music only, bottom) through 0.5
+(original mix) to 1 (vocals only, top): on each side of the centre one stem stays at full level
+while the other fades (`VocalBalanceGains`). The centre snaps within ±0.04 and is marked by a small
+semi-transparent white dot (no shadow) that hides while the slider rests on it; a double-click
+snaps the slider back to the original mix. A new song resets the balance to the centre, because the
+slider belongs to one song. The pill and the slider sit in one `GlassEffectContainer` with a 5 pt
+seam between them, and the slider materialises in place rather than sliding across the pill.
+
+The download question is not a system alert: it is an inline glass notice beside the pill, built
+like the other notices (error, working), with the text on top and the two capsule buttons under
+it filling its width. The notice's corners are concentric with the buttons': the 28 pt buttons
+have 14 pt corners, so with a 12 pt padding the notice's corner is 26 pt. The pill holds the close
+button above the vocal button. While the model downloads (and while the song separates) the
+working pill itself is the progress bar: a white fill sweeps its capsule from the leading end
+with the percentage beside the label. The fill is the pill's background under the label, so the
+glass shows it; the part not filled is clear, so the working pill keeps the same dark glass
+background as every other pill. (An overlay over `.glassEffect` sits under the glass and is not
+visible; a non-clear background on the whole pill lights the glass all over.)
+
+The control can be looked at on its own: `swift run Kaset --preview-vocals` (debug builds) opens
+`VocalBalancePreview`, a window with the real `VocalBalanceView` over a blurred backdrop and a
+driver for every phase (off, downloading, preparing, separating, active, error), a “Model
+installed” switch for the inline download notice (its Download button runs a simulated download
+that fills the pill), and a stem-gain readout. It needs no model, stems or network, and its slider
+is the real one (drag, double-click).
 
 ### Cache
 

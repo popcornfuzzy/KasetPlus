@@ -1,109 +1,273 @@
 import SwiftUI
 
-/// The fullscreen lyrics panel's vocal balance control.
+/// The fullscreen player's right-edge control: a vertical liquid-glass pill that holds the vocal
+/// balance button and the exit button, with the balance slider opening beside it.
 ///
-/// Off, it is a small capsule button. The first press asks to download the model — it is not
-/// shipped with the app — and then separates the playing song, showing download and separation
-/// progress, before the balance turns on. On, the button turns the balance off again and a slider
-/// balances music (left) against vocals (right); the centre plays the song unchanged.
+/// Off, the vocal button asks to download the model — it is not shipped with the app — in an
+/// inline glass notice beside the pill, then separates the playing song with download and
+/// separation progress drawn as a wash inside the working pill. On, the slider opens to the left of
+/// the pill, drawn like the iOS Control Center volume slider; the centre plays the song unchanged.
 ///
 /// See docs/adr/0081-vocal-separation.md.
 @available(macOS 26.0, *)
 struct VocalBalanceControl: View {
     @Environment(VocalSeparationService.self) private var service
-    @State private var showDownloadPrompt = false
+    @State private var showsDownloadPrompt = false
+    /// The exit button's action, owned by the fullscreen view this control sits in.
+    let onClose: () -> Void
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            HStack(spacing: 8) {
-                if self.service.isActive {
-                    self.slider
-                }
-                self.button
-            }
-            if let message = self.service.errorMessage {
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.72))
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 260, alignment: .trailing)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    // MARK: - Slider
-
-    private var slider: some View {
         @Bindable var service = self.service
-        return HStack(spacing: 6) {
-            Image(systemName: "music.note")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.75))
-                .accessibilityHidden(true)
-            Slider(value: $service.balance, in: 0 ... 1)
-                .controlSize(.small)
-                .tint(.white)
-                .frame(width: 150)
-                .accessibilityLabel(String(localized: "Vocal balance"))
-                .accessibilityIdentifier(AccessibilityID.FullscreenNowPlaying.vocalBalanceSlider)
-            Image(systemName: "music.mic")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.75))
-                .accessibilityHidden(true)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(.black.opacity(0.28), in: Capsule())
+        VocalBalanceView(
+            phase: self.service.phase,
+            balance: $service.balance,
+            isModelInstalled: self.service.isModelInstalled,
+            errorMessage: self.service.errorMessage,
+            showsDownloadPrompt: self.$showsDownloadPrompt,
+            onVocalTap: { self.service.toggle() },
+            onDownload: { self.service.toggle() },
+            onClose: self.onClose
+        )
+    }
+}
+
+/// The pill and its slider, drawn from plain values.
+///
+/// `VocalBalanceControl` feeds them from the separation service; the `--preview-vocals` window and
+/// the tests feed them from their own state, so every phase can be looked at without a song.
+@available(macOS 26.0, *)
+struct VocalBalanceView: View {
+    let phase: VocalSeparationService.Phase
+    @Binding var balance: Double
+    let isModelInstalled: Bool
+    let errorMessage: String?
+    @Binding var showsDownloadPrompt: Bool
+    let onVocalTap: () -> Void
+    let onDownload: () -> Void
+    let onClose: () -> Void
+
+    private var isActive: Bool {
+        self.phase == .active
     }
 
-    // MARK: - Button
+    /// Whether the service is downloading or separating and the button cancels instead.
+    private var isWorking: Bool {
+        switch self.phase {
+        case .downloadingModel, .preparingAudio, .separating: true
+        case .idle, .active: false
+        }
+    }
 
-    private var button: some View {
-        Button {
-            if self.service.phase == .idle, !self.service.isModelInstalled {
-                self.showDownloadPrompt = true
-            } else {
-                self.service.toggle()
-            }
-        } label: {
-            HStack(spacing: 5) {
-                if self.service.isWorking {
-                    SidebarSpinner(side: 11)
-                    Text(self.workingLabel)
-                    if let progress = self.workingProgress {
-                        Text(verbatim: "\(Int((progress * 100).rounded()))%")
-                            .monospacedDigit()
+    /// Whether the inline download notice is up: only while no model is installed and nothing runs.
+    private var isAskingToDownload: Bool {
+        self.showsDownloadPrompt && self.phase == .idle && !self.isModelInstalled
+    }
+
+    var body: some View {
+        // Tight spacing: the gap between the pill and the slider reads as one thin seam.
+        GlassEffectContainer(spacing: 5) {
+            HStack(alignment: .center, spacing: 5) {
+                if self.isActive {
+                    self.sliderPanel
+                } else if self.isAskingToDownload {
+                    self.downloadNotice
+                } else if let message = self.errorMessage {
+                    self.statusPill {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.85))
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: 220, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                } else if self.isWorking {
+                    self.workingPill
+                }
+                self.pill
+            }
+        }
+        // Liquid Glass materialises in place; sliding a glass shape across another read badly.
+        .glassEffectTransition(.materialize)
+        .animation(.smooth(duration: 0.3), value: self.isActive)
+        .animation(.smooth(duration: 0.3), value: self.isWorking)
+        .animation(.smooth(duration: 0.3), value: self.isAskingToDownload)
+    }
+
+    /// The mic button: with no model it opens the inline download notice instead of separating.
+    private func vocalTapped() {
+        if self.phase == .idle, !self.isModelInstalled {
+            withAnimation(.smooth(duration: 0.3)) {
+                self.showsDownloadPrompt.toggle()
+            }
+        } else {
+            self.onVocalTap()
+        }
+    }
+
+    // MARK: - Pill
+
+    private var pill: some View {
+        VStack(spacing: 2) {
+            self.closeButton
+            Rectangle()
+                .fill(.white.opacity(0.18))
+                .frame(width: 20, height: 1)
+                .accessibilityHidden(true)
+            self.vocalButton
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 6)
+        .glassEffect(.regular.tint(.black.opacity(0.25)).interactive(), in: .capsule)
+    }
+
+    private var vocalButton: some View {
+        Button(action: self.vocalTapped) {
+            Group {
+                if self.isWorking {
+                    SidebarSpinner(side: 12)
                 } else {
                     Image(systemName: "music.mic")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text("Vocals")
+                        .font(.system(size: 13, weight: .semibold))
                 }
             }
-            .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(.black.opacity(self.service.isActive ? 0.42 : 0.28), in: Capsule())
-            .contentShape(Capsule())
+            .frame(width: 34, height: 34)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(self.helpText)
         .accessibilityLabel(self.accessibilityLabel)
         .accessibilityIdentifier(AccessibilityID.FullscreenNowPlaying.vocalBalanceButton)
-        .alert(String(localized: "Download Vocal Separation Model?"), isPresented: self.$showDownloadPrompt) {
-            Button(String(localized: "Cancel"), role: .cancel) {}
-            Button(String(localized: "Download")) {
-                self.service.toggle()
+    }
+
+    private var closeButton: some View {
+        Button(action: self.onClose) {
+            Image(systemName: "arrow.down.right.and.arrow.up.left")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.95))
+                .frame(width: 34, height: 34)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(String(localized: "Exit Fullscreen Now Playing"))
+        .accessibilityLabel(String(localized: "Exit Fullscreen Now Playing"))
+    }
+
+    // MARK: - Slider
+
+    private var sliderPanel: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "music.mic")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.85))
+                .accessibilityHidden(true)
+            VocalBalanceSlider(value: self.$balance)
+            Image(systemName: "music.note")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.85))
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 12)
+        .glassEffect(.regular.tint(.black.opacity(0.25)).interactive(), in: .capsule)
+    }
+
+    /// A pill beside the buttons, the shape and glass every notice in this control shares.
+    ///
+    /// With a `progress`, the pill itself is the progress bar (see ``VocalBalanceProgressWash``):
+    /// the fill sweeps the whole capsule and no separate bar is added. The wash is a background
+    /// under the label, so the glass shows it and draws the label over it; the empty part of the
+    /// wash is clear, so the pill's background is the same dark glass as every other pill.
+    private func statusPill(progress: Double? = nil, @ViewBuilder content: () -> some View) -> some View {
+        content()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background {
+                if let progress {
+                    VocalBalanceProgressWash(progress: progress)
+                }
             }
-        } message: {
-            Text("Vocal separation uses the HTDemucs model (about 200 MB). The download runs once and is kept on this Mac.")
+            .glassEffect(.regular.tint(.black.opacity(0.25)), in: .capsule)
+    }
+
+    /// Working progress: the pill's wash is the bar when there is a fraction, the spinner says
+    /// "waiting" when there is not.
+    private var workingPill: some View {
+        self.statusPill(progress: self.workingProgress) {
+            HStack(spacing: 6) {
+                if self.workingProgress == nil {
+                    SidebarSpinner(side: 11)
+                }
+                Text(self.workingLabel)
+                if let progress = self.workingProgress {
+                    Text(verbatim: "\(Int((progress * 100).rounded()))%")
+                        .monospacedDigit()
+                }
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.white)
         }
     }
 
+    /// The notice's inset around its buttons.
+    private static let noticePadding: CGFloat = 12
+    /// The notice buttons' height: their capsule corners are half of it.
+    private static let noticeButtonHeight: CGFloat = 28
+    private static let noticeButtonCornerRadius: CGFloat = Self.noticeButtonHeight / 2
+    /// Concentric corners: the outer corner is the button's corner plus the padding between them,
+    /// so the notice's curve and the button's curve share one centre.
+    private static let noticeCornerRadius: CGFloat = Self.noticeButtonCornerRadius + Self.noticePadding
+
+    /// The download question, inline as a notice beside the pill rather than a system alert over
+    /// the whole window: the text on top, the two capsule buttons under it filling its width.
+    private var downloadNotice: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Download Vocal Separation Model?")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                Text("About 200 MB. Downloaded once and kept on this Mac.")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.smooth(duration: 0.3)) { self.showsDownloadPrompt = false }
+                } label: {
+                    self.noticeLabel("Cancel", filled: false)
+                }
+                .buttonStyle(.plain)
+                Button {
+                    withAnimation(.smooth(duration: 0.3)) { self.showsDownloadPrompt = false }
+                    self.onDownload()
+                } label: {
+                    self.noticeLabel("Download", filled: true)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(Self.noticePadding)
+        .frame(width: 240, alignment: .leading)
+        .glassEffect(
+            .regular.tint(.black.opacity(0.25)).interactive(),
+            in: RoundedRectangle(cornerRadius: Self.noticeCornerRadius, style: .continuous)
+        )
+    }
+
+    private func noticeLabel(_ title: LocalizedStringKey, filled: Bool) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(filled ? Color.black.opacity(0.9) : Color.white)
+            .padding(.horizontal, 11)
+            .frame(maxWidth: .infinity)
+            .frame(height: Self.noticeButtonHeight)
+            .background(Capsule().fill(filled ? Color.white.opacity(0.92) : Color.white.opacity(0.16)))
+            .contentShape(Capsule())
+    }
+
     private var workingLabel: String {
-        switch self.service.phase {
+        switch self.phase {
         case .downloadingModel:
             String(localized: "Downloading model…")
         case .preparingAudio:
@@ -116,7 +280,7 @@ struct VocalBalanceControl: View {
     }
 
     private var workingProgress: Double? {
-        switch self.service.phase {
+        switch self.phase {
         case let .downloadingModel(progress), let .separating(progress):
             progress
         case .idle, .preparingAudio, .active:
@@ -125,22 +289,135 @@ struct VocalBalanceControl: View {
     }
 
     private var helpText: String {
-        if self.service.isActive {
+        if self.isActive {
             return String(localized: "Turn vocal balance off")
         }
-        if self.service.isWorking {
+        if self.isWorking {
             return String(localized: "Cancel vocal separation")
         }
-        if self.service.isModelInstalled {
+        if self.isModelInstalled {
             return String(localized: "Separate the vocals and music of this song")
         }
         return String(localized: "Download the model to separate vocals and music")
     }
 
     private var accessibilityLabel: String {
-        if self.service.isActive {
+        if self.isActive {
             return String(localized: "Turn vocal balance off")
         }
         return String(localized: "Vocal balance")
+    }
+}
+
+/// The wash a working pill wears while the model downloads or the song separates, drawn like the
+/// player bar's loading wash: the pill's own capsule is the mask and the wash fills it from the
+/// leading end under the label, so the pill itself is the progress bar.
+@available(macOS 26.0, *)
+private struct VocalBalanceProgressWash: View {
+    let progress: Double
+
+    /// The fill in the pill's white. The empty part stays clear, so the pill keeps the same dark
+    /// glass as every other pill; the fill is a light wash that reads on that glass.
+    private static let filledOpacity = 0.24
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Color.clear
+                Color.white.opacity(Self.filledOpacity)
+                    // A sliver at the very start, like the player bar's wash.
+                    .frame(width: max(8, proxy.size.width * min(1, max(0, self.progress))))
+                    .animation(AppAnimation.standard, value: self.progress)
+            }
+            .mask(Capsule())
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The vertical balance slider, drawn like the iOS Control Center volume slider: a capsule that
+/// fills from the bottom to the current value. 0 (music only) is the bottom, 1 (vocals only) the
+/// top.
+@available(macOS 26.0, *)
+private struct VocalBalanceSlider: View {
+    @Binding var value: Double
+
+    private let trackWidth: CGFloat = 30
+    private let trackHeight: CGFloat = 148
+    /// Distance from the centre at which the slider snaps to the original mix.
+    private let snapRange = 0.04
+
+    /// Whether the slider rests on the original mix: the dot marking the centre is hidden then.
+    private var isAtOriginal: Bool {
+        abs(self.value - VocalBalanceGains.original) <= self.snapRange
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Capsule()
+                .fill(.white.opacity(0.24))
+            Rectangle()
+                .fill(.white.opacity(0.92))
+                .frame(height: self.trackHeight * max(0, min(1, self.value)))
+        }
+        // The fill is masked by the track pill, so it never sticks out past the rounded ends.
+        .clipShape(Capsule())
+        .overlay {
+            Circle()
+                .fill(.white.opacity(0.65))
+                .frame(width: 5, height: 5)
+                .opacity(self.isAtOriginal ? 0 : 1)
+                .animation(.easeOut(duration: 0.15), value: self.isAtOriginal)
+                .allowsHitTesting(false)
+        }
+        .frame(width: self.trackWidth, height: self.trackHeight)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { gesture in
+                    let fraction = 1 - (gesture.location.y / self.trackHeight)
+                    self.value = self.snapped(max(0, min(1, Double(fraction))))
+                }
+        )
+        // Double-click snaps back to the original mix.
+        .simultaneousGesture(
+            TapGesture(count: 2)
+                .onEnded {
+                    withAnimation(.smooth(duration: 0.2)) {
+                        self.value = VocalBalanceGains.original
+                    }
+                }
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Vocal balance"))
+        .accessibilityValue(self.accessibilityValue)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment:
+                self.value = self.snapped(min(1, self.value + 0.05))
+            case .decrement:
+                self.value = self.snapped(max(0, self.value - 0.05))
+            @unknown default:
+                break
+            }
+        }
+        .accessibilityAction(named: Text("Reset to Original Mix")) {
+            self.value = VocalBalanceGains.original
+        }
+        .accessibilityIdentifier(AccessibilityID.FullscreenNowPlaying.vocalBalanceSlider)
+    }
+
+    private var accessibilityValue: Text {
+        if self.isAtOriginal {
+            return Text("Original mix, 50%")
+        }
+        return Text("\((Int((max(0, min(1, self.value)) * 100).rounded())))%")
+    }
+
+    /// Snaps to the original mix near the centre, marked by the dot on the track.
+    private func snapped(_ candidate: Double) -> Double {
+        abs(candidate - VocalBalanceGains.original) <= self.snapRange
+            ? VocalBalanceGains.original
+            : candidate
     }
 }

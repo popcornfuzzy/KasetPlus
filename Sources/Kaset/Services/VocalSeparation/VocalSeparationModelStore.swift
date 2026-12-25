@@ -35,8 +35,10 @@ struct VocalSeparationModelFile: Sendable, Equatable {
 /// download is pinned to a revision and the weights to a SHA-256, so a partial or changed upload is
 /// rejected instead of being loaded.
 ///
-/// The model is the MIT-licensed Core ML conversion of Meta's HTDemucs (`TrevorJS/htdemucs-CoreML`),
-/// the same model Better Lyrics Composer runs through ONNX Runtime. See docs/adr/0081.
+/// The model is the Core ML conversion of Meta's HTDemucs (`TrevorJS/htdemucs-CoreML`, tagged MIT
+/// on Hugging Face), the same model family Better Lyrics Composer runs through ONNX Runtime. It is
+/// not bundled: the reader downloads it explicitly. The copyright and weight-licence notes are in
+/// THIRD-PARTY-NOTICES.md; see docs/adr/0081.
 struct VocalSeparationModelStore: Sendable {
     static let repository = "TrevorJS/htdemucs-CoreML"
     static let revision = "f46494c39557da0b318e8e33af2acc8b354504f6"
@@ -63,6 +65,23 @@ struct VocalSeparationModelStore: Sendable {
         self.files.reduce(0) { $0 + $1.byteCount }
     }
 
+    /// Folder name of the pinned model: the revision plus a short digest of the whole model spec
+    /// (repository, revision, file paths, sizes and pinned checksums).
+    ///
+    /// Any change to the model in a future update — a new revision, a renamed file, new weights —
+    /// changes this name. The model then counts as not installed and `removeOutdated()` deletes the
+    /// folder of the old model.
+    static var versionName: String {
+        let spec = (
+            [self.repository, self.revision, self.packageDirectoryName, self.compiledDirectoryName]
+                + self.files.map { "\($0.path):\($0.byteCount):\($0.sha256 ?? "-")" }
+        ).joined(separator: "\n")
+        let digest = SHA256.hash(data: Data(spec.utf8)).prefix(6)
+            .map { String(format: "%02x", $0) }
+            .joined()
+        return "\(self.revision)-\(digest)"
+    }
+
     /// Directory the model is kept in.
     let directory: URL
 
@@ -75,14 +94,19 @@ struct VocalSeparationModelStore: Sendable {
             )
     }
 
+    /// Directory of the pinned model: one folder per model version under `Models`.
+    var versionDirectory: URL {
+        self.directory.appendingPathComponent(Self.versionName, isDirectory: true)
+    }
+
     /// The downloaded `.mlpackage`.
     var packageURL: URL {
-        self.directory.appendingPathComponent(Self.packageDirectoryName, isDirectory: true)
+        self.versionDirectory.appendingPathComponent(Self.packageDirectoryName, isDirectory: true)
     }
 
     /// The compiled `.mlmodelc`, cached beside the package by Core ML.
     var compiledURL: URL {
-        self.directory.appendingPathComponent(Self.compiledDirectoryName, isDirectory: true)
+        self.versionDirectory.appendingPathComponent(Self.compiledDirectoryName, isDirectory: true)
     }
 
     /// Remote URL of one package file, pinned to the model revision.
@@ -99,11 +123,60 @@ struct VocalSeparationModelStore: Sendable {
         }
     }
 
+    /// Deletes every model folder under `Models` that does not belong to the current model spec.
+    ///
+    /// Called at start-up and before a download. When a future update changes the model, the old
+    /// revision's folder is removed instead of staying on disk beside the new one. An install from
+    /// before versioned folders is adopted when its files match the current model; anything else
+    /// there is deleted.
+    func removeOutdated() {
+        let fileManager = FileManager.default
+        self.adoptLegacyInstallIfNeeded()
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: self.directory,
+            includingPropertiesForKeys: nil
+        ) else { return }
+        for entry in entries where entry.lastPathComponent != Self.versionName {
+            try? fileManager.removeItem(at: entry)
+        }
+    }
+
+    /// Moves an install kept directly under `Models` (the layout before versioned folders) into the
+    /// current version's folder, when its pinned files match the current model.
+    ///
+    /// Only the weights are checksummed (they are the big file); the other files only have to be
+    /// there. A legacy folder that does not match is left for `removeOutdated()` to delete.
+    private func adoptLegacyInstallIfNeeded() {
+        let fileManager = FileManager.default
+        let legacyPackage = self.directory.appendingPathComponent(Self.packageDirectoryName, isDirectory: true)
+        let legacyCompiled = self.directory.appendingPathComponent(Self.compiledDirectoryName, isDirectory: true)
+        guard !self.isInstalled(), fileManager.fileExists(atPath: legacyPackage.path) else { return }
+        let matches = Self.files.allSatisfy { file in
+            let url = legacyPackage.appendingPathComponent(file.path)
+            guard fileManager.fileExists(atPath: url.path) else { return false }
+            guard let expected = file.sha256 else { return true }
+            return (try? Self.sha256(of: url)) == expected
+        }
+        guard matches else { return }
+        do {
+            try fileManager.createDirectory(at: self.versionDirectory, withIntermediateDirectories: true)
+            try fileManager.moveItem(at: legacyPackage, to: self.packageURL)
+            if fileManager.fileExists(atPath: legacyCompiled.path) {
+                try? fileManager.removeItem(at: self.compiledURL)
+                try? fileManager.moveItem(at: legacyCompiled, to: self.compiledURL)
+            }
+        } catch {
+            // Leave the legacy files to `removeOutdated()`; the model downloads again.
+            try? fileManager.removeItem(at: self.versionDirectory)
+        }
+    }
+
     /// Downloads the files that are missing, with SHA-256 verification of the weights.
     ///
     /// - Parameter progress: Called with 0...1 as bytes arrive.
     func download(progress: @escaping @Sendable (Double) -> Void) async throws {
         let fileManager = FileManager.default
+        self.removeOutdated()
         try fileManager.createDirectory(at: self.packageURL, withIntermediateDirectories: true)
 
         var completedBytes: Int64 = 0

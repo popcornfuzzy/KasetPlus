@@ -7,8 +7,9 @@ import Observation
 /// HTDemucs runs on Core ML in overlapping 7.8 s segments. Segments are handed to the mix as they
 /// finish, so the balance turns on after the first few segments instead of after the whole track;
 /// the rest separates while the song plays. Stems are cached per track when separation completes.
-/// While vocal balance is on, the mix plays through `AVAudioEngine` and the hidden WebView is muted
-/// but keeps playing, so its clock, queue and lyrics stay the authority.
+/// While vocal balance is on, the mix plays through `AVAudioEngine` and the hidden WebView is kept
+/// inaudible at a tiny volume but keeps playing, so its clock, queue and lyrics stay the authority.
+/// The WebView cannot be muted or set to zero: WebKit pauses silent media when the app is inactive.
 ///
 /// See docs/adr/0081-vocal-separation.md.
 @MainActor
@@ -62,11 +63,20 @@ final class VocalSeparationService {
     private var stream: VocalStemStream?
     /// The app volume the WebView was muted at, so a volume change can be followed.
     private var mutedAtVolume: Double?
+    /// The track the balance belongs to: a new song starts at the original mix again.
+    private var balanceVideoId: String?
     /// Whether separation has reached the end of the track (or stopped producing audio).
     private var separationFinished = false
     /// Whether the WebView is currently carrying the sound because separation has not reached the
     /// play position yet.
     private var waitingForStems = false
+    /// The WebView's playback time, smoothed between its ten-per-second reports.
+    private var clock = VocalPlaybackClock()
+    /// Consecutive sync ticks the engine has been off the clock, so one late report is no re-seek.
+    private var syncMisses = 0
+    /// The last WebView time report, to notice when the lyrics poll has been stopped.
+    private var lastReportedMs: Int?
+    private var lastReportChangeAt: ContinuousClock.Instant?
     private let logger = DiagnosticsLogger.vocalSeparation
 
     init(
@@ -79,6 +89,8 @@ final class VocalSeparationService {
         self.client = client
         self.modelStore = modelStore
         self.stemCache = stemCache
+        // A model of an older app version is deleted here, before anything reads the store.
+        modelStore.removeOutdated()
         self.isModelInstalled = modelStore.isInstalled()
         self.balance = VocalBalanceGains.original
     }
@@ -122,6 +134,7 @@ final class VocalSeparationService {
         self.stream = nil
         self.waitingForStems = false
         self.separationFinished = false
+        self.resetClock()
         if self.phase != .idle {
             self.logger.info("Vocal balance stopped")
         }
@@ -131,12 +144,18 @@ final class VocalSeparationService {
     // MARK: - Preparation
 
     private func prepareAndStart(videoId: String) async {
+        // The slider belongs to one song: a new track starts at the centre (the original mix).
+        if self.balanceVideoId != videoId {
+            self.balance = VocalBalanceGains.original
+            self.balanceVideoId = videoId
+        }
         do {
             try Task.checkCancellation()
             if let cached = self.stemCache.stems(for: videoId) {
-                let stream = try await Task.detached(priority: .userInitiated) {
-                    try Self.loadStream(from: cached)
-                }.value
+                // The slider opens on the click; the cached stems load behind it and the engine
+                // takes over as soon as they are in memory.
+                self.phase = .active
+                let stream = try await Self.loadStream(from: cached)
                 try Task.checkCancellation()
                 guard self.playerService.currentTrack?.videoId == videoId else {
                     self.phase = .idle
@@ -216,9 +235,7 @@ final class VocalSeparationService {
                 }
             }
         } catch is CancellationError {
-            if self.phase != .active {
-                self.phase = .idle
-            }
+            self.phase = .idle
         } catch {
             self.logger.error("Vocal separation failed: \(error.localizedDescription, privacy: .public)")
             self.syncTask?.cancel()
@@ -229,6 +246,7 @@ final class VocalSeparationService {
             self.stream = nil
             self.waitingForStems = false
             self.separationFinished = false
+            self.resetClock()
             self.errorMessage = error.localizedDescription
             self.phase = .idle
         }
@@ -261,25 +279,36 @@ final class VocalSeparationService {
     }
 
     /// Loads cached stems from disk into a stream whose samples are all available.
-    private nonisolated static func loadStream(from stems: VocalSeparationStemCache.Stems) throws -> VocalStemStream {
-        let vocals = try VocalSeparationStemCache.readStereo(from: stems.vocalsURL)
-        let instrumental = try VocalSeparationStemCache.readStereo(from: stems.instrumentalURL)
-        let length = min(vocals[0].count, instrumental[0].count)
-        let stream = VocalStemStream(totalSamples: length)
-        stream.append(range: 0 ..< length, vocals: vocals, instrumental: instrumental)
-        return stream
+    ///
+    /// The two files are read at the same time and their samples become the stream's buffers as
+    /// they are (no second copy), so the slider appears without waiting for disk and decode work.
+    private nonisolated static func loadStream(
+        from stems: VocalSeparationStemCache.Stems
+    ) async throws -> VocalStemStream {
+        async let vocals = VocalSeparationStemCache.readStereo(from: stems.vocalsURL)
+        async let instrumental = VocalSeparationStemCache.readStereo(from: stems.instrumentalURL)
+        return try await VocalStemStream(stems: vocals, instrumental: instrumental)
     }
 
     private func startStreamingPlayback(videoId: String, stream: VocalStemStream) throws {
-        // Mute the WebView first; the engine becomes the audible signal from here.
-        SingletonPlayerWebView.shared.setVolume(0)
+        // Silences the WebView first; the engine becomes the audible signal from here.
+        SingletonPlayerWebView.shared.setInaudiblePlayback(true, appVolume: self.playerService.volume)
         self.mutedAtVolume = self.playerService.volume
+        self.resetClock()
+        let now = ContinuousClock.now
+        let position = self.clock.update(
+            timeMs: self.playerService.currentTimeMs,
+            isPlaying: self.playerService.isPlaying,
+            at: now
+        )
+        self.lastReportedMs = self.playerService.currentTimeMs
+        self.lastReportChangeAt = now
         do {
             self.playback.load(stream: stream)
             self.playback.setBalance(self.balance)
             self.playback.setVolume(self.playerService.volume)
             if self.playerService.isPlaying {
-                try self.playback.play(from: Double(self.playerService.currentTimeMs) / 1000)
+                try self.playback.play(from: position)
             }
         } catch {
             self.playback.stop()
@@ -316,8 +345,19 @@ final class VocalSeparationService {
             return
         }
 
+        let now = ContinuousClock.now
+        let currentMs = self.playerService.currentTimeMs
+        if currentMs != self.lastReportedMs {
+            self.lastReportedMs = currentMs
+            self.lastReportChangeAt = now
+        }
+        let webSeconds = self.clock.update(
+            timeMs: currentMs,
+            isPlaying: self.playerService.isPlaying,
+            at: now
+        )
+
         let rate = Double(HTDemucsDSP.sampleRate)
-        let webSeconds = Double(self.playerService.currentTimeMs) / 1000
         let webSamples = Int((webSeconds * rate).rounded())
         let margin = Int((0.15 * rate).rounded())
         // The stems cover this position when separation has already finalised it, or the track is
@@ -338,21 +378,55 @@ final class VocalSeparationService {
         if let mutedAtVolume = self.mutedAtVolume, abs(volume - mutedAtVolume) > 0.001 {
             // The reader changed the app's volume: keep the WebView silent, follow with the engine.
             self.mutedAtVolume = volume
-            SingletonPlayerWebView.shared.setVolume(0)
+            SingletonPlayerWebView.shared.setInaudiblePlayback(true, appVolume: volume)
             self.playback.setVolume(volume)
         }
 
         if self.playerService.isPlaying {
-            if !self.playback.isPlaying || abs(self.playback.currentTime - webSeconds) > 0.18 {
+            // A lyrics view stops the poll when no synced lyric sheet is on screen; the stems still
+            // need the clock, so start it again when the reports stop.
+            if let changedAt = self.lastReportChangeAt, now - changedAt > .milliseconds(500) {
+                SingletonPlayerWebView.shared.startLyricsPoll()
+                self.lastReportChangeAt = now
+            }
+            if !self.playback.isPlaying {
+                self.syncMisses = 0
                 do {
                     try self.playback.play(from: webSeconds)
                 } catch {
                     self.failPlayback(error)
                 }
+            } else if abs(self.playback.currentTime - webSeconds) > 0.4 {
+                // Small differences are poll latency, not drift. A real seek shows on two ticks in
+                // a row; only then are the stems moved.
+                self.syncMisses += 1
+                if self.syncMisses >= 2 {
+                    self.syncMisses = 0
+                    self.logger.info(
+                        "Vocal balance re-seeked the stems to \(webSeconds, format: .fixed(precision: 2)) s"
+                    )
+                    do {
+                        try self.playback.play(from: webSeconds)
+                    } catch {
+                        self.failPlayback(error)
+                    }
+                }
+            } else {
+                self.syncMisses = 0
             }
         } else if self.playback.isPlaying {
+            self.logger.info("Vocal balance paused the stems: the player reports paused")
             self.playback.pause()
+            self.syncMisses = 0
         }
+    }
+
+    /// Drops the smoothed clock: the next tick starts from the WebView's fresh report.
+    private func resetClock() {
+        self.clock = VocalPlaybackClock()
+        self.syncMisses = 0
+        self.lastReportedMs = nil
+        self.lastReportChangeAt = nil
     }
 
     /// Hands the sound back to the WebView while the stems for the current position are made.
@@ -366,11 +440,11 @@ final class VocalSeparationService {
         SingletonPlayerWebView.shared.setVolume(self.playerService.volume)
     }
 
-    /// Mutes the WebView again: the stems now cover the play position.
+    /// Silences the WebView again: the stems now cover the play position.
     private func resumeAfterStems() {
         self.waitingForStems = false
         self.mutedAtVolume = self.playerService.volume
-        SingletonPlayerWebView.shared.setVolume(0)
+        SingletonPlayerWebView.shared.setInaudiblePlayback(true, appVolume: self.playerService.volume)
     }
 
     private func failPlayback(_ error: Error) {
@@ -385,12 +459,13 @@ final class VocalSeparationService {
         self.stream = nil
         self.waitingForStems = false
         self.separationFinished = false
+        self.resetClock()
         self.errorMessage = error.localizedDescription
         self.phase = .idle
     }
 
     private func restoreWebViewVolume() {
         self.mutedAtVolume = self.playerService.volume
-        SingletonPlayerWebView.shared.setVolume(self.playerService.volume)
+        SingletonPlayerWebView.shared.setInaudiblePlayback(false, appVolume: self.playerService.volume)
     }
 }

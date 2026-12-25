@@ -15,6 +15,13 @@ if ChartCardPreview.isRequested {
         ChartCardPreview.run()
     }
 }
+
+// The vocal balance pill and slider, on screen, without a song: `swift run Kaset --preview-vocals`.
+if VocalBalancePreview.isRequested {
+    MainActor.assumeIsolated {
+        VocalBalancePreview.run()
+    }
+}
 #endif
 
 KasetApp.main()

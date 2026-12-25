@@ -33,6 +33,36 @@ struct VocalSeparationTests {
         #expect(VocalBalanceGains.gains(for: 2).music == 0)
     }
 
+    @Test("Playback clock extrapolates between reports and holds while paused")
+    func playbackClockSmoothsReports() {
+        let start = ContinuousClock.now
+        var clock = VocalPlaybackClock()
+
+        #expect(clock.update(timeMs: 1000, isPlaying: true, at: start) == 1.0)
+        #expect(abs(clock.position(at: start + .milliseconds(100)) - 1.1) < 0.001)
+        #expect(abs(clock.position(at: start + .milliseconds(250)) - 1.25) < 0.001)
+        // A new report anchors at the moment it arrives.
+        let second = start + .milliseconds(300)
+        #expect(abs(clock.update(timeMs: 1300, isPlaying: true, at: second) - 1.3) < 0.001)
+
+        // Paused, the clock holds the reported position.
+        #expect(clock.update(timeMs: 2000, isPlaying: false, at: second) == 2.0)
+        #expect(clock.position(at: second + .seconds(3)) == 2.0)
+        // A seek while paused moves at once.
+        #expect(clock.update(timeMs: 5000, isPlaying: false, at: second + .seconds(3)) == 5.0)
+        #expect(clock.position(at: second + .seconds(4)) == 5.0)
+        // Resuming continues from the reported position, not from the pause time.
+        let resumed = second + .seconds(10)
+        #expect(clock.update(timeMs: 5000, isPlaying: true, at: resumed) == 5.0)
+        #expect(abs(clock.position(at: resumed + .milliseconds(500)) - 5.5) < 0.001)
+        // A stopped poll (WebKit timers pause while the window is not in front) does not stop the
+        // clock: the song runs in real time, so the clock keeps going.
+        #expect(abs(clock.position(at: resumed + .seconds(60)) - 65.0) < 0.001)
+
+        // A new report after a gap moves the clock to where the player really is.
+        #expect(abs(clock.update(timeMs: 1000, isPlaying: true, at: resumed + .seconds(60)) - 1.0) < 0.001)
+    }
+
     @Test("Stem stream renders appended ranges with the balance gains and holds while paused")
     func stemStreamRender() {
         let stream = VocalStemStream(totalSamples: 6)
@@ -129,6 +159,25 @@ struct VocalSeparationTests {
         #expect(stream.currentSample == 4)
     }
 
+    @Test("Stem stream built from cached stems is available from the start")
+    func stemStreamPreloaded() {
+        let stream = VocalStemStream(stems: [[1, 2], [3, 4]], instrumental: [[10, 20], [30, 40]])
+        #expect(stream.totalSamples == 2)
+        #expect(stream.availableSamples == 2)
+        stream.setPosition(sample: 0)
+        stream.setPlaying(true)
+        var left = [Float](repeating: 0, count: 2)
+        var right = [Float](repeating: 0, count: 2)
+        left.withUnsafeMutableBufferPointer { l in
+            right.withUnsafeMutableBufferPointer { r in
+                stream.render(left: l.baseAddress!, right: r.baseAddress!, frames: 2)
+            }
+        }
+        #expect(left == [11, 22])
+        #expect(right == [33, 44])
+        #expect(stream.currentSample == 2)
+    }
+
     // MARK: - Model store
 
     @Test("Model files are pinned to one revision and the weights to a checksum")
@@ -147,6 +196,48 @@ struct VocalSeparationTests {
             .appendingPathComponent("kaset-vocal-model-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = VocalSeparationModelStore(directory: directory)
+        #expect(!store.isInstalled())
+    }
+
+    @Test("Model store keeps one folder per model version and deletes older ones")
+    func outdatedModelsAreRemoved() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kaset-vocal-models-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileManager = FileManager.default
+        let store = VocalSeparationModelStore(directory: directory)
+
+        // The model lives in a folder named after its spec, so a changed model is never mistaken for
+        // an installed one.
+        #expect(store.packageURL.path.contains(VocalSeparationModelStore.versionName))
+        #expect(VocalSeparationModelStore.versionName.hasPrefix(VocalSeparationModelStore.revision))
+
+        #expect(!store.isInstalled())
+        for file in VocalSeparationModelStore.files {
+            let url = store.packageURL.appendingPathComponent(file.path)
+            try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: url)
+        }
+        #expect(store.isInstalled())
+
+        // Another model version's folder is deleted; the current model stays.
+        let oldModel = directory.appendingPathComponent("old-revision/model.bin")
+        try fileManager.createDirectory(at: oldModel.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: oldModel)
+        store.removeOutdated()
+        #expect(!fileManager.fileExists(atPath: oldModel.deletingLastPathComponent().path))
+        #expect(store.isInstalled())
+
+        // An unversioned install whose weights do not match the pinned checksum is stale and goes
+        // too, so the new model downloads again.
+        try fileManager.removeItem(at: store.versionDirectory)
+        let legacyPackage = directory.appendingPathComponent(VocalSeparationModelStore.packageDirectoryName)
+        let legacyWeights = legacyPackage
+            .appendingPathComponent("Data/com.apple.CoreML/weights/weight.bin")
+        try fileManager.createDirectory(at: legacyWeights.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not the pinned weights".utf8).write(to: legacyWeights)
+        store.removeOutdated()
+        #expect(!fileManager.fileExists(atPath: legacyPackage.path))
         #expect(!store.isInstalled())
     }
 
