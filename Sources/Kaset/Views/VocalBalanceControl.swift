@@ -73,12 +73,12 @@ struct VocalBalanceView: View {
                     self.downloadNotice
                 } else if let message = self.errorMessage {
                     self.statusPill {
-                        Text(message)
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.85))
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: 220, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
+                        MaxWidthHugLayout(maxWidth: 220) {
+                            Text(message)
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.85))
+                                .multilineTextAlignment(.leading)
+                        }
                     }
                 } else if self.isWorking {
                     self.workingPill
@@ -309,6 +309,29 @@ struct VocalBalanceView: View {
     }
 }
 
+/// A single text that takes its single-line width, capped at `maxWidth`, and wraps past it, so
+/// a short error pill hugs its label while a long one still wraps instead of growing or clipping.
+@available(macOS 26.0, *)
+private struct MaxWidthHugLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let text = subviews.first else { return .zero }
+        let width = min(text.sizeThatFits(.unspecified).width, self.maxWidth)
+        let fitted = text.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        return CGSize(width: width, height: fitted.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let text = subviews.first else { return }
+        text.place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}
+
 /// The wash a working pill wears while the model downloads or the song separates, drawn like the
 /// player bar's loading wash: the pill's own capsule is the mask and the wash fills it from the
 /// leading end under the label, so the pill itself is the progress bar.
@@ -376,13 +399,21 @@ private struct VocalBalanceSlider: View {
             DragGesture(minimumDistance: 0)
                 .onChanged { gesture in
                     let fraction = 1 - (gesture.location.y / self.trackHeight)
+                    let wasAtOriginal = self.isAtOriginal
                     self.value = self.snapped(max(0, min(1, Double(fraction))))
+                    // One tap each way across the snap zone, like a detent.
+                    if wasAtOriginal != self.isAtOriginal {
+                        HapticService.sliderSnap()
+                    }
                 }
         )
         // Double-click snaps back to the original mix.
         .simultaneousGesture(
             TapGesture(count: 2)
                 .onEnded {
+                    if !self.isAtOriginal {
+                        HapticService.sliderSnap()
+                    }
                     withAnimation(.smooth(duration: 0.2)) {
                         self.value = VocalBalanceGains.original
                     }

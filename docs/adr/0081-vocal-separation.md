@@ -129,7 +129,9 @@ never sticks out past the rounded ends). It runs from 0 (music only, bottom) thr
 (original mix) to 1 (vocals only, top): on each side of the centre one stem stays at full level
 while the other fades (`VocalBalanceGains`). The centre snaps within ±0.04 and is marked by a small
 semi-transparent white dot (no shadow) that hides while the slider rests on it; a double-click
-snaps the slider back to the original mix. A new song resets the balance to the centre, because the
+snaps the slider back to the original mix. Crossing the edge of the snap zone in either direction,
+or double-clicking back onto it, gives one `HapticService.sliderSnap()` tap through the Force Touch
+trackpad. A new song resets the balance to the centre, because the
 slider belongs to one song. The pill and the slider sit in one `GlassEffectContainer` with a 5 pt
 seam between them, and the slider materialises in place rather than sliding across the pill.
 
