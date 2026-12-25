@@ -403,6 +403,62 @@ struct WebPagePlaybackScriptTests {
         #expect(after.last?["isPlaying"] as? Bool == true)
     }
 
+    @Test("The observer reports playback on a page that never renders its player bar")
+    func observerReportsWithoutAPlayerBar() throws {
+        let context = try #require(JSContext())
+        self.evaluate(
+            """
+            var postedMessages = [];
+            var videoListeners = {};
+            var setTimeout = function() { return 1; };
+            var setInterval = function() { return 1; };
+            var clearInterval = function() {};
+            function URL(href, base) {
+                this.searchParams = { get: function(name) { return 'a'; } };
+            }
+            function MutationObserver(callback) { this.callback = callback; }
+            MutationObserver.prototype.observe = function() {};
+            var video = {
+                paused: false,
+                currentTime: 42,
+                duration: 210,
+                addEventListener: function(name, handler) { videoListeners[name] = handler; }
+            };
+            var document = {
+                readyState: 'complete',
+                body: {},
+                documentElement: {},
+                querySelector: function(selector) {
+                    if (selector === 'video') { return video; }
+                    return null;
+                },
+                querySelectorAll: function() { return []; },
+                getElementById: function() { return null; },
+                addEventListener: function() {}
+            };
+            var window = {
+                location: { href: 'https://music.youtube.com/watch?v=a' },
+                webkit: {
+                    messageHandlers: {
+                        singletonPlayer: {
+                            postMessage: function(message) { postedMessages.push(message); }
+                        }
+                    }
+                }
+            };
+            """,
+            in: context
+        )
+
+        self.evaluate(SingletonPlayerWebView.observerScript, in: context)
+
+        // A hidden page can play without its bar, and its position must still reach the app.
+        let state = try #require(self.messages("STATE_UPDATE", in: context).last)
+        #expect(state["isPlaying"] as? Bool == true)
+        #expect(state["progress"] as? Int == 42)
+        #expect(state["duration"] as? Int == 210)
+    }
+
     // MARK: - Harness
 
     private func messages(_ type: String, in context: JSContext) -> [[String: Any]] {

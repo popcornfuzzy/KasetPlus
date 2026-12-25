@@ -6,6 +6,27 @@ import Testing
 /// How a captured Core Audio stream maps onto an `AudioBufferList`.
 @Suite
 struct AudioTapFormatTests {
+    // MARK: - Capture Rate
+
+    @Test("Captured audio is described at the device's rate, not the one the tap claims")
+    func captureFormatUsesTheDeviceRate() {
+        var tapFormat = Self.interleavedStereo()
+        tapFormat.mSampleRate = 48000
+
+        let format = AudioTapFormatLayout.captureFormat(tapFormat: tapFormat, deviceSampleRate: 44100)
+
+        #expect(format.mSampleRate == 44100)
+        #expect(AudioTapFormatLayout(format: format) == AudioTapFormatLayout(format: tapFormat))
+    }
+
+    @Test("An unknown device rate leaves the tap's format alone", arguments: [nil, 0] as [Double?])
+    func captureFormatFallsBackToTheTap(rate: Double?) {
+        var tapFormat = Self.interleavedStereo()
+        tapFormat.mSampleRate = 48000
+
+        #expect(AudioTapFormatLayout.captureFormat(tapFormat: tapFormat, deviceSampleRate: rate).mSampleRate == 48000)
+    }
+
     // MARK: - Layout
 
     @Test("Interleaved stereo uses one buffer carrying both channels")
