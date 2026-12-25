@@ -54,4 +54,7 @@ enum DiagnosticsLogger {
 
     /// Logger for Discord Rich Presence events (the local Discord client connection).
     static let discord = Logger(subsystem: kasetLogSubsystem, category: "Discord")
+
+    /// Logger for vocal separation (model download, separation, stem playback).
+    static let vocalSeparation = Logger(subsystem: kasetLogSubsystem, category: "VocalSeparation")
 }

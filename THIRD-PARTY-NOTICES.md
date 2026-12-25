@@ -107,3 +107,85 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
+
+## HTDemucs (vocal separation)
+
+Kaset's optional vocal separation feature uses Hybrid Transformer Demucs (HTDemucs) by Simon
+Rouard, Francisco Massa and Alexandre Défossez (Meta AI).
+
+### Signal processing (Swift port)
+
+`Sources/Kaset/Services/VocalSeparation/HTDemucsDSP.swift` is a Swift port of the signal
+processing around the model in Demucs: the STFT of `HTDemucs._spec` and `_ispec`
+(`demucs/htdemucs.py`, `demucs/spec.py`) and the segment overlap and crossfade of `apply_model`
+(`demucs/apply.py`).
+
+- Project: https://github.com/facebookresearch/demucs
+- License: MIT
+
+```
+MIT License
+
+Copyright (c) Meta Platforms, Inc. and affiliates.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Core ML conversion
+
+`Sources/Kaset/Services/VocalSeparation/VocalSeparationModelStore.swift` downloads the Core ML
+conversion `TrevorJS/htdemucs-CoreML` from Hugging Face only when the reader accepts the download
+prompt. The files are not part of the source tree or the app bundle. The conversion is pinned to a
+revision and the weights are checked against their SHA-256 before use.
+
+- Model: https://huggingface.co/TrevorJS/htdemucs-CoreML
+- License: MIT, as its model card states ("This conversion is MIT as well")
+
+```
+MIT License
+
+Copyright (c) TrevorJS (author of the Core ML conversion)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Model weights
+
+The weights were trained by Meta for Demucs. Demucs's code is MIT, but the Demucs author states
+that the pretrained weights are not covered by the MIT license and are provided for scientific
+purposes only (https://github.com/facebookresearch/demucs/issues/327). The Hugging Face conversion
+labels its files MIT; that is the uploader's label and does not change the upstream position.
+Kaset does not distribute the weights: the reader downloads them from Hugging Face on demand.
+

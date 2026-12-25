@@ -12,6 +12,8 @@ enum HapticService {
         case toggle
         /// Slider boundaries (volume/seek at limits).
         case sliderBoundary
+        /// A slider snapping to a detent.
+        case sliderSnap
         /// Navigation selection in sidebar.
         case navigation
         /// Successful action completion (add to library).
@@ -28,6 +30,8 @@ enum HapticService {
                 .alignment
             case .sliderBoundary:
                 .levelChange
+            case .sliderSnap:
+                .alignment
             case .navigation:
                 .alignment
             case .success:
@@ -83,6 +87,11 @@ enum HapticService {
     /// Performs haptic feedback when a slider reaches its boundary (0% or 100%).
     static func sliderBoundary() {
         self.perform(.sliderBoundary)
+    }
+
+    /// Performs haptic feedback when a slider snaps to a detent.
+    static func sliderSnap() {
+        self.perform(.sliderSnap)
     }
 
     /// Performs haptic feedback for navigation selection.

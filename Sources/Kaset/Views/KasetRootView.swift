@@ -23,6 +23,8 @@ struct KasetServices {
     let canvasService: CanvasService
     let castService: CastService?
     let updaterService: UpdaterService?
+    /// Vocal separation for the fullscreen player's vocal balance control.
+    let vocalSeparationService: VocalSeparationService
     /// Whether the real player WebView may be mounted. See `EnvironmentValues.playerSurfaceEnabled`.
     var playerSurfaceEnabled: Bool = true
 }
@@ -57,6 +59,7 @@ struct KasetRootView: View {
         .environment(self.services.canvasService)
         .environment(self.services.castService)
         .environment(self.services.updaterService)
+        .environment(self.services.vocalSeparationService)
         .environment(\.searchFocusTrigger, self.windowState.binding(\.searchFocusTrigger))
         .environment(\.navigationSelection, self.windowState.binding(\.navigationSelection))
         .environment(\.showCommandBar, self.windowState.binding(\.showCommandBar))

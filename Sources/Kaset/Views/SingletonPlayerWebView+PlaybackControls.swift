@@ -278,6 +278,40 @@ extension SingletonPlayerWebView {
         self.play()
     }
 
+    /// The WebView's own level while vocal balance plays the mix through the audio engine.
+    ///
+    /// Tiny but not zero: WebKit pauses media it sees as silent when the app is inactive, which
+    /// stopped the song as soon as the window lost focus. At this level the page stays audible to
+    /// WebKit and the sound is inaudible.
+    static let inaudiblePlaybackVolume = 0.001
+
+    /// Makes the WebView's own sound inaudible while its clock keeps running for vocal balance, or
+    /// gives it back the app's volume.
+    func setInaudiblePlayback(_ inaudible: Bool, appVolume: Double) {
+        guard let webView else { return }
+        if inaudible {
+            // No YouTube volume call: it would round the tiny level to zero and the page would be
+            // silent to WebKit again.
+            let script = """
+                (function() {
+                    window.__kasetSilentPlayback = true;
+                    window.__kasetTargetVolume = \(Self.inaudiblePlaybackVolume);
+                    const video = document.querySelector('video');
+                    if (video) {
+                        window.__kasetIsSettingVolume = true;
+                        video.muted = false;
+                        video.volume = \(Self.inaudiblePlaybackVolume);
+                        setTimeout(() => { window.__kasetIsSettingVolume = false; }, 50);
+                    }
+                })();
+            """
+            webView.evaluateJavaScript(script, completionHandler: nil)
+        } else {
+            webView.evaluateJavaScript("window.__kasetSilentPlayback = false;", completionHandler: nil)
+            self.setVolume(appVolume)
+        }
+    }
+
     /// Set volume (0.0 - 1.0).
     func setVolume(_ volume: Double) {
         guard let webView else { return }

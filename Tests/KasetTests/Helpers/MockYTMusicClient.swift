@@ -918,6 +918,19 @@ final class MockYTMusicClient: YTMusicClientProtocol {
         return self.podcastTranscripts[videoId] ?? .unavailable
     }
 
+    /// URL `getAudioStreamURL` answers with; `nil` throws.
+    var audioStreamURL: URL?
+    private(set) var getAudioStreamURLVideoIds: [String] = []
+
+    func getAudioStreamURL(videoId: String) async throws -> URL {
+        self.getAudioStreamURLVideoIds.append(videoId)
+        if let error = shouldThrowError { throw error }
+        guard let audioStreamURL else {
+            throw YTMusicError.unknown(message: "No audio stream is available for this track.")
+        }
+        return audioStreamURL
+    }
+
     func getSong(videoId: String) async throws -> Song {
         self.getSongCalled = true
         self.getSongVideoIds.append(videoId)

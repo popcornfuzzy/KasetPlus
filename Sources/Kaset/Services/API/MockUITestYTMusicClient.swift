@@ -418,6 +418,10 @@ final class MockUITestYTMusicClient: YTMusicClientProtocol {
         )
     }
 
+    func getAudioStreamURL(videoId _: String) async throws -> URL {
+        throw YTMusicError.unknown(message: "Audio streaming is unavailable in UI test mode.")
+    }
+
     func getSong(videoId: String) async throws -> Song {
         try? await Task.sleep(for: .milliseconds(100))
         return Song(

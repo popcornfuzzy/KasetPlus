@@ -53,6 +53,7 @@ struct MainWindow: View {
     @Environment(SyncedLyricsService.self) private var syncedLyricsService
     @Environment(CanvasService.self) private var canvasService
     @Environment(CastService.self) private var castService: CastService?
+    @Environment(VocalSeparationService.self) private var vocalSeparationService
     @Environment(\.showCommandBar) private var showCommandBar
     @Environment(\.showWhatsNew) private var showWhatsNew
     /// Whether the real player WebView may be mounted. Off in the offscreen harness, which must not
@@ -558,6 +559,7 @@ struct MainWindow: View {
                     .environment(self.playerService)
                     .environment(self.syncedLyricsService)
                     .environment(self.canvasService)
+                    .environment(self.vocalSeparationService)
             ),
             playerPresented: self.playerService.showFullscreenNowPlaying
                 && !self.playerService.isCurrentTrackPodcast,
@@ -1107,9 +1109,11 @@ private struct PlayerOverlayRoot: View {
     let authService = AuthService()
     let ytMusicClient = YTMusicClient(authService: authService)
     let accountService = AccountService(ytMusicClient: ytMusicClient, authService: authService)
+    let previewPlayer = PlayerService()
     MainWindow(navigationSelection: $navSelection, client: ytMusicClient)
         .environment(authService)
-        .environment(PlayerService())
+        .environment(previewPlayer)
         .environment(WebKitManager.shared)
         .environment(accountService)
+        .environment(VocalSeparationService(playerService: previewPlayer, client: ytMusicClient))
 }

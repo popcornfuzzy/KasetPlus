@@ -107,17 +107,19 @@ struct LyricsSkeletonView: View {
         let emphasis: Double
     }
 
-    /// Fixed so the skeleton reads as a lyric sheet (short and long lines, a backing vocal under two
-    /// of them, the line being sung in the middle) and never reshuffles between renders.
-    private static let pattern: [Row] = [
-        Row(width: 0.74, backingWidth: nil, emphasis: 0.34),
-        Row(width: 0.92, backingWidth: 0.36, emphasis: 0.44),
-        Row(width: 0.58, backingWidth: nil, emphasis: 0.56),
+    /// The line being sung, in the middle of the block, and its backing vocal.
+    private static let centerRow = Row(width: 0.96, backingWidth: 0.44, emphasis: 1.0)
+
+    /// Fixed rows around the middle, nearest first: long and short lines and two backing vocals.
+    /// The block grows outward from the centre to fill a tall surface, and never reshuffles.
+    private static let nearRows: [Row] = [
         Row(width: 0.84, backingWidth: nil, emphasis: 0.72),
-        Row(width: 0.96, backingWidth: 0.44, emphasis: 1.0),
         Row(width: 0.66, backingWidth: nil, emphasis: 0.72),
+        Row(width: 0.58, backingWidth: nil, emphasis: 0.56),
         Row(width: 0.88, backingWidth: 0.32, emphasis: 0.56),
+        Row(width: 0.92, backingWidth: 0.36, emphasis: 0.44),
         Row(width: 0.54, backingWidth: nil, emphasis: 0.44),
+        Row(width: 0.74, backingWidth: nil, emphasis: 0.34),
         Row(width: 0.78, backingWidth: nil, emphasis: 0.34),
     ]
 
@@ -129,7 +131,7 @@ struct LyricsSkeletonView: View {
     private var fontSize: CGFloat { self.lineFontSize ?? self.palette.lineFontSize }
     private var rowHeight: CGFloat { self.fontSize * 1.2 + self.palette.rowVerticalPadding * 2 }
     private var rowSpacing: CGFloat { max(self.palette.rowSpacing, self.palette.stackingSpacing) }
-    private var leadBarHeight: CGFloat { max(6, self.fontSize * 0.56) }
+    private var leadBarHeight: CGFloat { max(6, self.fontSize * 0.72) }
     private var backingBarHeight: CGFloat {
         max(4, self.leadBarHeight * self.palette.backgroundFontScale + self.palette.backgroundFontInset)
     }
@@ -152,12 +154,13 @@ struct LyricsSkeletonView: View {
     private var rowsArea: some View {
         GeometryReader { proxy in
             let contentWidth = max(0, proxy.size.width - self.palette.horizontalPadding - self.palette.trailingPadding)
+            let rows = self.rows(fittingHeight: proxy.size.height)
             Group {
                 if self.reduceMotion {
-                    self.rows(contentWidth: contentWidth, progress: nil)
+                    self.rowsView(rows, contentWidth: contentWidth, progress: nil)
                 } else {
                     TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
-                        self.rows(contentWidth: contentWidth, progress: self.progress(at: timeline.date))
+                        self.rowsView(rows, contentWidth: contentWidth, progress: self.progress(at: timeline.date))
                     }
                 }
             }
@@ -166,10 +169,26 @@ struct LyricsSkeletonView: View {
         }
     }
 
-    private func rows(contentWidth: CGFloat, progress: Double?) -> some View {
+    /// Enough rows to fill the surface, always odd so one row sits in the middle and carries the
+    /// emphasis. A short preview keeps the nine-row block; a tall page fills its whole height so the
+    /// skeleton looks like the sheet that will replace it.
+    private func rows(fittingHeight: CGFloat) -> [Row] {
+        let pitch = max(self.rowHeight + self.rowSpacing, 1)
+        let fitting = max(9, Int(ceil(fittingHeight / pitch)))
+        let count = fitting.isMultiple(of: 2) ? fitting + 1 : fitting
+        let half = count / 2
+        return (-half ... half).map { offset in
+            guard offset != 0 else { return Self.centerRow }
+            let step = (abs(offset) - 1) % 4
+            let slot = step * 2 + (offset < 0 ? 0 : 1)
+            return Self.nearRows[slot]
+        }
+    }
+
+    private func rowsView(_ rows: [Row], contentWidth: CGFloat, progress: Double?) -> some View {
         VStack(alignment: .leading, spacing: self.rowSpacing) {
-            ForEach(Self.pattern.indices, id: \.self) { index in
-                self.row(Self.pattern[index], contentWidth: contentWidth, progress: progress)
+            ForEach(rows.indices, id: \.self) { index in
+                self.row(rows[index], contentWidth: contentWidth, progress: progress)
             }
         }
         .frame(width: contentWidth, alignment: .leading)

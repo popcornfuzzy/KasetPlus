@@ -8,6 +8,7 @@ struct FullscreenNowPlayingView: View {
     @Environment(PlayerService.self) private var playerService
     @Environment(SyncedLyricsService.self) private var syncedLyricsService
     @Environment(CanvasService.self) private var canvasService
+    @Environment(VocalSeparationService.self) private var vocalSeparationService
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let client: any YTMusicClientProtocol
@@ -90,6 +91,11 @@ struct FullscreenNowPlayingView: View {
     /// artwork before it started.
     @State private var presentationStartedAt: Date?
     @State private var frameGapTask: Task<Void, Never>?
+    /// Whether the right-edge pill (vocal balance and close) is shown: it hides a few seconds after
+    /// the pointer last moved, and any pointer movement brings it back.
+    @State private var areEdgeControlsVisible = true
+    @State private var edgeControlsHideTask: Task<Void, Never>?
+    @State private var pointerMonitor: Any?
 
     private var hasLyricsForCurrentTrack: Bool {
         guard let videoId = self.playerService.currentTrack?.videoId else { return false }
@@ -134,17 +140,14 @@ struct FullscreenNowPlayingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .ignoresSafeArea()
-        .overlay(alignment: .top) {
-            HStack {
-                Spacer(minLength: 0)
-                self.fullscreenCloseButton
-            }
-            // Below the window's toolbar row (52pt): the titlebar is above the player and takes the
-            // clicks in its band, so a button drawn inside the band could not be pressed.
-            .padding(.top, 58)
-            .padding(.trailing, 20)
-            .opacity(self.chromeProgress)
-            .zIndex(10_000)
+        // The pill sits at the middle of the right edge, clear of the window's toolbar row (52pt).
+        .overlay(alignment: .trailing) {
+            VocalBalanceControl(onClose: { self.closeFullscreenNowPlaying(route: .closeButton) })
+                .padding(.trailing, 18)
+                .opacity(self.chromeProgress * (self.areEdgeControlsVisible ? 1 : 0))
+                .allowsHitTesting(self.chromeProgress > 0.5 && self.areEdgeControlsVisible)
+                .animation(.easeInOut(duration: 0.25), value: self.areEdgeControlsVisible)
+                .zIndex(10_000)
         }
         // The player is its own visibility: the flag reaches its body directly, and the window it sits in
         // is a much larger view whose update can be a second late. It goes in one frame, and comes back
@@ -180,6 +183,7 @@ struct FullscreenNowPlayingView: View {
             if !self.isSeeking { self.seekValue = self.normalizedProgress }
         }
         .onChange(of: self.playerService.currentTrack?.videoId) { _, newVideoId in
+            self.vocalSeparationService.deactivate()
             guard self.playerService.showFullscreenNowPlaying else { return }
             self.startLyricsLoad(for: newVideoId)
             self.animateTrackArrival()
@@ -566,22 +570,6 @@ struct FullscreenNowPlayingView: View {
     /// The way back: it settles rather than bounces, because the cover is landing on the bar's thumbnail
     /// and a bounce would read as a miss.
     private static let exitCurve = Animation.easeInOut(duration: 0.28)
-    private var fullscreenCloseButton: some View {
-        Button { self.closeFullscreenNowPlaying(route: .closeButton) } label: {
-            Image(systemName: "arrow.down.right.and.arrow.up.left")
-                .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white.opacity(0.95))
-                .padding(10).background(.black.opacity(0.36), in: Circle())
-        }
-        .buttonStyle(.plain)
-        // Deliberately no `.keyboardShortcut(.cancelAction)` here. It reads like a free second route for
-        // `Escape`, but it registers the button with AppKit's key-equivalent machinery, and the button's
-        // action removes the view that key-equivalent registration belongs to — mutating the window's
-        // chrome and its command table from inside the dispatch of the key that just ran. `Escape`
-        // already has two routes that do not do that: `.onExitCommand` above, which is the responder
-        // chain's own cancel action, and the monitor below.
-        .accessibilityLabel(String(localized: "Exit Fullscreen Now Playing"))
-    }
-
     private var artworkCard: some View {
         ZStack {
             // The clear square the card *is*. Both artwork layers are sized to it and the card's
@@ -853,7 +841,13 @@ struct FullscreenNowPlayingView: View {
                                 onSeek: { timeMs in Task { await self.playerService.seek(to: Double(timeMs) / 1000.0) } }
                             )
                         }
-                        .background(.clear).mask(self.lyricsFadeMask)
+                        .background(.clear)
+                        // Give the karaoke glow room to fade past the sheet's edges, then place
+                        // the masked sheet back where it was: the fade mask clips to its own
+                        // bounds, so it has to cover the glow's reach as well as the sheet.
+                        .padding(.horizontal, SyncedLyricsDisplayView.glowHorizontalBleed(forLineFontSize: LyricsSheetPalette.fullscreen.lineFontSize))
+                        .mask(self.lyricsFadeMask)
+                        .padding(.horizontal, -SyncedLyricsDisplayView.glowHorizontalBleed(forLineFontSize: LyricsSheetPalette.fullscreen.lineFontSize))
                         .transition(LyricsSurfaceMotion.contentReveal(reduceMotion: self.reduceMotion))
                     case let .plain(plain):
                         ScrollView {
@@ -1004,6 +998,9 @@ struct FullscreenNowPlayingView: View {
         MainThreadStallReporter.shared.note("the fullscreen player is being presented")
         self.scheduleClaimHostWindow()
         self.installKeyMonitorIfNeeded()
+        self.installPointerMonitorIfNeeded()
+        self.areEdgeControlsVisible = true
+        self.scheduleEdgeControlsHide()
         self.presentationStartedAt = Date()
         var instant = Transaction()
         instant.disablesAnimations = true
@@ -1066,6 +1063,8 @@ struct FullscreenNowPlayingView: View {
     @MainActor
     private func endPresentation() {
         DiagnosticsLogger.ui.notice("Fullscreen now playing presentation ended")
+        // The balance belongs to the fullscreen lyrics; leaving it hands the sound back to the page.
+        self.vocalSeparationService.deactivate()
         self.presentationStartedAt = nil
         MainThreadStallReporter.shared.note("the fullscreen presentation ended")
         // How long the reader's exit actually took, end to end: the number that turns "leaving sometimes
@@ -1081,6 +1080,10 @@ struct FullscreenNowPlayingView: View {
         self.loadTask = nil
         self.beginExit()
         self.removeKeyMonitor()
+        self.removePointerMonitor()
+        self.edgeControlsHideTask?.cancel()
+        self.edgeControlsHideTask = nil
+        self.areEdgeControlsVisible = true
         // The poll is *reconciled* here, not merely stopped. It is what reports playback time
         // (`PlayerService.currentTimeMs`), so stopping it while a lyrics sheet is still on screen freezes
         // that sheet — and the sheet that remains is now usually the reader's own sidebar, whose column
@@ -1145,6 +1148,51 @@ struct FullscreenNowPlayingView: View {
             ?? NSApplication.shared.keyWindow
     }
     private func removeKeyMonitor() { guard let monitor = self.keyMonitor else { return }; NSEvent.removeMonitor(monitor); self.keyMonitor = nil }
+
+    /// Brings the right-edge pill back whenever the pointer moves or is used, so it hides again a
+    /// few still seconds later.
+    private func installPointerMonitorIfNeeded() {
+        guard self.pointerMonitor == nil else { return }
+        self.pointerMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.mouseMoved, .leftMouseDragged, .leftMouseDown, .rightMouseDown, .scrollWheel]
+        ) { event in
+            // Only pointer events for the fullscreen host window count; other windows keep their own.
+            guard FullscreenKeyRouting.owns(
+                eventWindowNumber: event.window?.windowNumber,
+                hostWindowNumber: Self.fullscreenHostWindow()?.windowNumber,
+                isSheet: event.window?.sheetParent != nil
+            ) else { return event }
+            self.pointerMoved()
+            return event
+        }
+    }
+
+    private func removePointerMonitor() {
+        guard let monitor = self.pointerMonitor else { return }
+        NSEvent.removeMonitor(monitor)
+        self.pointerMonitor = nil
+    }
+
+    private func pointerMoved() {
+        if !self.areEdgeControlsVisible {
+            self.areEdgeControlsVisible = true
+        }
+        self.scheduleEdgeControlsHide()
+    }
+
+    private func scheduleEdgeControlsHide() {
+        self.edgeControlsHideTask?.cancel()
+        self.edgeControlsHideTask = Task { @MainActor in
+            // Progress stays on screen while separation works; the idle count starts again after it.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                if self.vocalSeparationService.isWorking { continue }
+                self.areEdgeControlsVisible = false
+                return
+            }
+        }
+    }
 
     /// Canvas is shown only for the current non-podcast track when the feature
     /// is enabled, the reader has not switched it off by clicking the artwork, and the video did not

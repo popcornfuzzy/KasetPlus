@@ -69,6 +69,7 @@ final class KasetHarness {
             canvasService: CanvasService(),
             castService: nil,
             updaterService: nil,
+            vocalSeparationService: VocalSeparationService(playerService: player, client: client),
             playerSurfaceEnabled: false
         )
     }

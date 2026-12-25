@@ -56,6 +56,8 @@ Kaset+ is licensed under the [GNU General Public License v3.0](LICENSE) (or any 
 
 Third-party code included under its own license is listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), including the MIT-licensed [Kawarp](https://github.com/better-lyrics/kawarp) shader pipeline ported for the fullscreen player's animated backdrop and the MIT-licensed [Braccato](https://github.com/better-lyrics/braccato) word renderer ported for the Better Lyrics and Braccato lyrics animation styles.
 
+The optional vocal separation feature ports the signal processing of Meta's [Demucs](https://github.com/facebookresearch/demucs) (MIT) and downloads a Core ML conversion of its HTDemucs model on demand. The model weights are not part of the app or this repository; the Demucs author states they are provided for scientific purposes only. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md#model-weights) for the details.
+
 ## Disclaimer
 Kaset is an unofficial application and not affiliated with YouTube or Google Inc. in any way. "YouTube", "YouTube Music" and the "YouTube Logo" are registered trademarks of Google Inc.
 

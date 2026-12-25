@@ -875,3 +875,17 @@
 "This track hasn't been talked about yet." = "This track hasn't been talked about yet.";
 "Top" = "Top";
 "Top comment from %@" = "Top comment from %@";
+
+/* Fullscreen player: vocal balance */
+"Vocals" = "Vocals";
+"Vocal balance" = "Vocal balance";
+"Turn vocal balance off" = "Turn vocal balance off";
+"Downloading model…" = "Downloading model…";
+"Preparing audio…" = "Preparing audio…";
+"Separating vocals…" = "Separating vocals…";
+"Download Vocal Separation Model?" = "Download Vocal Separation Model?";
+"Download" = "Download";
+"Vocal separation uses the HTDemucs model (about 200 MB). The download runs once and is kept on this Mac." = "Vocal separation uses the HTDemucs model (about 200 MB). The download runs once and is kept on this Mac.";
+"Cancel vocal separation" = "Cancel vocal separation";
+"Separate the vocals and music of this song" = "Separate the vocals and music of this song";
+"Download the model to separate vocals and music" = "Download the model to separate vocals and music";

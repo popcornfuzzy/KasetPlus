@@ -1676,6 +1676,84 @@ private func makeHostRequest(
 
 /// Explores the transcript flow for a video: learns the request parameters from the
 /// watch page, calls `get_transcript`, and prints the resulting cue structure.
+/// Explores the audio streams `player` offers a video, per client, and checks that the URL a
+/// format carries can be read. Used to decide whether the app can fetch a track's audio to run
+/// vocal separation on it.
+func exploreStream(_ videoId: String) async {
+    let attempts: [(label: String, clientName: String, clientVersionValue: String)] = [
+        ("music.youtube.com / ANDROID", "ANDROID", "20.10.38"),
+        ("music.youtube.com / IOS", "IOS", "20.10.4"),
+        ("music.youtube.com / ANDROID_MUSIC", "ANDROID_MUSIC", "8.15.51"),
+        ("music.youtube.com / WEB_REMIX", "WEB_REMIX", clientVersion),
+    ]
+
+    print("🎧 Exploring audio streams for: \(videoId)")
+    print()
+
+    for attempt in attempts {
+        for authenticated in [false, true] {
+            print("📡 player → \(attempt.label)\(authenticated ? " (signed in)" : " (no cookies)")")
+            do {
+                let (data, statusCode) = try await makeHostRequest(
+                    host: "https://music.youtube.com",
+                    endpoint: "player",
+                    body: ["videoId": videoId, "contentCheckOk": true, "racyCheckOk": true],
+                    clientName: attempt.clientName,
+                    clientVersionValue: attempt.clientVersionValue,
+                    key: apiKey,
+                    authenticated: authenticated
+                )
+                guard statusCode == 200 else {
+                    print("⚠️  HTTP \(statusCode)")
+                    continue
+                }
+            let playability = data["playabilityStatus"] as? [String: Any]
+            print("   playability: \(playability?["status"] as? String ?? "?") \(playability?["reason"] as? String ?? "")")
+            guard let streaming = data["streamingData"] as? [String: Any],
+                  let formats = streaming["adaptiveFormats"] as? [[String: Any]]
+            else {
+                print("   ⚠️  No streamingData.adaptiveFormats")
+                continue
+            }
+            let audio = formats.filter { ($0["mimeType"] as? String ?? "").hasPrefix("audio/") }
+            print("   \(audio.count) audio format(s)")
+            for format in audio {
+                let itag = format["itag"] as? Int ?? -1
+                let mime = format["mimeType"] as? String ?? "?"
+                let bitrate = format["bitrate"] as? Int ?? 0
+                let hasURL = (format["url"] as? String)?.isEmpty == false
+                let hasCipher = (format["signatureCipher"] as? String)?.isEmpty == false
+                print("   • itag \(itag) \(mime) \(bitrate / 1000) kbps url=\(hasURL ? "yes" : "no") cipher=\(hasCipher ? "yes" : "no")")
+            }
+            // Probe the format the app picks (the highest-bitrate audio/mp4 with a plain URL) the
+            // way the separator fetches it: query-parameter ranges at the start and past 1 MB.
+            // Without a PO token the mobile clients' URLs stop answering past about 1 MB with 403.
+            if let preferred = audio
+                .filter({ ($0["mimeType"] as? String ?? "").hasPrefix("audio/mp4") && ($0["url"] as? String)?.isEmpty == false })
+                .max(by: { ($0["bitrate"] as? Int ?? 0) < ($1["bitrate"] as? Int ?? 0) }),
+               let urlString = preferred["url"] as? String,
+               let url = URL(string: urlString)
+            {
+                for range in ["0-1023", "1048576-1049599"] {
+                    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { continue }
+                    let existing = components.queryItems ?? []
+                    components.queryItems = existing + [URLQueryItem(name: "range", value: range)]
+                    guard let ranged = components.url else { continue }
+                    var request = URLRequest(url: ranged)
+                    request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15", forHTTPHeaderField: "User-Agent")
+                    let (first, response) = try await URLSession.shared.data(for: request)
+                    let http = response as? HTTPURLResponse
+                    print("   fetch itag \(preferred["itag"] as? Int ?? -1) (best audio/mp4) range=\(range): HTTP \(http?.statusCode ?? -1), \(first.count) bytes")
+                }
+            }
+            } catch {
+                print("❌ \(error.localizedDescription)")
+            }
+            print()
+        }
+    }
+}
+
 func exploreTranscript(_ videoId: String, verbose: Bool = false, outputFile: String? = nil) async {
     print("📝 Exploring transcript for: \(videoId)")
     print()
@@ -3586,6 +3664,14 @@ func runMain() async {
         let token = filteredArgs[1]
         let endpoint = filteredArgs.count >= 3 ? filteredArgs[2] : "browse"
         await exploreContinuation(token, endpoint: endpoint, verbose: verbose, outputFile: outputFile)
+
+    case "stream":
+        guard filteredArgs.count >= 2 else {
+            print("❌ Usage: stream <videoId>")
+            print("   Lists the audio formats `player` returns per client and checks one URL.")
+            return
+        }
+        await exploreStream(filteredArgs[1])
 
     case "transcript":
         guard filteredArgs.count >= 2 else {

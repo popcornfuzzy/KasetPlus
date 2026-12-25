@@ -1017,7 +1017,11 @@ struct NowPlayingSidebarView: View {
                 // animating; only the card's layout moves with the caption.
                 .animation(nil, value: self.syncedLyricsService.currentLyrics)
             }
+            // Widen the masked bounds by the glow's reach, then put the card back in place, so a
+            // line-edge word's glow is not cut at the preview's edges.
+            .padding(.horizontal, SyncedLyricsDisplayView.glowHorizontalBleed(forLineFontSize: LyricsSheetPalette.sidebarPreview.lineFontSize))
             .mask(NowPlayingSidebarLayout.lyricsPreviewFadeMask)
+            .padding(.horizontal, -SyncedLyricsDisplayView.glowHorizontalBleed(forLineFontSize: LyricsSheetPalette.sidebarPreview.lineFontSize))
             .transition(LyricsSurfaceMotion.contentReveal(reduceMotion: self.reduceMotion))
         case .plain:
             LyricsStateView(

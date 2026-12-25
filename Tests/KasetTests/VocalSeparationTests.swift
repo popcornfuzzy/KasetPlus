@@ -1,0 +1,461 @@
+import AVFoundation
+import Foundation
+import Testing
+@testable import Kaset
+
+@Suite("Vocal separation")
+struct VocalSeparationTests {
+    // MARK: - Balance
+
+    @Test("Balance keeps one stem at full level on each side of the original mix")
+    func balanceGains() {
+        let musicOnly = VocalBalanceGains.gains(for: 0)
+        #expect(musicOnly.vocals == 0)
+        #expect(musicOnly.music == 1)
+
+        let original = VocalBalanceGains.gains(for: 0.5)
+        #expect(original.vocals == 1)
+        #expect(original.music == 1)
+
+        let vocalsOnly = VocalBalanceGains.gains(for: 1)
+        #expect(vocalsOnly.vocals == 1)
+        #expect(vocalsOnly.music == 0)
+
+        let quarter = VocalBalanceGains.gains(for: 0.25)
+        #expect(abs(quarter.vocals - 0.5) < 0.001)
+        #expect(quarter.music == 1)
+
+        let threeQuarters = VocalBalanceGains.gains(for: 0.75)
+        #expect(threeQuarters.vocals == 1)
+        #expect(abs(threeQuarters.music - 0.5) < 0.001)
+
+        #expect(VocalBalanceGains.gains(for: -1).vocals == 0)
+        #expect(VocalBalanceGains.gains(for: 2).music == 0)
+    }
+
+    @Test("Playback clock extrapolates between reports and holds while paused")
+    func playbackClockSmoothsReports() {
+        let start = ContinuousClock.now
+        var clock = VocalPlaybackClock()
+
+        #expect(clock.update(timeMs: 1000, isPlaying: true, at: start) == 1.0)
+        #expect(abs(clock.position(at: start + .milliseconds(100)) - 1.1) < 0.001)
+        #expect(abs(clock.position(at: start + .milliseconds(250)) - 1.25) < 0.001)
+        // A new report anchors at the moment it arrives.
+        let second = start + .milliseconds(300)
+        #expect(abs(clock.update(timeMs: 1300, isPlaying: true, at: second) - 1.3) < 0.001)
+
+        // Paused, the clock holds the reported position.
+        #expect(clock.update(timeMs: 2000, isPlaying: false, at: second) == 2.0)
+        #expect(clock.position(at: second + .seconds(3)) == 2.0)
+        // A seek while paused moves at once.
+        #expect(clock.update(timeMs: 5000, isPlaying: false, at: second + .seconds(3)) == 5.0)
+        #expect(clock.position(at: second + .seconds(4)) == 5.0)
+        // Resuming continues from the reported position, not from the pause time.
+        let resumed = second + .seconds(10)
+        #expect(clock.update(timeMs: 5000, isPlaying: true, at: resumed) == 5.0)
+        #expect(abs(clock.position(at: resumed + .milliseconds(500)) - 5.5) < 0.001)
+        // A stopped poll (WebKit timers pause while the window is not in front) does not stop the
+        // clock: the song runs in real time, so the clock keeps going.
+        #expect(abs(clock.position(at: resumed + .seconds(60)) - 65.0) < 0.001)
+
+        // A new report after a gap moves the clock to where the player really is.
+        #expect(abs(clock.update(timeMs: 1000, isPlaying: true, at: resumed + .seconds(60)) - 1.0) < 0.001)
+    }
+
+    @Test("Stem stream renders appended ranges with the balance gains and holds while paused")
+    func stemStreamRender() {
+        let stream = VocalStemStream(totalSamples: 6)
+        stream.append(
+            range: 0 ..< 3,
+            vocals: [[1, 2, 3], [4, 5, 6]],
+            instrumental: [[10, 20, 30], [40, 50, 60]]
+        )
+        #expect(stream.availableSamples == 3)
+
+        stream.setGains(vocals: 1, music: 1)
+        stream.setPosition(sample: 0)
+        stream.setPlaying(true)
+        var left = [Float](repeating: -1, count: 5)
+        var right = [Float](repeating: -1, count: 5)
+        left.withUnsafeMutableBufferPointer { l in
+            right.withUnsafeMutableBufferPointer { r in
+                stream.render(left: l.baseAddress!, right: r.baseAddress!, frames: 5)
+            }
+        }
+        #expect(left == [11, 22, 33, 0, 0])
+        #expect(right == [44, 55, 66, 0, 0])
+        #expect(stream.currentSample == 3)
+
+        stream.setPlaying(false)
+        left.withUnsafeMutableBufferPointer { l in
+            right.withUnsafeMutableBufferPointer { r in
+                stream.render(left: l.baseAddress!, right: r.baseAddress!, frames: 5)
+            }
+        }
+        #expect(left == [0, 0, 0, 0, 0])
+        #expect(stream.currentSample == 3)
+
+        // More of the track arrives; rendering continues where it stopped with the new gains.
+        stream.append(range: 3 ..< 6, vocals: [[7, 8, 9], [8, 9, 10]], instrumental: [[70, 80, 90], [80, 90, 100]])
+        #expect(stream.availableSamples == 6)
+        stream.setGains(vocals: 0, music: 1)
+        stream.setPosition(sample: 4)
+        stream.setPlaying(true)
+        var tailLeft = [Float](repeating: 0, count: 1)
+        var tailRight = [Float](repeating: 0, count: 1)
+        tailLeft.withUnsafeMutableBufferPointer { l in
+            tailRight.withUnsafeMutableBufferPointer { r in
+                stream.render(left: l.baseAddress!, right: r.baseAddress!, frames: 1)
+            }
+        }
+        #expect(tailLeft == [80])
+        #expect(tailRight == [90])
+        #expect(stream.currentSample == 5)
+    }
+
+    @Test("Source node render block runs off the main actor")
+    func renderBlockOffMainThread() async throws {
+        final class Box: @unchecked Sendable {
+            let block: AVAudioSourceNodeRenderBlock
+            let buffer: AVAudioPCMBuffer
+
+            init(block: @escaping AVAudioSourceNodeRenderBlock, buffer: AVAudioPCMBuffer) {
+                self.block = block
+                self.buffer = buffer
+            }
+        }
+        let stream = VocalStemStream(totalSamples: 4)
+        stream.append(
+            range: 0 ..< 4,
+            vocals: [[1, 2, 3, 4], [1, 2, 3, 4]],
+            instrumental: [[10, 20, 30, 40], [10, 20, 30, 40]]
+        )
+        stream.setPosition(sample: 0)
+        stream.setPlaying(true)
+        let block = VocalSeparationPlayback.makeRenderBlock(for: stream)
+        let format = try #require(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: Double(HTDemucsDSP.sampleRate),
+            channels: 2,
+            interleaved: false
+        ))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4))
+        buffer.frameLength = 4
+        let box = Box(block: block, buffer: buffer)
+        // Core Audio calls the block on its own real-time thread, never the main actor.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var isSilence = ObjCBool(false)
+                var timestamp = AudioTimeStamp()
+                let status = box.block(&isSilence, &timestamp, 4, box.buffer.mutableAudioBufferList)
+                #expect(status == noErr)
+                continuation.resume()
+            }
+        }
+        let channels = try #require(buffer.floatChannelData)
+        #expect(channels[0][0] == 11)
+        #expect(channels[1][3] == 44)
+        #expect(stream.currentSample == 4)
+    }
+
+    @Test("Stem stream built from cached stems is available from the start")
+    func stemStreamPreloaded() {
+        let stream = VocalStemStream(stems: [[1, 2], [3, 4]], instrumental: [[10, 20], [30, 40]])
+        #expect(stream.totalSamples == 2)
+        #expect(stream.availableSamples == 2)
+        stream.setPosition(sample: 0)
+        stream.setPlaying(true)
+        var left = [Float](repeating: 0, count: 2)
+        var right = [Float](repeating: 0, count: 2)
+        left.withUnsafeMutableBufferPointer { l in
+            right.withUnsafeMutableBufferPointer { r in
+                stream.render(left: l.baseAddress!, right: r.baseAddress!, frames: 2)
+            }
+        }
+        #expect(left == [11, 22])
+        #expect(right == [33, 44])
+        #expect(stream.currentSample == 2)
+    }
+
+    // MARK: - Model store
+
+    @Test("Model files are pinned to one revision and the weights to a checksum")
+    func modelFileSpec() throws {
+        let files = VocalSeparationModelStore.files
+        #expect(files.count == 3)
+        for file in files {
+            let remote = try #require(VocalSeparationModelStore.remoteURL(for: file))
+            #expect(remote.absoluteString.contains(VocalSeparationModelStore.revision))
+            #expect(remote.absoluteString.hasSuffix("/\(VocalSeparationModelStore.packageDirectoryName)/\(file.path)"))
+        }
+        #expect(files.contains { $0.sha256 != nil })
+        #expect(VocalSeparationModelStore.totalBytes > 195 * 1_048_576)
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kaset-vocal-model-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = VocalSeparationModelStore(directory: directory)
+        #expect(!store.isInstalled())
+    }
+
+    @Test("Model store keeps one folder per model version and deletes older ones")
+    func outdatedModelsAreRemoved() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kaset-vocal-models-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileManager = FileManager.default
+        let store = VocalSeparationModelStore(directory: directory)
+
+        // The model lives in a folder named after its spec, so a changed model is never mistaken for
+        // an installed one.
+        #expect(store.packageURL.path.contains(VocalSeparationModelStore.versionName))
+        #expect(VocalSeparationModelStore.versionName.hasPrefix(VocalSeparationModelStore.revision))
+
+        #expect(!store.isInstalled())
+        for file in VocalSeparationModelStore.files {
+            let url = store.packageURL.appendingPathComponent(file.path)
+            try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: url)
+        }
+        #expect(store.isInstalled())
+
+        // Another model version's folder is deleted; the current model stays.
+        let oldModel = directory.appendingPathComponent("old-revision/model.bin")
+        try fileManager.createDirectory(at: oldModel.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: oldModel)
+        store.removeOutdated()
+        #expect(!fileManager.fileExists(atPath: oldModel.deletingLastPathComponent().path))
+        #expect(store.isInstalled())
+
+        // An unversioned install whose weights do not match the pinned checksum is stale and goes
+        // too, so the new model downloads again.
+        try fileManager.removeItem(at: store.versionDirectory)
+        let legacyPackage = directory.appendingPathComponent(VocalSeparationModelStore.packageDirectoryName)
+        let legacyWeights = legacyPackage
+            .appendingPathComponent("Data/com.apple.CoreML/weights/weight.bin")
+        try fileManager.createDirectory(at: legacyWeights.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not the pinned weights".utf8).write(to: legacyWeights)
+        store.removeOutdated()
+        #expect(!fileManager.fileExists(atPath: legacyPackage.path))
+        #expect(!store.isInstalled())
+    }
+
+    // MARK: - Audio source
+
+    @Test("Player response parser picks the highest-bitrate plain audio/mp4 format")
+    func audioFormatParser() {
+        let response: [String: Any] = [
+            "streamingData": [
+                "adaptiveFormats": [
+                    ["itag": 251, "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 136_000, "url": "https://example.test/251"],
+                    ["itag": 139, "mimeType": "audio/mp4; codecs=\"mp4a.40.5\"", "bitrate": 50_000, "url": "https://example.test/139"],
+                    ["itag": 140, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 130_000, "url": "https://example.test/140"],
+                    ["itag": 250, "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 65_000, "url": "https://example.test/250"],
+                    ["itag": 137, "mimeType": "video/mp4; codecs=\"avc1\"", "bitrate": 2_000_000, "url": "https://example.test/137"],
+                    ["itag": 141, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 999_999, "signatureCipher": "s=mock"],
+                ],
+            ],
+        ]
+        let format = VocalSeparationAudioSource.bestAudioFormat(in: response)
+        #expect(format?.itag == 140)
+        #expect(format?.url.absoluteString == "https://example.test/140")
+        #expect(VocalSeparationAudioSource.bestAudioFormat(in: [:]) == nil)
+        #expect(VocalSeparationAudioSource.bestAudioFormat(in: ["streamingData": ["adaptiveFormats": []]]) == nil)
+    }
+
+    // MARK: - Segmentation
+
+    @Test("Segments overlap by a quarter and cover the track")
+    func segmentOffsets() {
+        let segment = HTDemucsDSP.segmentSamples
+        let stride = segment * 3 / 4
+        #expect(HTDemucsDSP.segmentOffsets(totalSamples: segment * 2) == [0, stride, stride * 2])
+        #expect(HTDemucsDSP.segmentOffsets(totalSamples: 0).isEmpty)
+        #expect(HTDemucsDSP.segmentOffsets(totalSamples: 100) == [0])
+    }
+
+    @Test("Segment padding centres a short segment on its audio")
+    func segmentPadding() {
+        let short = (0 ..< 1000).map { Float($0) }
+        let segment = HTDemucsDSP.segment(of: [short, short], at: 0)
+        #expect(segment[0].count == HTDemucsDSP.segmentSamples)
+        let start = (HTDemucsDSP.segmentSamples - 1000) / 2
+        #expect(segment[0][start] == 0)
+        #expect(segment[0][start + 1] == 1)
+        #expect(segment[0][start + 999] == 999)
+        #expect(segment[0][start - 1] == 0)
+        #expect(segment[0][start + 1000] == 0)
+    }
+
+    @Test("Segment weights are a triangle that peaks at the centre")
+    func segmentWeights() {
+        let weights = HTDemucsDSP.segmentWeights
+        let half = HTDemucsDSP.segmentSamples / 2
+        #expect(weights.count == HTDemucsDSP.segmentSamples)
+        #expect(weights[half - 1] == 1)
+        #expect(weights[half] == 1)
+        #expect(weights[0] > 0)
+        #expect(weights[0] < 0.001)
+        #expect(weights[HTDemucsDSP.segmentSamples - 1] > 0)
+    }
+
+    // MARK: - STFT
+
+    @Test("Spectrogram and inverse spectrogram reproduce a segment")
+    func stftRoundTrip() {
+        let segment = HTDemucsDSP.segmentSamples
+        var signal = [Float](repeating: 0, count: segment)
+        for i in 0 ..< segment {
+            let t = Double(i) / Double(HTDemucsDSP.sampleRate)
+            signal[i] = Float(0.4 * sin(2 * .pi * 440 * t) + 0.2 * sin(2 * .pi * 1760 * t))
+        }
+        let (real, imaginary) = HTDemucsDSP.spectrogram(signal)
+        #expect(real.count == HTDemucsDSP.bins * HTDemucsDSP.frames)
+        #expect(imaginary.count == real.count)
+
+        let reconstructed = HTDemucsDSP.inverseSpectrogram(real: real[...], imaginary: imaginary[...])
+        #expect(reconstructed.count == segment)
+
+        // The outermost samples sit under the padded edges of the STFT; the body must come back.
+        var maxError: Float = 0
+        for i in 8192 ..< (segment - 8192) {
+            maxError = max(maxError, abs(reconstructed[i] - signal[i]))
+        }
+        #expect(maxError < 1e-3)
+    }
+
+    @Test("Spectrogram puts a tone in the bin of its frequency")
+    func spectrogramBin() {
+        let segment = HTDemucsDSP.segmentSamples
+        let frequency = 4410.0
+        let signal = (0 ..< segment).map { i in
+            Float(sin(2 * .pi * frequency * Double(i) / Double(HTDemucsDSP.sampleRate)))
+        }
+        let (real, imaginary) = HTDemucsDSP.spectrogram(signal)
+        let frames = HTDemucsDSP.frames
+        // Middle frame, away from the padded edges.
+        let frame = frames / 2
+        let expectedBin = Int(((frequency / Double(HTDemucsDSP.sampleRate)) * Double(HTDemucsDSP.nFFT)).rounded())
+        var loudest = 0
+        var loudestPower: Float = 0
+        for bin in 1 ..< HTDemucsDSP.bins {
+            let index = bin * frames + frame
+            let power = real[index] * real[index] + imaginary[index] * imaginary[index]
+            if power > loudestPower {
+                loudestPower = power
+                loudest = bin
+            }
+        }
+        #expect(loudest == expectedBin)
+    }
+
+    // MARK: - Stem cache
+
+    @Test("Stem cache writes lossless CAF stems and finds them again")
+    func stemCacheRoundTrip() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kaset-vocal-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = VocalSeparationStemCache(directory: directory)
+
+        let frames = 44_100
+        let vocals = (0 ..< 2).map { _ in
+            (0 ..< frames).map { Float(sin(2 * .pi * 440 * Double($0) / 44_100)) * 0.25 }
+        }
+        let instrumental = (0 ..< 2).map { _ in
+            (0 ..< frames).map { Float(sin(2 * .pi * 880 * Double($0) / 44_100)) * 0.2 }
+        }
+
+        let videoId = "../Song ID"
+        #expect(cache.stems(for: videoId) == nil)
+        let saved = try cache.save(vocals: vocals, instrumental: instrumental, videoId: videoId)
+        let found = try #require(cache.stems(for: videoId))
+        #expect(found.vocalsURL.path == saved.vocalsURL.path)
+        #expect(found.instrumentalURL.path == saved.instrumentalURL.path)
+
+        let vocalsFile = try AVAudioFile(
+            forReading: found.vocalsURL,
+            commonFormat: .pcmFormatFloat32,
+            interleaved: false
+        )
+        let instrumentalFile = try AVAudioFile(
+            forReading: found.instrumentalURL,
+            commonFormat: .pcmFormatFloat32,
+            interleaved: false
+        )
+        #expect(vocalsFile.length == AVAudioFramePosition(frames))
+        #expect(instrumentalFile.length == AVAudioFramePosition(frames))
+        #expect(vocalsFile.processingFormat.sampleRate == 44_100)
+        #expect(vocalsFile.processingFormat.channelCount == 2)
+
+        let buffer = try #require(AVAudioPCMBuffer(
+            pcmFormat: vocalsFile.processingFormat,
+            frameCapacity: AVAudioFrameCount(frames)
+        ))
+        try vocalsFile.read(into: buffer)
+        let left = try #require(buffer.floatChannelData?[0])
+        var maxError: Float = 0
+        for i in 0 ..< frames {
+            maxError = max(maxError, abs(left[i] - vocals[0][i]))
+        }
+        #expect(maxError < 1e-3)
+
+        let readVocals = try VocalSeparationStemCache.readStereo(from: found.vocalsURL)
+        let readInstrumental = try VocalSeparationStemCache.readStereo(from: found.instrumentalURL)
+        #expect(readVocals[0].count == frames)
+        #expect(readInstrumental[1].count == frames)
+        var readError: Float = 0
+        for i in 0 ..< frames {
+            readError = max(readError, abs(readVocals[0][i] - vocals[0][i]))
+            readError = max(readError, abs(readInstrumental[1][i] - instrumental[1][i]))
+        }
+        #expect(readError < 1e-3)
+    }
+
+    // MARK: - Audio decoder
+
+    @Test("Decoder converts an m4a stream to 44.1 kHz stereo")
+    func audioDecoderResamples() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kaset-vocal-decode-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let sourceURL = directory.appendingPathComponent("source.m4a")
+        try Self.writeTestM4A(to: sourceURL)
+
+        let channels = try await VocalSeparationAudioDecoder.decodeStereo(from: sourceURL)
+        #expect(channels.count == 2)
+        let decodedFrames = channels[0].count
+        #expect(abs(decodedFrames - 44_100) <= 2048)
+        #expect(channels[1].count == decodedFrames)
+        let peak = channels[0].map(abs).max() ?? 0
+        #expect(peak > 0.1)
+    }
+
+    /// Writes a 1 s stereo tone as 48 kHz AAC. Scoped so the file is finalized before it is read.
+    private static func writeTestM4A(to url: URL) throws {
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 48_000.0,
+            AVNumberOfChannelsKey: 2,
+        ]
+        let file = try AVAudioFile(forWriting: url, settings: settings)
+        let format = file.processingFormat
+        let frames = 48_000
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else {
+            throw VocalSeparationError.audioFailed("Could not allocate a test buffer.")
+        }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        guard let left = buffer.floatChannelData?[0], let right = buffer.floatChannelData?[1] else {
+            throw VocalSeparationError.audioFailed("Could not write the test buffer.")
+        }
+        for i in 0 ..< frames {
+            let value = Float(sin(2 * .pi * 440 * Double(i) / 48_000)) * 0.3
+            left[i] = value
+            right[i] = value
+        }
+        try file.write(from: buffer)
+    }
+}
