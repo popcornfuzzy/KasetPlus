@@ -91,6 +91,12 @@ final class YTMusicClient: YTMusicClientProtocol {
     private static let mobileClientName = "ANDROID"
     private static let mobileClientVersion = "20.10.38"
 
+    /// The visionOS client identity. Its audio URLs carry plain `url` formats and serve the whole
+    /// file, while the mobile clients' URLs stop after about 1 MB without a PO token.
+    private static let visionOSClientName = "VISIONOS"
+    private static let visionOSClientVersion = "1.02"
+    private static let visionOSUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+
     /// Browser user agent shared by every request this client makes.
     /// `nonisolated` so the nonisolated caption download can reuse it.
     nonisolated private static let browserUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
@@ -1191,6 +1197,94 @@ final class YTMusicClient: YTMusicClientProtocol {
     /// Language code to prefer when picking a caption track.
     private static func currentLanguageCode() -> String? {
         Locale.current.language.languageCode?.identifier
+    }
+
+    // MARK: - Audio Stream
+
+    /// Fetches the directly playable audio-only stream URL of a track, for vocal separation.
+    ///
+    /// The mobile client identity answers with plain `url` audio/mp4 formats; the web client's
+    /// formats carry a `signatureCipher` that would need JavaScript to resolve, so this request is
+    /// made without account cookies and every request is unauthenticated.
+    func getAudioStreamURL(videoId: String) async throws -> URL {
+        let body: [String: Any] = [
+            "videoId": videoId,
+            "contentCheckOk": true,
+            "racyCheckOk": true,
+        ]
+        let playerResponse = try await self.requestWithMobileClient("player", body: body)
+        // The visionOS client needs the visitor data from a first response, and its URL serves the
+        // whole file. The mobile client's own URL is the fallback.
+        let visitorData = (playerResponse["responseContext"] as? [String: Any])?["visitorData"] as? String
+        if let visitorData,
+           let visionResponse = try? await self.requestWithVisionOSClient(
+               "player",
+               body: body,
+               visitorData: visitorData
+           ),
+           let format = await JSONPayload(value: visionResponse).parseOffMain({ VocalSeparationAudioSource.bestAudioFormat(in: $0) })
+        {
+            self.logger.info("Audio stream for \(videoId, privacy: .public): itag \(format.itag) (visionOS)")
+            return format.url
+        }
+        let payload = JSONPayload(value: playerResponse)
+        guard let format = await payload.parseOffMain({ VocalSeparationAudioSource.bestAudioFormat(in: $0) }) else {
+            throw YTMusicError.unknown(message: "No audio stream is available for this track.")
+        }
+        self.logger.info("Audio stream for \(videoId, privacy: .public): itag \(format.itag)")
+        return format.url
+    }
+
+    /// Performs a `youtubei` request with the visionOS client identity and no account cookies.
+    private func requestWithVisionOSClient(
+        _ endpoint: String,
+        body: [String: Any],
+        visitorData: String
+    ) async throws -> [String: Any] {
+        var fullBody = body
+        fullBody["context"] = [
+            "client": [
+                "clientName": Self.visionOSClientName,
+                "clientVersion": Self.visionOSClientVersion,
+                "deviceMake": "Apple",
+                "deviceModel": "RealityDevice17,1",
+                "osName": "visionOS",
+                "osVersion": "26.5.23O471",
+                "hl": "en",
+                "gl": "US",
+                "visitorData": visitorData,
+            ],
+            "user": ["lockedSafetyMode": false],
+        ]
+
+        let urlString = "\(Self.baseURL)/\(endpoint)?key=\(Self.apiKey)&prettyPrint=false"
+        guard let url = URL(string: urlString) else {
+            throw YTMusicError.unknown(message: "Invalid URL: \(urlString)")
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(Self.visionOSUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://music.youtube.com", forHTTPHeaderField: "Origin")
+        request.setValue("https://music.youtube.com/", forHTTPHeaderField: "Referer")
+        request.setValue("101", forHTTPHeaderField: "X-YouTube-Client-Name")
+        request.setValue(Self.visionOSClientVersion, forHTTPHeaderField: "X-YouTube-Client-Version")
+        request.setValue(visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")
+        request.httpBody = try JSONSerialization.data(withJSONObject: fullBody)
+
+        switch try await Self.performNetworkRequest(request: request, session: self.session) {
+        case let .success(payload):
+            return payload.value
+        case .parseError:
+            throw YTMusicError.parseError(message: "Response is not a JSON object")
+        case let .authError(statusCode):
+            throw YTMusicError.apiError(message: "HTTP \(statusCode)", code: statusCode)
+        case let .httpError(statusCode, reason):
+            throw YTMusicError.apiError(message: Self.apiErrorMessage(statusCode: statusCode, reason: reason), code: statusCode)
+        case let .networkError(error):
+            throw YTMusicError.networkError(underlying: error)
+        }
     }
 
     /// Performs a `youtubei` request with the mobile client identity.

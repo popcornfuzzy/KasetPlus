@@ -241,6 +241,9 @@ protocol YTMusicClientProtocol: Sendable {
     ///   - preferredLanguageCode: Language to prefer; defaults to the app's current language.
     func getPodcastTranscript(videoId: String, preferredLanguageCode: String?) async throws -> PodcastTranscript
 
+    /// Fetches the directly playable audio-only stream URL of a track, for vocal separation.
+    func getAudioStreamURL(videoId: String) async throws -> URL
+
     /// Fetches song metadata by video ID.
     func getSong(videoId: String) async throws -> Song
 

@@ -255,6 +255,19 @@ struct SyncedLyricsDisplayView: View {
         self.statedWindowVisible ?? self.trackedWindowVisible
     }
 
+    /// Horizontal room the karaoke glow needs outside a line's text box. The layer renderer blurs
+    /// each word into a bitmap padded by `ceil(fontSize * 0.8 + 4)` points, so the scroll view is
+    /// widened by that much on both sides while the text keeps its original column and wrap width.
+    /// Without this, the scroll view (and any sheet mask) cut the glow at the sheet's edges, which
+    /// shows up as a straight vertical cut on the first and last word of a line.
+    static func glowHorizontalBleed(forLineFontSize fontSize: CGFloat) -> CGFloat {
+        ceil(fontSize * 0.8 + 4)
+    }
+
+    private var glowHorizontalBleed: CGFloat {
+        Self.glowHorizontalBleed(forLineFontSize: self.lineFontSize ?? self.palette.lineFontSize)
+    }
+
     /// Whether nothing on this sheet is visible to the reader: the fullscreen player covers it, or
     /// its window is hidden, minimized or occluded. Such a sheet draws no frames and keeps its clock
     /// from the playback samples instead.
@@ -373,7 +386,7 @@ struct SyncedLyricsDisplayView: View {
 
                     Spacer().frame(height: self.palette.bottomSpacer)
                 }
-                .padding(.horizontal, self.palette.horizontalPadding)
+                .padding(.horizontal, self.palette.horizontalPadding + self.glowHorizontalBleed)
                 // A margin on the trailing edge only, because that is the edge a duet's other singer
                 // is drawn against: the sheet runs to the surface's right edge, so a right-aligned
                 // line would otherwise end exactly on it.
@@ -383,6 +396,10 @@ struct SyncedLyricsDisplayView: View {
             }
             .scrollIndicators(.hidden)
             .scrollDisabled(!self.allowsScrolling)
+            // Widen the scroll view past the sheet by the glow's reach on both sides while the
+            // content padding above keeps the text where it was. The scroll view clips to its own
+            // bounds, so without this the glow of a line-edge word ends in a hard vertical cut.
+            .padding(.horizontal, -self.glowHorizontalBleed)
             // Attach scrolling state to the actual ScrollView rather than relying
             // on a competing gesture recognizer over its content.
             .onScrollPhaseChange { _, phase in

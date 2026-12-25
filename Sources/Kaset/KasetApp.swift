@@ -79,6 +79,7 @@ struct KasetApp: App {
     let commentsService: CommentsService
     let canvasService = CanvasService()
     let castService = CastService()
+    let vocalSeparationService: VocalSeparationService
 
     /// The window's own UI state — the navigation selection and the one-shot triggers the menus set —
     /// as an `@Observable` object, for the same reason the services above are not `@State`: the root view
@@ -103,6 +104,7 @@ struct KasetApp: App {
         // Wire up dependencies
         player.setYTMusicClient(client)
         SongLikeStatusManager.shared.setClient(client)
+        let vocalSeparation = VocalSeparationService(playerService: player, client: client)
 
         // Set shared instance for AppleScript access
         PlayerService.shared = player
@@ -149,6 +151,7 @@ struct KasetApp: App {
         self.discordPresenceService = discordPresence
         self.discordPresenceCoordinator = discordPresenceCoordinator
         self.podcastTranscriptService = PodcastTranscriptService(client: client)
+        self.vocalSeparationService = vocalSeparation
         #if DEBUG
         // Comments are read from the web host, which a UI-test run must never reach.
         self.commentsService = UITestConfig.isUITestMode
@@ -194,7 +197,8 @@ struct KasetApp: App {
             commentsService: self.commentsService,
             canvasService: self.canvasService,
             castService: self.castService,
-            updaterService: self.updaterService
+            updaterService: self.updaterService,
+            vocalSeparationService: self.vocalSeparationService
         )
     }
 

@@ -8,6 +8,7 @@ struct FullscreenNowPlayingView: View {
     @Environment(PlayerService.self) private var playerService
     @Environment(SyncedLyricsService.self) private var syncedLyricsService
     @Environment(CanvasService.self) private var canvasService
+    @Environment(VocalSeparationService.self) private var vocalSeparationService
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let client: any YTMusicClientProtocol
@@ -180,6 +181,7 @@ struct FullscreenNowPlayingView: View {
             if !self.isSeeking { self.seekValue = self.normalizedProgress }
         }
         .onChange(of: self.playerService.currentTrack?.videoId) { _, newVideoId in
+            self.vocalSeparationService.deactivate()
             guard self.playerService.showFullscreenNowPlaying else { return }
             self.startLyricsLoad(for: newVideoId)
             self.animateTrackArrival()
@@ -813,6 +815,11 @@ struct FullscreenNowPlayingView: View {
 
     private var lyricsPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
+            // Vocal balance sits at the top of the sheet, out of the scrolling lyrics.
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                VocalBalanceControl()
+            }
             Group {
                 // Scoped so a lyrics swap in the same update is not animated
                 // along with the caption.
@@ -853,7 +860,13 @@ struct FullscreenNowPlayingView: View {
                                 onSeek: { timeMs in Task { await self.playerService.seek(to: Double(timeMs) / 1000.0) } }
                             )
                         }
-                        .background(.clear).mask(self.lyricsFadeMask)
+                        .background(.clear)
+                        // Give the karaoke glow room to fade past the sheet's edges, then place
+                        // the masked sheet back where it was: the fade mask clips to its own
+                        // bounds, so it has to cover the glow's reach as well as the sheet.
+                        .padding(.horizontal, SyncedLyricsDisplayView.glowHorizontalBleed(forLineFontSize: LyricsSheetPalette.fullscreen.lineFontSize))
+                        .mask(self.lyricsFadeMask)
+                        .padding(.horizontal, -SyncedLyricsDisplayView.glowHorizontalBleed(forLineFontSize: LyricsSheetPalette.fullscreen.lineFontSize))
                         .transition(LyricsSurfaceMotion.contentReveal(reduceMotion: self.reduceMotion))
                     case let .plain(plain):
                         ScrollView {
@@ -1066,6 +1079,8 @@ struct FullscreenNowPlayingView: View {
     @MainActor
     private func endPresentation() {
         DiagnosticsLogger.ui.notice("Fullscreen now playing presentation ended")
+        // The balance belongs to the fullscreen lyrics; leaving it hands the sound back to the page.
+        self.vocalSeparationService.deactivate()
         self.presentationStartedAt = nil
         MainThreadStallReporter.shared.note("the fullscreen presentation ended")
         // How long the reader's exit actually took, end to end: the number that turns "leaving sometimes
