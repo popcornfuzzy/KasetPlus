@@ -93,6 +93,8 @@ struct LyricsClockReaderTests {
             defer: false
         )
         window.contentView = hosting
+        // Keep the test window off the reader's screen.
+        window.alphaValue = 0
         window.orderBack(nil)
         return (window, hosting)
     }

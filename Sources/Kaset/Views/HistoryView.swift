@@ -152,6 +152,17 @@ struct HistoryView: View {
     // MARK: - Song Row
 
     private func songRow(_ song: Song, allSongs: [Song], index: Int) -> some View {
+        ShareAnchorHost { anchor in
+            self.songRowButton(song, allSongs: allSongs, index: index, shareAnchor: anchor)
+        }
+    }
+
+    private func songRowButton(
+        _ song: Song,
+        allSongs: [Song],
+        index: Int,
+        shareAnchor: ShareAnchor?
+    ) -> some View {
         Button {
             Task {
                 await self.playerService.playQueue(allSongs, startingAt: index)
@@ -212,7 +223,7 @@ struct HistoryView: View {
 
             Divider()
 
-            ShareContextMenu.menuItem(for: song)
+            ShareContextMenu.menuItem(for: song, anchor: shareAnchor)
 
             Divider()
 

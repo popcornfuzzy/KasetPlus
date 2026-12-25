@@ -55,6 +55,8 @@ enum LyricsProbe {
         let isPlaying: Bool
         let isCovered: Bool
         let statedWindowVisible: Bool
+        let style: LyricsAnimationStyle?
+        let forcesSwiftUIRenderer: Bool
 
         var body: some View {
             SyncedLyricsDisplayView(
@@ -64,6 +66,8 @@ enum LyricsProbe {
                 isCovered: self.isCovered,
                 statedWindowVisible: self.statedWindowVisible,
                 allowsScrolling: false,
+                animationStyle: self.style,
+                forcesSwiftUIRenderer: self.forcesSwiftUIRenderer,
                 palette: .fullscreen,
                 onSeek: { _ in }
             )
@@ -98,7 +102,12 @@ enum LyricsProbe {
         )
     }
 
-    private static func host(isCovered: Bool, statedWindowVisible: Bool = true) -> (NSWindow, Driver) {
+    private static func host(
+        isCovered: Bool,
+        statedWindowVisible: Bool = true,
+        style: LyricsAnimationStyle? = nil,
+        forcesSwiftUIRenderer: Bool = false
+    ) -> (NSWindow, Driver) {
         let driver = Driver()
         driver.currentTimeMs = Self.startMs
         let hosting = NSHostingView(
@@ -107,7 +116,9 @@ enum LyricsProbe {
                 lyrics: Self.sheet(),
                 isPlaying: true,
                 isCovered: isCovered,
-                statedWindowVisible: statedWindowVisible
+                statedWindowVisible: statedWindowVisible,
+                style: style,
+                forcesSwiftUIRenderer: forcesSwiftUIRenderer
             )
         )
         hosting.frame = NSRect(x: 0, y: 0, width: Self.width, height: Self.height)
@@ -149,9 +160,16 @@ enum LyricsProbe {
     private static func sample(
         isCovered: Bool,
         sendsSamples: Bool = true,
-        statedWindowVisible: Bool = true
+        statedWindowVisible: Bool = true,
+        style: LyricsAnimationStyle? = nil,
+        forcesSwiftUIRenderer: Bool = false
     ) -> [String: Any] {
-        let (window, driver) = self.host(isCovered: isCovered, statedWindowVisible: statedWindowVisible)
+        let (window, driver) = self.host(
+            isCovered: isCovered,
+            statedWindowVisible: statedWindowVisible,
+            style: style,
+            forcesSwiftUIRenderer: forcesSwiftUIRenderer
+        )
         // Let the sheet lay out, scroll into place and finish its first paint.
         self.pump(0.8)
 
@@ -183,23 +201,30 @@ enum LyricsProbe {
     }
 
     /// Runs the probe: the lowest CPU of three rounds for every mode, or only `mode` when given.
-    static func report(mode: String? = nil) -> [String: Any] {
+    /// `style` pins the word animation; `nil` uses the reader's setting. `forcesSwiftUIRenderer`
+    /// draws the pinned style with the SwiftUI renderer instead of the layer scene, so the two
+    /// renderers can be priced on the same style.
+    static func report(
+        mode: String? = nil,
+        style: LyricsAnimationStyle? = nil,
+        forcesSwiftUIRenderer: Bool = false
+    ) -> [String: Any] {
         var idle: [[String: Any]] = []
         var covered: [[String: Any]] = []
         var playing: [[String: Any]] = []
         var hidden: [[String: Any]] = []
         for _ in 0 ..< 3 {
             if mode == nil || mode == "idle" {
-                idle.append(self.sample(isCovered: true, sendsSamples: false))
+                idle.append(self.sample(isCovered: true, sendsSamples: false, style: style, forcesSwiftUIRenderer: forcesSwiftUIRenderer))
             }
             if mode == nil || mode == "covered" {
-                covered.append(self.sample(isCovered: true))
+                covered.append(self.sample(isCovered: true, style: style, forcesSwiftUIRenderer: forcesSwiftUIRenderer))
             }
             if mode == nil || mode == "playing" {
-                playing.append(self.sample(isCovered: false))
+                playing.append(self.sample(isCovered: false, style: style, forcesSwiftUIRenderer: forcesSwiftUIRenderer))
             }
             if mode == nil || mode == "hidden" {
-                hidden.append(self.sample(isCovered: false, statedWindowVisible: false))
+                hidden.append(self.sample(isCovered: false, statedWindowVisible: false, style: style, forcesSwiftUIRenderer: forcesSwiftUIRenderer))
             }
         }
         func best(_ runs: [[String: Any]]) -> [String: Any] {

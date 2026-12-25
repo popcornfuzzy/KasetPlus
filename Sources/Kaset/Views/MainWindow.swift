@@ -150,12 +150,16 @@ struct MainWindow: View {
                 if self.authService.state.isInitializing {
                     // Show loading while checking login status to avoid onboarding flash
                     self.initializingView
+                        .transition(.opacity.combined(with: .scale(scale: 1.04)))
                 } else if self.authService.state.isLoggedIn {
                     self.mainContent
+                        .transition(.opacity)
                 } else {
                     OnboardingView()
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 }
             }
+            .animation(.easeInOut(duration: 0.45), value: self.authService.state)
 
             // The podcast experience sits *below* the WebView layer: it declares where the video
             // belongs and the shared layer is placed into that slot, which is how the episode video
@@ -887,13 +891,7 @@ struct MainWindow: View {
 
     /// View shown while checking initial login status.
     private var initializingView: some View {
-        VStack(spacing: 16) {
-            CassetteIcon(size: 60)
-                .foregroundStyle(.tint)
-            ProgressView()
-                .controlSize(.regular)
-                .frame(width: 20, height: 20)
-        }
+        LaunchScreenView()
         // The shell's own floor, not a smaller one of its own, and filling the window: this screen is
         // the window the app is about to open, so it should already be that size when loading ends
         // instead of growing under the reader as the shell takes over.

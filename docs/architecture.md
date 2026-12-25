@@ -1175,7 +1175,8 @@ Reusable components used across the app:
 | `ShelfFeedCollectionView` | The `NSCollectionView` both feeds use: document sizing, page-wide edge fade, shelf scroll appearance |
 | `InteractiveCardStyle` | Hover/press effects for cards |
 | `NavigationDestinationsModifier` | Centralized navigation destination handling |
-| `ShareContextMenu` | Context menu for sharing content |
+| `ShareContextMenu` | Context menu for sharing content, aligned to the row or card's `ShareAnchor` (see [ADR-0080](adr/0080-share-popover-anchors.md)) |
+| `ShareAnchor` | Row/card bounds the native share picker claims and aligns to |
 | `StartRadioContextMenu` | Radio controls: context menu items for a song, plus the playlist/album radio action (see [ADR-0033](adr/0033-playlist-header-action-row.md)) |
 | `SongActionsHelper` | Common song action handlers |
 | `AnimationModifiers` | Reusable animation view modifiers |

@@ -222,6 +222,45 @@ struct WindowPlayerPanesTests {
         #expect(!harness.window.isVisible, "the window came back after the reader closed it")
     }
 
+    /// The player covers the page's drag band, so it brings its own strip for the window's top band. The
+    /// strip sits above the player and below the titlebar, takes the band's presses, and leaves when the
+    /// player closes (ADR-0078).
+    @Test("The presented player has its own drag strip over the top band")
+    func thePlayerHasATitlebarDragStrip() throws {
+        let harness = self.host()
+        defer { harness.window.orderOut(nil) }
+        let themeFrame = try #require(harness.window.contentView?.superview, "the window has no theme frame")
+        self.apply(presented: false, to: harness)
+        let host = try #require(Self.playerHost(in: themeFrame), "the player is not in the window's theme frame")
+        self.apply(presented: true, to: harness)
+
+        let strip = try #require(
+            themeFrame.subviews.compactMap { $0 as? PlayerTitlebarDragStripView }.first,
+            "the player has no titlebar drag strip"
+        )
+        let bandHeight = WindowBarBackdropView.height
+        #expect(strip.frame == NSRect(
+            x: 0,
+            y: themeFrame.bounds.height - bandHeight,
+            width: themeFrame.bounds.width,
+            height: bandHeight
+        ))
+        let stripIndex = try #require(themeFrame.subviews.firstIndex(of: strip))
+        let hostIndex = try #require(themeFrame.subviews.firstIndex(of: host))
+        #expect(stripIndex > hostIndex, "the strip is below the player, so its presses land on the player")
+        if let titlebar = Self.titlebar(in: themeFrame),
+           let titlebarIndex = themeFrame.subviews.firstIndex(of: titlebar)
+        {
+            #expect(stripIndex < titlebarIndex, "the strip is above the titlebar, so it covers the window buttons")
+        }
+        let bandPoint = NSPoint(x: themeFrame.bounds.midX, y: themeFrame.bounds.maxY - bandHeight / 2)
+        let hit = themeFrame.hitTest(bandPoint)
+        #expect(hit === strip, "the band's press lands on \(String(describing: hit)) instead of the drag strip")
+
+        self.apply(presented: false, to: harness)
+        #expect(strip.superview == nil, "the drag strip stayed after the player closed")
+    }
+
     @Test("The host takes clicks only while the player is presented, and is kept between opens")
     func theHostOnlyTakesClicksWhilePresented() throws {
         let harness = self.host()

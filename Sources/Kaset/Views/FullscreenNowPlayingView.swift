@@ -826,16 +826,14 @@ struct FullscreenNowPlayingView: View {
             Group {
                 if self.playerService.currentTrack == nil {
                     self.emptyLyricsState(icon: "play.circle", title: String(localized: "No Song Playing"), message: String(localized: "Play a song to view synced lyrics."))
-                } else if !self.hasLyricsForCurrentTrack || self.syncedLyricsService.isLoading || self.isLoadingFallback {
-                    VStack(spacing: 12) {
-                        ProgressView().controlSize(.regular).tint(.white)
-                        Text(String(localized: "Loading lyrics...")).font(.subheadline).foregroundStyle(.white)
-                        if let provider = self.syncedLyricsService.loadingProvider {
-                            Text(String(localized: "Searching \(provider)"))
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.7))
-                        }
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(.opacity)
+                } else if self.lyricsPanelPhase == .loading {
+                    LyricsSkeletonView(
+                        palette: .fullscreen,
+                        statusTitle: String(localized: "Loading lyrics...", comment: "Lyrics panel loading state"),
+                        statusMessage: self.syncedLyricsService.loadingProvider.map { String(localized: "Searching \($0)") }
+                    )
+                    .transition(LyricsSurfaceMotion.skeletonSwap(reduceMotion: self.reduceMotion))
                 } else {
                     switch self.syncedLyricsService.currentLyrics {
                     case let .synced(synced):
@@ -856,6 +854,7 @@ struct FullscreenNowPlayingView: View {
                             )
                         }
                         .background(.clear).mask(self.lyricsFadeMask)
+                        .transition(LyricsSurfaceMotion.contentReveal(reduceMotion: self.reduceMotion))
                     case let .plain(plain):
                         ScrollView {
                             VStack(alignment: .leading, spacing: 0) {
@@ -866,11 +865,15 @@ struct FullscreenNowPlayingView: View {
                                 }
                             }
                         }.scrollIndicators(.hidden).mask(self.lyricsFadeMask)
+                        .transition(LyricsSurfaceMotion.contentReveal(reduceMotion: self.reduceMotion))
                     case .unavailable:
                         self.emptyLyricsState(icon: "quote.bubble", title: String(localized: "No Lyrics Available"), message: self.syncedLyricsService.errorMessage ?? String(localized: "Try another song to see synced lyrics here."))
+                            .transition(.opacity)
                     }
                 }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(self.reduceMotion ? nil : LyricsSurfaceMotion.reveal, value: self.lyricsPanelPhase)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -879,6 +882,21 @@ struct FullscreenNowPlayingView: View {
         // The lyrics come up from the bottom edge as they fade in, which is what makes the rest of the
         // player arrive behind the cover instead of being there already.
         .offset(y: 28 * (1 - self.chromeProgress))
+    }
+
+    private enum LyricsPanelPhase: Equatable {
+        case loading
+        case content
+    }
+
+    /// Whether the lyrics panel is waiting for its sheet or has one: a better sheet arriving while
+    /// one is already shown leaves this unchanged so only the arrival is animated.
+    private var lyricsPanelPhase: LyricsPanelPhase {
+        guard self.playerService.currentTrack != nil else { return .content }
+        if !self.hasLyricsForCurrentTrack || self.syncedLyricsService.isLoading || self.isLoadingFallback {
+            return .loading
+        }
+        return .content
     }
 
     private var lyricsFadeMask: some View { LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: 0.92), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }

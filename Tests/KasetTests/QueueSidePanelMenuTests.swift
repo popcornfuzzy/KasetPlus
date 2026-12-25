@@ -270,6 +270,8 @@ struct QueueSidePanelMenuTests {
             defer: false
         )
         window.contentView = hosting
+        // Keep the test window off the reader's screen.
+        window.alphaValue = 0
         window.orderFront(nil)
 
         let builtTable = await self.table(in: hosting)

@@ -28,6 +28,8 @@ struct WindowShellTitleTests {
             defer: false
         )
         window.contentViewController = controller
+        // Keep the test window off the reader's screen.
+        window.alphaValue = 0
         window.orderBack(nil)
         window.layoutIfNeeded()
         return (controller, window)

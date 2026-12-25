@@ -13,6 +13,8 @@ struct AlbumContextMenuContent: View {
     var showsViewAlbum: Bool = false
     /// Omitted where the album has no library target.
     var library: LibraryAction?
+    /// The card or row the share popover aligns to.
+    var shareAnchor: ShareAnchor?
 
     struct LibraryAction {
         let isInLibrary: Bool
@@ -75,6 +77,6 @@ struct AlbumContextMenuContent: View {
 
         Divider()
 
-        ShareContextMenu.menuItem(for: album)
+        ShareContextMenu.menuItem(for: album, anchor: self.shareAnchor)
     }
 }

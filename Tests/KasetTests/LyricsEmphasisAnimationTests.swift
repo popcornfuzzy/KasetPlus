@@ -285,6 +285,8 @@ struct LyricsEmphasisAnimationTests {
             defer: false
         )
         window.contentView = hosting
+        // Keep the test window off the reader's screen.
+        window.alphaValue = 0
         window.orderBack(nil)
         return window
     }
@@ -395,8 +397,10 @@ private struct EmphasisHarness: View {
             // The trace reads the row's own departure out of its pixels, and its sampling floor was
             // calibrated against the lighter renderer. Which word animation is drawn inside the row
             // is a separate axis (`RichLyricsRenderTests`, `KaraokeLyricsPerformanceTests`), and the
-            // row leaves at the same rate under both, so this pins the one the trace can sample.
+            // row leaves at the same rate under both. The window bitmap trace draws model values and
+            // cannot see Core Animation's keyframes, so it pins the SwiftUI renderer inside the row.
             animationStyle: .appleMusic,
+            forcesSwiftUIRenderer: true,
             onSeek: { _ in }
         )
     }

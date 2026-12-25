@@ -182,6 +182,8 @@ struct HeaderActionRowTests {
             defer: false
         )
         window.contentView = hosting
+        // Keep the test window off the reader's screen.
+        window.alphaValue = 0
         window.orderBack(nil)
 
         // The style resolves its metrics during a layout pass, so let the run loop deliver one.

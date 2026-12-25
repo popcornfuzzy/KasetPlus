@@ -228,6 +228,9 @@ final class KasetHarness {
         }
         let titlebarIndex = titlebar.flatMap { themeFrame.subviews.firstIndex(of: $0) } ?? -1
         let hostIndex = host.flatMap { themeFrame.subviews.firstIndex(of: $0) } ?? -1
+        let dragStrip = Self.view(in: themeFrame, named: "PlayerTitlebarDragStripView")
+        let dragStripIndex = dragStrip.flatMap { themeFrame.subviews.firstIndex(of: $0) } ?? -1
+        let bandHit = themeFrame.hitTest(NSPoint(x: themeFrame.bounds.midX, y: themeFrame.bounds.maxY - 26))
         let scrollY = pageScroll?.contentView.bounds.origin.y ?? 0
         return [
             "mounted": true,
@@ -244,6 +247,9 @@ final class KasetHarness {
             "host": Self.dict(Self.windowRect(host)),
             "hostIndex": hostIndex,
             "titlebarIndex": titlebarIndex,
+            "dragStripIndex": dragStripIndex,
+            "bandHit": bandHit.map { String(describing: type(of: $0)) } ?? "nil",
+            "bandDragStrip": bandHit is PlayerTitlebarDragStripView,
             "hostBelowTitlebar": hostIndex >= 0 && titlebarIndex > hostIndex,
             "hostTakesClicks": (host as? PlayerOverlayHost)?.presented ?? false,
             "toolbarViewHidden": Self.toolbarView(in: themeFrame)?.isHidden ?? false,
@@ -433,6 +439,10 @@ final class KasetHarness {
             "hostCoversWindow": Self.sameRect(open["host"], open["window"]),
             "hostBelowTitlebar": (open["hostBelowTitlebar"] as? Bool) == true,
             "hostTakesClicks": (open["hostTakesClicks"] as? Bool) == true,
+            "dragStripTakesBand": (open["bandDragStrip"] as? Bool) == true,
+            "dragStripBetweenHostAndTitlebar": (open["dragStripIndex"] as? Int ?? -1) > (open["hostIndex"] as? Int ?? -1)
+                && (open["dragStripIndex"] as? Int ?? -1) < (open["titlebarIndex"] as? Int ?? -1),
+            "dragStripGoneAfterClose": (closed["bandDragStrip"] as? Bool) == false,
             "playerStaysOpen": (later["fullscreenPresented"] as? Bool) == true,
             "coverReplacesBarThumbnailWhileOpen": (open["coverStandingInForBarThumbnail"] as? Bool) == true
                 && (later["coverStandingInForBarThumbnail"] as? Bool) == true,

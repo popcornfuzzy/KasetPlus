@@ -376,6 +376,9 @@ final class WindowShellController: NSSplitViewController {
     private let toolbarController = WindowToolbarController()
     /// The bar's surface, which AppKit draws only in fullscreen (see `WindowBarBackdropView`).
     private let barBackdrop = WindowBarBackdropController()
+    /// The fullscreen player's titlebar strip: takes the top band's presses while the player covers the
+    /// window, so dragging moves the window through the app's own drag (see `PlayerTitlebarDragStripView`).
+    private let playerDragStrip = PlayerTitlebarDragStripView(frame: .zero)
 
     /// The fullscreen player's host: one view in the window's theme frame, installed once (see
     /// ``PlayerOverlayHost`` and ADR-0072).
@@ -566,6 +569,34 @@ final class WindowShellController: NSSplitViewController {
         // player is drawn below it and would show it across its top band.
         self.barBackdrop.setCovered(self.isBarCovered)
         self.updatePlayerTitlebarVisibility(for: window)
+        self.installPlayerDragStrip(in: themeFrame, window: window)
+    }
+
+    /// Keeps the player's titlebar strip in the window's top band while the player is presented, above the
+    /// player's host and below the titlebar container, and takes it out when the player closes or the
+    /// window is in a fullscreen Space (where the window is not moved by its titlebar).
+    private func installPlayerDragStrip(in themeFrame: NSView, window: NSWindow) {
+        guard self.playerPresented, !window.styleMask.contains(.fullScreen) else {
+            self.playerDragStrip.removeFromSuperview()
+            return
+        }
+        let height = WindowBarBackdropView.height
+        self.playerDragStrip.frame = NSRect(
+            x: 0,
+            y: themeFrame.bounds.height - height,
+            width: themeFrame.bounds.width,
+            height: height
+        )
+        let stripIndex = themeFrame.subviews.firstIndex(of: self.playerDragStrip) ?? -1
+        let hostIndex = themeFrame.subviews.firstIndex(of: self.playerHost) ?? -1
+        if let titlebar = themeFrame.subviews.first(where: Self.isTitlebarContainer) {
+            let titlebarIndex = themeFrame.subviews.firstIndex(of: titlebar) ?? themeFrame.subviews.count
+            if stripIndex <= hostIndex || stripIndex >= titlebarIndex {
+                themeFrame.addSubview(self.playerDragStrip, positioned: .below, relativeTo: titlebar)
+            }
+        } else if stripIndex <= hostIndex, self.playerHost.superview === themeFrame {
+            themeFrame.addSubview(self.playerDragStrip, positioned: .above, relativeTo: self.playerHost)
+        }
     }
 
     /// Watches real fullscreen transitions while a player is up, so the detached fullscreen titlebar is
@@ -753,8 +784,14 @@ final class WindowShellController: NSSplitViewController {
     private func insertPlayerOverlay(in themeFrame: NSView, window: NSWindow) {
         if let titlebar = themeFrame.subviews.first(where: Self.isTitlebarContainer) {
             themeFrame.addSubview(self.playerHost, positioned: .below, relativeTo: titlebar)
+            if self.playerDragStrip.superview === themeFrame {
+                themeFrame.addSubview(self.playerDragStrip, positioned: .below, relativeTo: titlebar)
+            }
         } else {
             themeFrame.addSubview(self.playerHost, positioned: .above, relativeTo: window.contentView)
+            if self.playerDragStrip.superview === themeFrame {
+                themeFrame.addSubview(self.playerDragStrip, positioned: .above, relativeTo: self.playerHost)
+            }
         }
     }
 
