@@ -296,3 +296,55 @@ This bug affected all live layer-rendered styles (the classic wipe's visibility 
 shifted in the same way). Probe app CPU stayed ~66–73 ms per 2 s for Braccato before and after the
 fix; the reported "lag" was the animation state being anchored to commit time, not a CPU or frame
 rate regression.
+
+## Amendment: the line-change corner (backing-property rebuilds and row emphasis)
+
+The timings above delete the *steady* playback cost, but a line change was still the jankiest
+moment: the new line's scene is built and the old line settles to a static scene right while
+the sheet travels, then SwiftUI animates every row's emphasis. Two separate faults made that
+corner worse than it looked.
+
+**1. `viewDidChangeBackingProperties` rebuilt every row on every animation frame.** AppKit sends
+this callback down the whole view subtree when SwiftUI calls `setFrameTransform` while animating
+a row's scroll, scale or offset — not only when the window moves to a different backing scale.
+The host rebuilt its whole scene for every such callback. An on-screen probe at a line change
+recorded **230 scene rebuilds** in 1.5 s (every visible row, including the 10 ms live Braccato
+scene, rebuilt at ~30 Hz during the travel). The handler now stores `currentScale` with the scene
+and only rebuilds when the backing scale really changed; `layout()` and `update(...)` also check
+the scale for a display change. The same probe then recorded **zero** rebuilds from geometry
+changes.
+
+**2. SwiftUI's row emphasis offloaded the host but not its cost.** Every row carried
+`.opacity`, `.scaleEffect` and `.offset` with `.animation(AppAnimation.lyricEmphasis, value:)`
+around an `NSViewRepresentable`. On each frame of the 0.5 s emphasis animation, SwiftUI re-ran
+its attribute graph, display-list update and AppKit layout through the hosted view for every
+visible row. A release-mode probe across a line change (aligned samples, scroll lead, arm, baton
+and settle all inside the 2 s window) measured **~1257 ms CPU over the 2 s window, with a
+112 ms peak in one 100 ms step**; disabling only the emphasis animation dropped it to **~85 ms**
+(the scroll travel alone). The line-change motion was therefore costing a core for a second —
+the "small lag when a line ends and the next one begins," not karaoke fill cost.
+
+Layer-drawn rows now hand their emphasis to `KaraokeLayerHostView`, which animates the hosted
+view's own `CALayer` (`opacity` and a `transform` combining scale about the leading/trailing edge
+with the drift, 0.5 s ease-in-out). `SyncedLineEmphasisModifier` leaves layer rows alone in
+SwiftUI; SwiftUI-rendered rows and pause dots keep their existing modifiers and animation. The
+host layer's AppKit anchor point is its origin, not its centre, and its superlayer is
+geometry-flipped, so the transform is built from the layer's actual `anchorPoint` and the
+superlayer's geometry; a probe screenshot caught the first version shifting rows progressively
+left from the wrong anchor, and the corrected captures keep every row's leading edge fixed and
+animate its brightness and scale. With both fixes the same release probe measured **~76 ms CPU
+over the 2 s transition window, peak 12 ms per 100 ms step**, and 2 scene rebuilds (~4.5 ms
+total); the debug build measured ~96 ms. Tests cover zero-begin-time anchoring, the host-layer
+emphasis transform (leading/trailing anchors, drift direction, animation durations, no scene
+rebuild) and the SwiftUI emphasis animation trace.
+
+**Follow-up: the emphasis layer must be our own sublayer.** The first version put the emphasis
+transform and opacity on the hosted view's AppKit backing layer. During initial layout that layer
+is not yet in a layer tree, and AppKit resets its transform when it attaches the view; a probe scan
+found every inactive row's backing-layer transform back at identity after setup (their opacity
+stayed), while their scale only appeared after a hover changed the emphasis again. That was the
+"inactive lines sit at full scale until hovered" bug. The scene now lives under a dedicated
+`emphasisLayer` sublayer that AppKit does not manage; the transform and opacity are applied there.
+The same scan then showed settled rows holding scale 0.98/0.96/0.94/0.92 and the matching opacity
+at setup and after a line change. A hosting test in `KaraokeLayerRendererTests` checks inactive
+rows hosted by SwiftUI keep a scale below 1 without any hover.

@@ -395,6 +395,16 @@ class QueueTableCellView: NSView {
     }
 }
 
+// MARK: - ShareAnchorProviding
+
+@available(macOS 26.0, *)
+extension QueueTableCellView: ShareAnchorProviding {
+    /// The row itself is what the share popover aligns to.
+    var shareAnchor: ShareAnchor {
+        ShareAnchor(view: self)
+    }
+}
+
 // MARK: - QueueSectionHeaderCellView
 
 /// A queue section's caption row: "Next in queue" and "Rest of the queue".

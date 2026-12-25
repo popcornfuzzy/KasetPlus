@@ -526,6 +526,12 @@ struct LibraryView: View {
     }
 
     private func artistCard(_ artist: Artist) -> some View {
+        ShareAnchorHost { anchor in
+            self.artistCardContent(artist, shareAnchor: anchor)
+        }
+    }
+
+    private func artistCardContent(_ artist: Artist, shareAnchor: ShareAnchor?) -> some View {
         Button {
             self.navigationPath.append(artist)
         } label: {
@@ -561,7 +567,7 @@ struct LibraryView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            ShareContextMenu.menuItem(for: artist)
+            ShareContextMenu.menuItem(for: artist, anchor: shareAnchor)
         }
     }
 }

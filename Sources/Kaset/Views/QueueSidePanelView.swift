@@ -436,8 +436,8 @@ struct QueueListControllerRepresentable: NSViewControllerRepresentable {
         let onAddToPlaylist: (Song, CGRect) -> Void
         /// Whether that popover is on screen. While it is, the queue holds still.
         private var isAddToPlaylistPopoverOpen = false
-        /// The table row the menu was opened on, which the popover anchors to.
-        private var addToPlaylistRow: Int?
+        /// The table row the menu was opened on, which its popovers anchor to.
+        private var contextMenuRow: Int?
         weak var viewController: QueueListViewController?
         /// The table's rows, captions included.
         private(set) var rows: [Row] = []
@@ -943,7 +943,7 @@ struct QueueListControllerRepresentable: NSViewControllerRepresentable {
         /// Playing sidebar by hand.
         func menu(forRow row: Int) -> NSMenu? {
             guard let index = self.queueIndex(forTableRow: row), let song = queue[safe: index] else { return nil }
-            self.addToPlaylistRow = row
+            self.contextMenuRow = row
 
             // One entry per group of items, the way every other song menu in the app is arranged. A
             // group with nothing to show is dropped, so the menu never opens with a rule or draws two
@@ -1147,7 +1147,10 @@ struct QueueListControllerRepresentable: NSViewControllerRepresentable {
         @objc private func contextMenuShare(_ sender: NSMenuItem) {
             guard let song = sender.representedObject as? Song, let url = song.shareURL else { return }
             MainActor.assumeIsolated {
-                ShareContextMenu.showSharePicker(for: url)
+                ShareContextMenu.showSharePicker(
+                    for: url,
+                    anchor: self.shareAnchor(forRow: self.contextMenuRow)
+                )
             }
         }
 
@@ -1164,7 +1167,17 @@ struct QueueListControllerRepresentable: NSViewControllerRepresentable {
         @objc private func contextMenuAddToPlaylist(_ sender: NSMenuItem) {
             guard let song = sender.representedObject as? Song else { return }
             // The row's own song, and the row's own rect: the popover is that row's, not the playing one's.
-            self.onAddToPlaylist(song, self.addToPlaylistAnchor(forRow: self.addToPlaylistRow))
+            self.onAddToPlaylist(song, self.addToPlaylistAnchor(forRow: self.contextMenuRow))
+        }
+
+        /// The clicked row's own view, which the share popover aligns to.
+        private func shareAnchor(forRow row: Int?) -> ShareAnchor? {
+            guard let row,
+                  let tableView = self.viewController?.tableView,
+                  row < tableView.numberOfRows,
+                  let cellView = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? QueueTableCellView
+            else { return nil }
+            return cellView.shareAnchor
         }
 
         /// The clicked row's rect in the panel's own space, which is the frame the popover attaches to.

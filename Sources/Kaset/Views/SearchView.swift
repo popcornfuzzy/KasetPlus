@@ -476,7 +476,7 @@ struct SearchView: View {
                         onQuickAction: { item, action in
                             self.handleQuickAction(action, on: item)
                         },
-                        contextMenu: { item in AnyView(self.contextMenuItems(for: item)) }
+                        contextMenu: { item, anchor in AnyView(self.contextMenuItems(for: item, shareAnchor: anchor)) }
                     )
                     .padding(.horizontal, 24)
                     .padding(.top, 10)
@@ -550,6 +550,12 @@ struct SearchView: View {
     }
 
     private func resultRow(_ item: SearchResultItem, isSelected: Bool) -> some View {
+        ShareAnchorHost { anchor in
+            self.resultRowButton(item, isSelected: isSelected, shareAnchor: anchor)
+        }
+    }
+
+    private func resultRowButton(_ item: SearchResultItem, isSelected: Bool, shareAnchor: ShareAnchor?) -> some View {
         Button {
             self.handleItemTap(item)
         } label: {
@@ -613,28 +619,28 @@ struct SearchView: View {
         }
         .buttonStyle(.interactiveRow(cornerRadius: 6))
         .contextMenu {
-            self.contextMenuItems(for: item)
+            self.contextMenuItems(for: item, shareAnchor: shareAnchor)
         }
     }
 
     @ViewBuilder
-    private func contextMenuItems(for item: SearchResultItem) -> some View {
+    private func contextMenuItems(for item: SearchResultItem, shareAnchor: ShareAnchor?) -> some View {
         switch item {
         case let .song(song):
-            self.songContextMenu(song)
+            self.songContextMenu(song, shareAnchor: shareAnchor)
         case let .album(album):
-            self.albumContextMenu(album)
+            self.albumContextMenu(album, shareAnchor: shareAnchor)
         case let .artist(artist):
-            self.artistContextMenu(artist)
+            self.artistContextMenu(artist, shareAnchor: shareAnchor)
         case let .playlist(playlist):
-            self.playlistContextMenu(playlist)
+            self.playlistContextMenu(playlist, shareAnchor: shareAnchor)
         case let .podcastShow(show):
             self.podcastShowContextMenu(show)
         }
     }
 
     @ViewBuilder
-    private func songContextMenu(_ song: Song) -> some View {
+    private func songContextMenu(_ song: Song, shareAnchor: ShareAnchor?) -> some View {
         Button {
             Task { await self.playerService.playWithRadio(song: song) }
         } label: {
@@ -659,7 +665,7 @@ struct SearchView: View {
 
         Divider()
 
-        ShareContextMenu.menuItem(for: song)
+        ShareContextMenu.menuItem(for: song, anchor: shareAnchor)
 
         Divider()
 
@@ -692,17 +698,18 @@ struct SearchView: View {
     }
 
     @ViewBuilder
-    private func albumContextMenu(_ album: Album) -> some View {
+    private func albumContextMenu(_ album: Album, shareAnchor: ShareAnchor?) -> some View {
         AlbumContextMenuContent(
             album: album,
             client: self.viewModel.client,
             playerService: self.playerService,
-            showsViewAlbum: true
+            showsViewAlbum: true,
+            shareAnchor: shareAnchor
         )
     }
 
     @ViewBuilder
-    private func artistContextMenu(_ artist: Artist) -> some View {
+    private func artistContextMenu(_ artist: Artist, shareAnchor: ShareAnchor?) -> some View {
         Button {
             self.navigationPath.append(artist)
         } label: {
@@ -711,11 +718,11 @@ struct SearchView: View {
 
         Divider()
 
-        ShareContextMenu.menuItem(for: artist)
+        ShareContextMenu.menuItem(for: artist, anchor: shareAnchor)
     }
 
     @ViewBuilder
-    private func playlistContextMenu(_ playlist: Playlist) -> some View {
+    private func playlistContextMenu(_ playlist: Playlist, shareAnchor: ShareAnchor?) -> some View {
         // Offered only for a playlist the library can hold: the write sends the playlist's ID as a
         // `playlistId`, so a mix or radio (`RD…`) that search can list has no membership to add (see
         // `Playlist.isLibraryHoldable(id:)`). An album's own context menu already offers no library action.
@@ -737,7 +744,7 @@ struct SearchView: View {
 
         Divider()
 
-        ShareContextMenu.menuItem(for: playlist)
+        ShareContextMenu.menuItem(for: playlist, anchor: shareAnchor)
 
         Divider()
 

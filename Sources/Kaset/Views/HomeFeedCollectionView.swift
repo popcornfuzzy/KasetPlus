@@ -589,22 +589,25 @@ private struct HomeShelfCellContent: View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: 0) {
                 ForEach(Array(self.items.enumerated()), id: \.offset) { index, item in
-                    HomeSectionItemCard(
-                        item: item,
-                        rank: self.isChart ? index + 1 : nil,
-                        isHoverEnabled: !self.scrollActivity.isScrolling
-                    ) {
-                        self.onSelect(item)
-                    }
-                    .equatable()
-                    .contextMenu {
-                        HomeCardMenuContent(
+                    ShareAnchorHost { anchor in
+                        HomeSectionItemCard(
                             item: item,
-                            client: self.environment.client,
-                            likeStatusManager: self.environment.likeStatusManager,
-                            playerService: self.environment.playerService,
-                            libraryViewModel: self.environment.libraryViewModel
-                        )
+                            rank: self.isChart ? index + 1 : nil,
+                            isHoverEnabled: !self.scrollActivity.isScrolling
+                        ) {
+                            self.onSelect(item)
+                        }
+                        .equatable()
+                        .contextMenu {
+                            HomeCardMenuContent(
+                                item: item,
+                                client: self.environment.client,
+                                likeStatusManager: self.environment.likeStatusManager,
+                                playerService: self.environment.playerService,
+                                libraryViewModel: self.environment.libraryViewModel,
+                                shareAnchor: anchor
+                            )
+                        }
                     }
                     .padding(HomeCardLayout.bleed)
                     .frame(

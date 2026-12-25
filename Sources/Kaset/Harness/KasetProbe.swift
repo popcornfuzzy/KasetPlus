@@ -17,6 +17,7 @@ import Foundation
 ///     --probe state
 ///     --probe open home|explore|library|search|radios|moods|newReleases|podcasts|likedMusic
 ///     --probe render <path.png> [width]
+///     --probe launch <path.png> [width] [height]
 ///     --probe scenario feed|draws
 @MainActor
 enum KasetProbe {
@@ -53,6 +54,30 @@ enum KasetProbe {
             let report = LyricsProbe.report(mode: mode, style: style, forcesSwiftUIRenderer: forcesSwiftUIRenderer)
             self.emit(report)
             exit(0)
+        }
+
+        // The launch screen alone: no harness, no services, no app window.
+        if arguments.first == "launch" {
+            let rest = Array(arguments.dropFirst())
+            guard let path = rest.first else {
+                print(self.help)
+                exit(2)
+            }
+            let width = rest.count > 1 ? CGFloat(Double(rest[1]) ?? 1000) : 1000
+            let height = rest.count > 2 ? CGFloat(Double(rest[2]) ?? 700) : 700
+            if rest.count > 3 {
+                // `light` or `dark`: the app's appearance decides which palette the screen uses.
+                NSApp.appearance = NSAppearance(named: rest[3] == "dark" ? .darkAqua : .aqua)
+            }
+            let url = URL(fileURLWithPath: path)
+            do {
+                try LaunchScreenProbe.render(to: url, width: width, height: height)
+                self.emit(["path": url.path, "bytes": (try? Data(contentsOf: url).count) ?? 0])
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("probe: \(error)\n".utf8))
+                exit(1)
+            }
         }
 
         let harness = KasetHarness()
@@ -157,6 +182,7 @@ enum KasetProbe {
       state                          what the window is showing
       open <route>                   home|explore|library|search|radios|moods|newReleases|podcasts|likedMusic
       render <path.png> [width]      draw the window to a PNG offscreen
+      launch <path.png> [width] [height] [light|dark]  draw the launch screen alone to a PNG offscreen
       player <directory>             open and close the fullscreen player, draw it, report the layout
       lyrics                         offscreen lyric sheet: draw counts and CPU per 2 s of samples
       scenario feed|draws            run a check and exit non-zero when it fails

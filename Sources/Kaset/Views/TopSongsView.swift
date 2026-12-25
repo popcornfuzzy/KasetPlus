@@ -92,6 +92,12 @@ struct TopSongsView: View {
     // MARK: - Song Row
 
     private func songRow(_ song: Song, index: Int) -> some View {
+        ShareAnchorHost { anchor in
+            self.songRowContent(song, index: index, shareAnchor: anchor)
+        }
+    }
+
+    private func songRowContent(_ song: Song, index: Int, shareAnchor: ShareAnchor?) -> some View {
         HStack(spacing: 8) {
             Button {
                 self.playSongInQueue(startingAt: index)
@@ -171,7 +177,7 @@ struct TopSongsView: View {
 
                 Divider()
 
-                ShareContextMenu.menuItem(for: song)
+                ShareContextMenu.menuItem(for: song, anchor: shareAnchor)
 
                 Divider()
 

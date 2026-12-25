@@ -6,6 +6,7 @@ import SwiftUI
 struct LyricsView: View {
     @Environment(PlayerService.self) private var playerService
     @Environment(SyncedLyricsService.self) private var syncedLyricsService
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let client: any YTMusicClientProtocol
 
@@ -168,43 +169,67 @@ struct LyricsView: View {
 
     // MARK: - Content
 
-    @ViewBuilder
-    private var contentView: some View {
-        if self.playerService.currentTrack == nil {
-            self.noTrackPlayingView
-        } else if !self.hasLyricsForCurrentTrack || self.syncedLyricsService.isLoading || self.isLoadingFallback {
-            self.loadingView
-        } else {
-            VStack(alignment: .leading, spacing: 0) {
-                // A lower-fidelity result is shown, but a better one may still
-                // arrive from another provider. The animation is scoped to this
-                // caption so a lyrics swap in the same update is not animated
-                // with it.
-                Group {
-                    if self.syncedLyricsService.searchingForBetterLyrics {
-                        LyricsSearchingCaption()
-                    }
-                }
-                .animation(.smooth(duration: 0.4), value: self.syncedLyricsService.searchingForBetterLyrics)
+    private enum ContentPhase: Equatable {
+        case noTrack
+        case loading
+        case loaded
+    }
 
-                switch self.syncedLyricsService.currentLyrics {
-                case let .synced(synced):
-                    self.syncedLyricsContentView(synced)
-                case let .plain(plain):
-                    self.plainLyricsContentView(plain)
-                case .unavailable:
-                    self.noLyricsView
+    private var contentPhase: ContentPhase {
+        guard self.playerService.currentTrack != nil else { return .noTrack }
+        if !self.hasLyricsForCurrentTrack || self.syncedLyricsService.isLoading || self.isLoadingFallback {
+            return .loading
+        }
+        return .loaded
+    }
+
+    private var contentView: some View {
+        VStack(spacing: 0) {
+            switch self.contentPhase {
+            case .noTrack:
+                self.noTrackPlayingView
+                    .transition(.opacity)
+            case .loading:
+                self.loadingView
+                    .transition(LyricsSurfaceMotion.skeletonSwap(reduceMotion: self.reduceMotion))
+            case .loaded:
+                self.loadedLyricsView
+                    .transition(LyricsSurfaceMotion.contentReveal(reduceMotion: self.reduceMotion))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(self.reduceMotion ? nil : LyricsSurfaceMotion.reveal, value: self.contentPhase)
+    }
+
+    private var loadedLyricsView: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // A lower-fidelity result is shown, but a better one may still
+            // arrive from another provider. The animation is scoped to this
+            // caption so a lyrics swap in the same update is not animated
+            // with it.
+            Group {
+                if self.syncedLyricsService.searchingForBetterLyrics {
+                    LyricsSearchingCaption()
                 }
+            }
+            .animation(.smooth(duration: 0.4), value: self.syncedLyricsService.searchingForBetterLyrics)
+
+            switch self.syncedLyricsService.currentLyrics {
+            case let .synced(synced):
+                self.syncedLyricsContentView(synced)
+            case let .plain(plain):
+                self.plainLyricsContentView(plain)
+            case .unavailable:
+                self.noLyricsView
             }
         }
     }
 
     private var loadingView: some View {
-        LyricsStateView(
-            icon: nil,
-            title: String(localized: "Loading lyrics...", comment: "Lyrics panel loading state"),
-            message: self.syncedLyricsService.loadingProvider.map { String(localized: "Searching \($0)") },
-            isLoading: true
+        LyricsSkeletonView(
+            palette: .panel,
+            statusTitle: String(localized: "Loading lyrics...", comment: "Lyrics panel loading state"),
+            statusMessage: self.syncedLyricsService.loadingProvider.map { String(localized: "Searching \($0)") }
         )
     }
 

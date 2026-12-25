@@ -379,8 +379,17 @@ final class KaraokeLayerScene {
                 mask.startPoint = points.start
                 mask.endPoint = points.end
             }
-            entry.glowMask?.startPoint = points.start
-            entry.glowMask?.endPoint = points.end
+            if let glowMask = entry.glowMask {
+                let padding = max(0, -(entry.glow?.position.x ?? 0))
+                let mapped = Self.glowMaskPoints(
+                    points,
+                    wordWidth: entry.textWidth,
+                    padding: padding,
+                    maskWidth: glowMask.bounds.width
+                )
+                glowMask.startPoint = mapped.start
+                glowMask.endPoint = mapped.end
+            }
             let isFilling = fill > 0 && fill < 1
             if let crest = entry.crest {
                 // While the word is being sung the cut-out boxes draw both copies; at rest the
@@ -506,8 +515,17 @@ final class KaraokeLayerScene {
                     : self.timing.glowOpacity * self.emphasis * strength
                 glow.opacity = Float(opacity)
                 glow.isHidden = !(strength > 0 && !band.isUnlit)
-                entry.glowMask?.startPoint = points.start
-                entry.glowMask?.endPoint = points.end
+                if let glowMask = entry.glowMask {
+                    let padding = max(0, -glow.position.x)
+                    let mapped = Self.glowMaskPoints(
+                        points,
+                        wordWidth: entry.textWidth,
+                        padding: padding,
+                        maskWidth: glowMask.bounds.width
+                    )
+                    glowMask.startPoint = mapped.start
+                    glowMask.endPoint = mapped.end
+                }
             }
         }
 
@@ -743,27 +761,33 @@ final class KaraokeLayerScene {
                 var glowMask: CAGradientLayer?
                 if self.showsGlow, self.emphasis > 0 {
                     let radius = layout.fontSize * 0.16
-                    let sourceMask = self.makeFillMask(
-                        width: textWidth,
-                        height: layout.lineHeight,
-                        isRightToLeft: wordIsRightToLeft
-                    )
-                    if let glow = self.makeGlow(
+                    let made = self.makeGlow(
                         word: word,
                         font: font,
                         color: textColor,
                         lineHeight: layout.lineHeight,
                         radius: radius,
                         scale: scale,
-                        mask: sourceMask
-                    ) {
-                        self.addMaskAnimations(
-                            to: sourceMask,
-                            word: word,
-                            textWidth: textWidth,
-                            isRightToLeft: wordIsRightToLeft
-                        )
-                        fillMasks.append(sourceMask)
+                        makeMask: { maskSize, padding in
+                            let sourceMask = self.makeFillMask(
+                                width: textWidth,
+                                height: layout.lineHeight,
+                                isRightToLeft: wordIsRightToLeft,
+                                maskSize: maskSize,
+                                padding: padding
+                            )
+                            self.addMaskAnimations(
+                                to: sourceMask,
+                                word: word,
+                                textWidth: textWidth,
+                                isRightToLeft: wordIsRightToLeft,
+                                padding: padding
+                            )
+                            return sourceMask
+                        }
+                    )
+                    if let made {
+                        let glow = made.layer
                         glow.isHidden = true
                         container.addSublayer(glow)
                         self.addGlowAnimation(to: glow, word: word)
@@ -773,7 +797,7 @@ final class KaraokeLayerScene {
                             events: self.visibilityEvents(initial: false, changes: [(t0, true), (t1, false)])
                         )
                         glowContainer = glow
-                        glowMask = sourceMask
+                        glowMask = made.mask
                     }
                 }
 
@@ -1051,23 +1075,39 @@ final class KaraokeLayerScene {
 
     /// A gradient whose first colour (white) is solid up to the lit edge, ramps to clear across the
     /// feather, and is clear after it. Moving `startPoint` and `endPoint` is the whole fill.
-    private func makeFillMask(width: CGFloat, height: CGFloat, isRightToLeft: Bool) -> CAGradientLayer {
+    private func makeFillMask(
+        width: CGFloat,
+        height: CGFloat,
+        isRightToLeft: Bool,
+        maskSize: CGSize? = nil,
+        padding: CGFloat = 0
+    ) -> CAGradientLayer {
         let mask = CAGradientLayer()
         mask.type = .axial
         mask.anchorPoint = .zero
         mask.position = .zero
-        mask.bounds = CGRect(x: 0, y: 0, width: max(1, width), height: max(1, height))
+        mask.bounds = CGRect(
+            x: 0,
+            y: 0,
+            width: maskSize?.width ?? max(1, width),
+            height: maskSize?.height ?? max(1, height)
+        )
         mask.colors = [
             CGColor(red: 1, green: 1, blue: 1, alpha: 1),
             CGColor(red: 1, green: 1, blue: 1, alpha: 0),
         ]
         mask.locations = [0, 1]
-        let points = Self.maskPoints(
-            fill: 0,
-            wordWidth: width,
-            fontSize: self.fontSize,
-            emphasis: self.emphasis,
-            isRightToLeft: isRightToLeft
+        let points = Self.glowMaskPoints(
+            Self.maskPoints(
+                fill: 0,
+                wordWidth: width,
+                fontSize: self.fontSize,
+                emphasis: self.emphasis,
+                isRightToLeft: isRightToLeft
+            ),
+            wordWidth: max(1, width),
+            padding: padding,
+            maskWidth: mask.bounds.width
         )
         mask.startPoint = points.start
         mask.endPoint = points.end
@@ -1118,7 +1158,8 @@ final class KaraokeLayerScene {
         to mask: CAGradientLayer,
         word: KaraokeWord,
         textWidth: CGFloat,
-        isRightToLeft: Bool
+        isRightToLeft: Bool,
+        padding: CGFloat = 0
     ) {
         let durationMs = word.durationMs
         let (keyTimes, timesMs) = Self.keyframeTimes(startMs: word.fillStartMs, durationMs: durationMs)
@@ -1129,12 +1170,17 @@ final class KaraokeLayerScene {
 
         for time in timesMs {
             let fill = word.fill(at: time)
-            let points = Self.maskPoints(
-                fill: fill,
-                wordWidth: textWidth,
-                fontSize: self.fontSize,
-                emphasis: self.emphasis,
-                isRightToLeft: isRightToLeft
+            let points = Self.glowMaskPoints(
+                Self.maskPoints(
+                    fill: fill,
+                    wordWidth: textWidth,
+                    fontSize: self.fontSize,
+                    emphasis: self.emphasis,
+                    isRightToLeft: isRightToLeft
+                ),
+                wordWidth: max(1, textWidth),
+                padding: padding,
+                maskWidth: mask.bounds.width
             )
             starts.append(NSValue(point: NSPoint(x: points.start.x, y: points.start.y)))
             ends.append(NSValue(point: NSPoint(x: points.end.x, y: points.end.y)))
@@ -1509,8 +1555,46 @@ final class KaraokeLayerScene {
         )
     }
 
-    /// A bloom layer: the blurred word as one image layer cut by `mask`. The caller owns the mask's
-    /// keyframes; this only places it over the image's word box.
+    /// Maps gradient stops from the word's box into a padded glow mask that covers the whole
+    /// blurred bitmap. Without the padding the mask's own bounds would cut the bloom off at the
+    /// four edges of the word box.
+    private static func glowMaskPoint(
+        _ point: CGPoint,
+        wordWidth: CGFloat,
+        padding: CGFloat,
+        maskWidth: CGFloat
+    ) -> CGPoint {
+        guard padding > 0, maskWidth > 0 else { return point }
+        return CGPoint(
+            x: (padding + point.x * max(1, wordWidth)) / maskWidth,
+            y: point.y
+        )
+    }
+
+    private static func glowMaskPoints(
+        _ points: (start: CGPoint, end: CGPoint),
+        wordWidth: CGFloat,
+        padding: CGFloat,
+        maskWidth: CGFloat
+    ) -> (start: CGPoint, end: CGPoint) {
+        (
+            Self.glowMaskPoint(
+                points.start,
+                wordWidth: wordWidth,
+                padding: padding,
+                maskWidth: maskWidth
+            ),
+            Self.glowMaskPoint(
+                points.end,
+                wordWidth: wordWidth,
+                padding: padding,
+                maskWidth: maskWidth
+            )
+        )
+    }
+
+    /// A bloom layer: the blurred word as one image layer cut by a gradient mask that covers the
+    /// whole padded bitmap, so the blur can fade out past the word's box on every side.
     private func makeGlow(
         word: KaraokeWord,
         font: NSFont,
@@ -1518,8 +1602,8 @@ final class KaraokeLayerScene {
         lineHeight: CGFloat,
         radius: CGFloat,
         scale: CGFloat,
-        mask: CAGradientLayer
-    ) -> CALayer? {
+        makeMask: (_ maskSize: CGSize, _ padding: CGFloat) -> CAGradientLayer?
+    ) -> (layer: CALayer, mask: CAGradientLayer)? {
         let margin = ceil(radius * 3 + 4)
         guard let blurred = Self.blurredTextImage(
             text: word.text,
@@ -1530,6 +1614,7 @@ final class KaraokeLayerScene {
             radius: radius,
             margin: margin
         ) else { return nil }
+        guard let mask = makeMask(blurred.size, blurred.pad) else { return nil }
         let glow = CALayer()
         glow.anchorPoint = .zero
         glow.position = CGPoint(x: -blurred.pad, y: -blurred.pad)
@@ -1543,25 +1628,41 @@ final class KaraokeLayerScene {
         source.contents = blurred.image
         source.contentsScale = scale
         source.contentsGravity = .resize
-        mask.position = CGPoint(x: blurred.pad, y: blurred.pad)
+        mask.position = .zero
         source.mask = mask
         glow.addSublayer(source)
-        return glow
+        return (glow, mask)
     }
 
-    private func makeBandMask(width: CGFloat, height: CGFloat, isRightToLeft: Bool) -> CAGradientLayer {
+    private func makeBandMask(
+        width: CGFloat,
+        height: CGFloat,
+        isRightToLeft: Bool,
+        maskSize: CGSize? = nil,
+        padding: CGFloat = 0
+    ) -> CAGradientLayer {
         let mask = CAGradientLayer()
         mask.type = .axial
         mask.anchorPoint = .zero
         mask.position = .zero
-        mask.bounds = CGRect(x: 0, y: 0, width: max(1, width), height: max(1, height))
+        mask.bounds = CGRect(
+            x: 0,
+            y: 0,
+            width: maskSize?.width ?? max(1, width),
+            height: maskSize?.height ?? max(1, height)
+        )
         mask.colors = [
             CGColor(red: 1, green: 1, blue: 1, alpha: 1),
             CGColor(red: 1, green: 1, blue: 1, alpha: 0),
         ]
         mask.locations = [0, 1]
         // The unlit band: both stops ahead of the leading edge, so the box is clear.
-        let points = Self.bandPoints(lit: -0.2, tail: -0.1, isRightToLeft: isRightToLeft)
+        let points = Self.glowMaskPoints(
+            Self.bandPoints(lit: -0.2, tail: -0.1, isRightToLeft: isRightToLeft),
+            wordWidth: max(1, width),
+            padding: padding,
+            maskWidth: mask.bounds.width
+        )
         mask.startPoint = points.start
         mask.endPoint = points.end
         return mask
@@ -1596,6 +1697,8 @@ final class KaraokeLayerScene {
         to mask: CAGradientLayer,
         word: KaraokeWord,
         isRightToLeft: Bool,
+        textWidth: CGFloat? = nil,
+        padding: CGFloat = 0,
         cell: (left: CGFloat, width: CGFloat, boxWidth: CGFloat)? = nil
     ) {
         let swipe = RichLyricsAnimation.swipe(for: word, timing: self.timing)
@@ -1608,8 +1711,22 @@ final class KaraokeLayerScene {
         for time in timesMs {
             let band = RichLyricsAnimation.band(for: word, at: time, timing: self.timing)
             let points = Self.bandPoints(lit: band.lit, tail: band.tail, isRightToLeft: isRightToLeft)
-            let start = self.mappedPoint(points.start, cell: cell)
-            let end = self.mappedPoint(points.end, cell: cell)
+            var start = self.mappedPoint(points.start, cell: cell)
+            var end = self.mappedPoint(points.end, cell: cell)
+            if padding > 0, let textWidth {
+                start = Self.glowMaskPoint(
+                    start,
+                    wordWidth: textWidth,
+                    padding: padding,
+                    maskWidth: mask.bounds.width
+                )
+                end = Self.glowMaskPoint(
+                    end,
+                    wordWidth: textWidth,
+                    padding: padding,
+                    maskWidth: mask.bounds.width
+                )
+            }
             starts.append(NSValue(point: NSPoint(x: start.x, y: start.y)))
             ends.append(NSValue(point: NSPoint(x: end.x, y: end.y)))
         }
@@ -2126,21 +2243,32 @@ final class KaraokeLayerScene {
         else { return nil }
 
         let radius = self.fontSize * CGFloat(self.timing.glowRadiusEm)
-        let bandMask = self.makeBandMask(
-            width: textWidth,
-            height: max(textHeight, 1),
-            isRightToLeft: isRightToLeft
-        )
-        self.addBandAnimations(to: bandMask, word: word, isRightToLeft: isRightToLeft)
-        guard let glow = self.makeGlow(
+        guard let made = self.makeGlow(
             word: word,
             font: font,
             color: color,
             lineHeight: textHeight,
             radius: radius,
             scale: scale,
-            mask: bandMask
+            makeMask: { maskSize, padding in
+                let bandMask = self.makeBandMask(
+                    width: textWidth,
+                    height: max(textHeight, 1),
+                    isRightToLeft: isRightToLeft,
+                    maskSize: maskSize,
+                    padding: padding
+                )
+                self.addBandAnimations(
+                    to: bandMask,
+                    word: word,
+                    isRightToLeft: isRightToLeft,
+                    textWidth: textWidth,
+                    padding: padding
+                )
+                return bandMask
+            }
         ) else { return nil }
+        let glow = made.layer
         glow.isHidden = true
         wobble.addSublayer(glow)
 
@@ -2183,7 +2311,7 @@ final class KaraokeLayerScene {
                 ]
             )
         )
-        return (glow, bandMask)
+        return (glow, made.mask)
     }
 
     /// One word of a Braccato line-synced line: it fades in on its own staggered start and lifts
@@ -2438,6 +2566,7 @@ struct KaraokeLayerLineView: NSViewRepresentable {
     var style: LyricsAnimationStyle = .appleMusic
     var richTiming: RichLyricsTiming = .standard
     var isTrailingAligned: Bool = false
+    var lineEmphasis: LyricLineEmphasis = .current
 
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.colorScheme) private var colorScheme
@@ -2468,6 +2597,7 @@ struct KaraokeLayerLineView: NSViewRepresentable {
             richTiming: self.richTiming,
             isTrailingAligned: self.isTrailingAligned,
             isRightToLeft: self.layoutDirection == .rightToLeft,
+            lineEmphasis: self.lineEmphasis,
             width: width
         )
     }
@@ -2515,6 +2645,21 @@ final class KaraokeLayerHostView: NSView {
     private var scene: KaraokeLayerScene?
     private var inputs: Inputs?
     private var currentWidth: CGFloat = 0
+    private var currentScale: CGFloat = 0
+
+    /// The layer the emphasis transform and opacity are applied to. It is our own sublayer rather
+    /// than the view's backing layer: AppKit resets the backing layer's transform when it attaches
+    /// the view, which left settled rows at full scale until a hover changed their emphasis again.
+    private struct AppliedEmphasis: Equatable {
+        let emphasis: LyricLineEmphasis
+        let trailing: Bool
+        let bounds: CGSize
+    }
+
+    private let emphasisLayer = CALayer()
+    private var lineEmphasis: LyricLineEmphasis = .current
+    private var lineEmphasisTrailing = false
+    private var appliedEmphasis: AppliedEmphasis?
 
     private var line: SyncedLyricLine?
     private var words: [KaraokeWord] = []
@@ -2531,14 +2676,20 @@ final class KaraokeLayerHostView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        self.wantsLayer = true
-        self.layer?.masksToBounds = false
+        self.configureLayers()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
+        self.configureLayers()
+    }
+
+    private func configureLayers() {
         self.wantsLayer = true
         self.layer?.masksToBounds = false
+        self.emphasisLayer.anchorPoint = CGPoint(x: 0, y: 0.5)
+        self.emphasisLayer.masksToBounds = false
+        self.layer?.addSublayer(self.emphasisLayer)
     }
 
     /// Nothing in a line is a target; the row above owns the seek tap.
@@ -2546,15 +2697,30 @@ final class KaraokeLayerHostView: NSView {
 
     override func layout() {
         super.layout()
-        if self.bounds.width > 0.5, self.inputs != nil,
-           self.scene == nil || abs(self.bounds.width - self.currentWidth) > 0.5
-        {
-            self.rebuildScene(width: self.bounds.width)
+        if self.bounds.width > 0.5, self.inputs != nil {
+            let widthChanged = abs(self.bounds.width - self.currentWidth) > 0.5
+            let scaleChanged = self.currentScale > 0 && abs(self.backingScale - self.currentScale) > 0.01
+            if self.scene == nil || widthChanged || scaleChanged {
+                self.rebuildScene(width: self.bounds.width)
+            }
+        }
+        if self.inputs != nil {
+            self.applyLineEmphasis(animated: false)
+        }
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if self.inputs != nil {
+            self.applyLineEmphasis(animated: false)
         }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if self.inputs != nil {
+            self.applyLineEmphasis(animated: false)
+        }
         self.updateTicking()
     }
 
@@ -2567,9 +2733,15 @@ final class KaraokeLayerHostView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        if self.inputs != nil, self.bounds.width > 0.5 {
-            self.rebuildScene(width: self.bounds.width)
-        }
+        // AppKit calls this for the whole subtree whenever SwiftUI changes a view's frame
+        // transform — every frame of a scroll or emphasis animation — not only when the
+        // display scale changes. Rebuilding on every callback rebuilt every visible row's
+        // whole scene per animation frame, which is what made line changes stutter. Only a
+        // real scale change needs fresh text rasters.
+        guard self.inputs != nil, self.bounds.width > 0.5, self.currentScale > 0 else { return }
+        let scale = self.backingScale
+        guard abs(scale - self.currentScale) > 0.01 else { return }
+        self.rebuildScene(width: self.bounds.width)
     }
 
     func update(
@@ -2589,6 +2761,7 @@ final class KaraokeLayerHostView: NSView {
         richTiming: RichLyricsTiming,
         isTrailingAligned: Bool,
         isRightToLeft: Bool,
+        lineEmphasis: LyricLineEmphasis,
         width: CGFloat
     ) {
         self.line = line
@@ -2598,6 +2771,11 @@ final class KaraokeLayerHostView: NSView {
         self.style = style
         self.clock = clock
         self.minimumFrameInterval = minimumFrameInterval
+        let emphasisChanged = self.appliedEmphasis.map {
+            $0.emphasis != lineEmphasis || $0.trailing != isTrailingAligned
+        } ?? false
+        self.lineEmphasis = lineEmphasis
+        self.lineEmphasisTrailing = isTrailingAligned
 
         let inputs = Inputs(
             layout: layout,
@@ -2621,7 +2799,8 @@ final class KaraokeLayerHostView: NSView {
         }
         let widthKnown = width > 0.5
         let widthChanged = widthKnown && abs(width - self.currentWidth) > 0.5
-        if widthKnown, self.scene == nil || inputsChanged || widthChanged {
+        let scaleChanged = widthKnown && self.currentScale > 0 && abs(self.backingScale - self.currentScale) > 0.01
+        if widthKnown, self.scene == nil || inputsChanged || widthChanged || scaleChanged {
             self.inputs = inputs
             self.rebuildScene(width: width)
         }
@@ -2632,6 +2811,105 @@ final class KaraokeLayerHostView: NSView {
         } else {
             self.renderStatic()
         }
+        self.applyLineEmphasis(animated: emphasisChanged && self.window != nil)
+    }
+
+    // MARK: Row emphasis
+
+    /// Puts the row's line emphasis (opacity, scale about the singer's edge, and drift) on the
+    /// dedicated emphasis layer that wraps the scene.
+    ///
+    /// The surrounding SwiftUI row leaves these properties alone for layer-drawn rows. SwiftUI
+    /// animating them over an `NSViewRepresentable` re-ran its attribute graph and AppKit layout
+    /// for the whole visible column on every frame of a line change; animating this layer keeps
+    /// the same motion without any SwiftUI work per frame. The layer is our own sublayer, not the
+    /// view's backing layer, because AppKit resets a backing layer's transform when it attaches the
+    /// view. Its anchor is its leading edge at vertical centre, so a scale pivots there; for a
+    /// trailing row the scale's half-width offset moves the pivot to that edge instead.
+    private func applyLineEmphasis(animated: Bool) {
+        self.syncEmphasisLayerGeometry()
+        let emphasis = self.lineEmphasis
+        let trailing = self.lineEmphasisTrailing
+        let size = self.bounds.size
+        guard size.width > 0.5, size.height > 0.5,
+              self.emphasisLayer.superlayer === self.layer
+        else { return }
+        let target = AppliedEmphasis(emphasis: emphasis, trailing: trailing, bounds: size)
+        if self.appliedEmphasis == target { return }
+
+        let layer = self.emphasisLayer
+        let scale = emphasis.scale
+        let anchor = CGPoint(x: layer.anchorPoint.x * size.width, y: layer.anchorPoint.y * size.height)
+        let targetAnchor = CGPoint(x: trailing ? size.width : 0, y: size.height / 2)
+        // The emphasis layer sits in the host layer's coordinate space; its axis is y-up unless
+        // the host layer is geometry-flipped. The drift is a screen-space offset (positive down).
+        let flippedParent = layer.superlayer?.isGeometryFlipped ?? false
+        let driftY = flippedParent ? emphasis.drift : -emphasis.drift
+        var transform = CATransform3DIdentity
+        transform.m11 = scale
+        transform.m22 = scale
+        transform.m41 = (1 - scale) * (targetAnchor.x - anchor.x)
+        transform.m42 = (1 - scale) * (targetAnchor.y - anchor.y) + driftY
+        let opacity = Float(emphasis.opacity)
+
+        let emphasisAnimations = layer.animationKeys()?.contains { $0.hasPrefix("lineEmphasis.") } ?? false
+        let fromTransform: CATransform3D
+        let fromOpacity: Float
+        if emphasisAnimations, let presentation = layer.presentation() {
+            fromTransform = presentation.transform
+            fromOpacity = presentation.opacity
+        } else {
+            fromTransform = layer.transform
+            fromOpacity = layer.opacity
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.transform = transform
+        layer.opacity = opacity
+        CATransaction.commit()
+
+        self.appliedEmphasis = target
+
+        layer.removeAnimation(forKey: "lineEmphasis.transform")
+        layer.removeAnimation(forKey: "lineEmphasis.opacity")
+        guard animated else { return }
+        let duration = KaraokeTiming.standard.scrollLeadMs / 1000
+        let timing = CAMediaTimingFunction(name: .easeInEaseOut)
+        let transformAnimation = CABasicAnimation(keyPath: "transform")
+        transformAnimation.fromValue = NSValue(caTransform3D: fromTransform)
+        transformAnimation.toValue = NSValue(caTransform3D: transform)
+        transformAnimation.duration = duration
+        transformAnimation.timingFunction = timing
+        layer.add(transformAnimation, forKey: "lineEmphasis.transform")
+        let opacityAnimation = CABasicAnimation(keyPath: "opacity")
+        opacityAnimation.fromValue = fromOpacity
+        opacityAnimation.toValue = opacity
+        opacityAnimation.duration = duration
+        opacityAnimation.timingFunction = timing
+        layer.add(opacityAnimation, forKey: "lineEmphasis.opacity")
+    }
+
+    /// Keeps the emphasis wrapper covering the host view's bounds, with its anchor at the leading
+    /// edge's vertical centre.
+    private func syncEmphasisLayerGeometry() {
+        guard let hostLayer = self.layer else { return }
+        if self.emphasisLayer.superlayer !== hostLayer {
+            self.emphasisLayer.removeFromSuperlayer()
+            hostLayer.addSublayer(self.emphasisLayer)
+        }
+        let size = self.bounds.size
+        guard size.width > 0.5, size.height > 0.5 else { return }
+        let bounds = CGRect(origin: .zero, size: size)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.emphasisLayer.anchorPoint = CGPoint(x: 0, y: 0.5)
+        self.emphasisLayer.bounds = bounds
+        self.emphasisLayer.position = CGPoint(x: 0, y: size.height / 2)
+        if let root = self.scene?.rootLayer, root.frame.size != size {
+            root.frame = bounds
+        }
+        CATransaction.commit()
     }
 
     // MARK: Scene
@@ -2643,6 +2921,9 @@ final class KaraokeLayerHostView: NSView {
     private func rebuildScene(width: CGFloat) {
         guard let inputs = self.inputs else { return }
         self.currentWidth = width
+        let scale = self.backingScale
+        self.currentScale = scale
+        self.syncEmphasisLayerGeometry()
         let scene = KaraokeLayerScene(
             layout: inputs.layout,
             textColor: self.resolve(inputs.color, colorScheme: inputs.colorScheme),
@@ -2655,15 +2936,15 @@ final class KaraokeLayerHostView: NSView {
             timing: inputs.richTiming,
             isTrailingAligned: inputs.isTrailingAligned,
             isRightToLeft: inputs.isRightToLeft,
-            scale: self.backingScale,
+            scale: scale,
             staticState: inputs.staticState
         )
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        self.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+        self.scene?.rootLayer.removeFromSuperlayer()
         scene.rootLayer.frame = CGRect(origin: .zero, size: self.bounds.size)
-        self.layer?.addSublayer(scene.rootLayer)
+        self.emphasisLayer.addSublayer(scene.rootLayer)
         CATransaction.commit()
         self.scene = scene
 

@@ -469,6 +469,12 @@ struct ArtistDetailView: View {
     /// Promotes the artist's newest release: cover, year, title and kind on a quiet tile whose whole
     /// surface opens the album or single, with a play control of its own on the trailing edge.
     private func latestReleaseCard(_ release: ArtistLatestRelease) -> some View {
+        ShareAnchorHost { anchor in
+            self.latestReleaseCardContent(release, shareAnchor: anchor)
+        }
+    }
+
+    private func latestReleaseCardContent(_ release: ArtistLatestRelease, shareAnchor: ShareAnchor?) -> some View {
         ZStack(alignment: .trailing) {
             NavigationLink(value: self.playlistFromAlbum(release.album)) {
                 HStack(spacing: 12) {
@@ -531,7 +537,8 @@ struct ArtistDetailView: View {
                 album: release.album,
                 client: self.viewModel.client,
                 playerService: self.playerService,
-                showsViewAlbum: true
+                showsViewAlbum: true,
+                shareAnchor: shareAnchor
             )
         }
     }
@@ -617,16 +624,19 @@ struct ArtistDetailView: View {
     /// can neither keep a stale width nor widen the page it sits in.
     private func topSongRow(_ song: Song, index: Int, natural: ArtistTopSongLayout.Natural) -> some View {
         GeometryReader { proxy in
-            self.topSongRowContent(
-                song,
-                index: index,
-                layout: ArtistTopSongLayout.fitting(natural: natural, in: proxy.size.width)
-            )
+            ShareAnchorHost { anchor in
+                self.topSongRowContent(
+                    song,
+                    index: index,
+                    layout: ArtistTopSongLayout.fitting(natural: natural, in: proxy.size.width),
+                    shareAnchor: anchor
+                )
+            }
         }
         .frame(height: ArtistTopSongLayout.rowHeight)
     }
 
-    private func topSongRowContent(_ song: Song, index: Int, layout: ArtistTopSongLayout) -> some View {
+    private func topSongRowContent(_ song: Song, index: Int, layout: ArtistTopSongLayout, shareAnchor: ShareAnchor?) -> some View {
         HStack(spacing: 8) {
             Button {
                 // Fetch all songs and play as queue starting from the selected song
@@ -726,7 +736,7 @@ struct ArtistDetailView: View {
 
                 Divider()
 
-                ShareContextMenu.menuItem(for: song)
+                ShareContextMenu.menuItem(for: song, anchor: shareAnchor)
 
                 Divider()
 

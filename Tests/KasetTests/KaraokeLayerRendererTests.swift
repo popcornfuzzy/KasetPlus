@@ -1,7 +1,9 @@
+import AppKit
 import CoreGraphics
 import CoreImage
 import Foundation
 import QuartzCore
+import SwiftUI
 import Testing
 @testable import Kaset
 
@@ -141,6 +143,12 @@ struct KaraokeLayerRendererTests {
             #expect(glow.filters == nil)
             let glowSource = try #require(glow.sublayers?.first)
             #expect(glowSource.contents != nil)
+            let glowMask = try #require(glowSource.mask as? CAGradientLayer)
+            #expect(glowMask.bounds.size == glowSource.bounds.size)
+            #expect(glowMask.position == .zero)
+            #expect(glow.position.x < 0 && glow.position.y < 0)
+            #expect(glow.frame.maxX > container.bounds.width)
+            #expect(glow.frame.maxY > container.bounds.height)
             #expect(glow.animation(forKey: "visibility") is CAKeyframeAnimation)
             #expect(glow.animation(forKey: "glowOpacity") is CAKeyframeAnimation)
 
@@ -379,6 +387,155 @@ struct KaraokeLayerRendererTests {
         }
     }
 
+    @Test("A row's line emphasis animates on the host layer without rebuilding its scene")
+    func lineEmphasisAnimatesOnHostLayer() throws {
+        let line = Self.line(
+            "alpha bravo",
+            words: [TimedWord(timeInMs: 0, word: "alpha"), TimedWord(timeInMs: 800, word: " bravo")],
+            duration: 2000
+        )
+        let layout = KaraokeLineLayout(line: line, fontSize: 20, style: .braccato)
+        let clock = LyricsPlaybackClock()
+
+        let host = KaraokeLayerHostView()
+        host.frame = NSRect(x: 0, y: 0, width: 320, height: 40)
+        let window = NSWindow(
+            contentRect: host.frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.alphaValue = 0
+        window.contentView = host
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+
+        func update(_ emphasis: LyricLineEmphasis, trailing: Bool = false) {
+            host.update(
+                layout: layout,
+                line: line,
+                status: .upcoming,
+                isLive: false,
+                clock: clock,
+                minimumFrameInterval: nil,
+                color: .white,
+                colorScheme: .dark,
+                dimOpacity: 0.32,
+                emphasis: 1,
+                showsGlow: true,
+                lineSpacing: 2,
+                style: .braccato,
+                richTiming: .braccato,
+                isTrailingAligned: trailing,
+                isRightToLeft: false,
+                lineEmphasis: emphasis,
+                width: 320
+            )
+        }
+
+        update(.current)
+        // The emphasis lives on a child layer, not the AppKit-managed backing layer: AppKit
+        // resets the backing layer's transform when it attaches the view.
+        let layer = try #require(host.layer?.sublayers?.first)
+        #expect(abs(layer.opacity - 1) < 0.001)
+        #expect(layer.animation(forKey: "lineEmphasis.opacity") == nil)
+        let root = try #require(layer.sublayers?.first)
+
+        let leaving = LyricLineEmphasis.values(distance: -1)
+        update(leaving)
+        // The emphasis is the layer's own: the scene is kept, not rebuilt.
+        #expect(layer.sublayers?.first === root)
+        #expect(abs(Double(layer.opacity) - leaving.opacity) < 0.001)
+        #expect(abs(layer.transform.m11 - leaving.scale) < 0.0001)
+        #expect(abs(layer.transform.m22 - leaving.scale) < 0.0001)
+        // Leading anchor: the scale pivots on the leading edge, drift follows screen direction.
+        let size = layer.bounds.size
+        let anchor = CGPoint(x: layer.anchorPoint.x * size.width, y: layer.anchorPoint.y * size.height)
+        let flippedParent = layer.superlayer?.isGeometryFlipped ?? false
+        let leadingDrift = (1 - leaving.scale) * (size.height / 2 - anchor.y)
+            + (flippedParent ? leaving.drift : -leaving.drift)
+        #expect(abs(layer.transform.m41 - (1 - leaving.scale) * (0 - anchor.x)) < 0.01)
+        #expect(abs(layer.transform.m42 - leadingDrift) < 0.01)
+        let transformAnimation = try #require(layer.animation(forKey: "lineEmphasis.transform") as? CABasicAnimation)
+        let opacityAnimation = try #require(layer.animation(forKey: "lineEmphasis.opacity") as? CABasicAnimation)
+        #expect(transformAnimation.duration == KaraokeTiming.standard.scrollLeadMs / 1000)
+        #expect(opacityAnimation.duration == KaraokeTiming.standard.scrollLeadMs / 1000)
+        #expect(transformAnimation.fromValue != nil)
+        #expect(transformAnimation.toValue != nil)
+
+        // Trailing anchor pivots on the other edge.
+        update(leaving, trailing: true)
+        #expect(abs(layer.transform.m41 - (1 - leaving.scale) * (size.width - anchor.x)) < 0.01)
+    }
+
+    @Test("Inactive rows hosted by SwiftUI keep their scaled emphasis without a hover")
+    func inactiveRowsKeepEmphasisAfterHosting() throws {
+        let lines = (0 ..< 6).map { index in
+            SyncedLyricLine(
+                timeInMs: index * 2000,
+                duration: 2000,
+                text: "alpha bravo",
+                words: [
+                    TimedWord(timeInMs: index * 2000, word: "alpha"),
+                    TimedWord(timeInMs: index * 2000 + 900, word: " bravo"),
+                ]
+            )
+        }
+        let sheet = SyncedLyrics(lines: lines, source: "EmphasisHostingTest")
+        let hosting = NSHostingView(
+            rootView: SyncedLyricsDisplayView(
+                lyrics: sheet,
+                currentTimeMs: 2500,
+                isPlaying: true,
+                statedWindowVisible: true,
+                allowsScrolling: false,
+                animationStyle: .braccato,
+                palette: .fullscreen,
+                onSeek: { _ in }
+            )
+        )
+        hosting.frame = NSRect(x: 0, y: 0, width: 640, height: 520)
+        hosting.wantsLayer = true
+        let window = NSWindow(
+            contentRect: hosting.frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.setFrameOrigin(NSPoint(x: -40_000, y: -40_000))
+        window.contentView = hosting
+        window.orderFrontRegardless()
+        hosting.layoutSubtreeIfNeeded()
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+
+        // Let SwiftUI attach the hosted rows and finish its first layout.
+        let deadline = Date().addingTimeInterval(0.35)
+        while Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+
+        func hosts(in view: NSView) -> [KaraokeLayerHostView] {
+            var found: [KaraokeLayerHostView] = []
+            if let host = view as? KaraokeLayerHostView { found.append(host) }
+            for subview in view.subviews { found += hosts(in: subview) }
+            return found
+        }
+
+        let hosted = hosts(in: hosting)
+        #expect(hosted.count >= 3)
+        let scales = hosted.compactMap { $0.layer?.sublayers?.first?.transform.m11 }
+        let opacities = hosted.compactMap { $0.layer?.sublayers?.first?.opacity }
+        #expect(scales.contains { $0 < 0.99 }, "inactive rows are still at full scale before any hover")
+        #expect(opacities.contains { $0 < 0.99 })
+    }
+
     @Test("Wrapped words are placed on more than one row")
     func wrappingAddsRows() throws {
         let line = Self.line(
@@ -494,7 +651,9 @@ struct KaraokeLayerRendererTests {
         #expect(glow.filters == nil)
         let source = try #require(glow.sublayers?.first)
         #expect(source.contents != nil)
-        #expect(source.mask is CAGradientLayer)
+        let glowMask = try #require(source.mask as? CAGradientLayer)
+        #expect(glowMask.bounds.size == source.bounds.size)
+        #expect(glowMask.position == .zero)
         #expect(glow.animation(forKey: "visibility") is CAKeyframeAnimation)
         let opacity = try #require(glow.animation(forKey: "glowOpacity") as? CAKeyframeAnimation)
         let values = try #require(opacity.values as? [NSNumber]).map(\.doubleValue)

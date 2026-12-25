@@ -73,6 +73,9 @@ struct PlaylistTrackRow: View, Equatable {
     /// Whether the add-to-playlist popover is presented for this row.
     @State private var isShowingAddToPlaylist = false
 
+    /// The row's own bounds, which its share popover aligns to.
+    @State private var shareAnchor = ShareAnchor()
+
     /// Whether the pointer is anywhere over this row.
     @State private var isPointerInside = false
 
@@ -152,6 +155,7 @@ struct PlaylistTrackRow: View, Equatable {
                     .padding(.leading, self.titleLeadingInset)
             }
         }
+        .background(ShareAnchorView(anchor: self.shareAnchor))
     }
 
     /// Where the row's title column starts: after the position column and, for a playlist, after
@@ -263,7 +267,8 @@ struct PlaylistTrackRow: View, Equatable {
             playerService: self.playerService,
             onPlay: self.onPlay,
             onAddToPlaylist: { self.isShowingAddToPlaylist = true },
-            onRemoveFromPlaylist: self.onRemoveFromPlaylist
+            onRemoveFromPlaylist: self.onRemoveFromPlaylist,
+            shareAnchor: self.shareAnchor
         )
     }
 }
@@ -338,6 +343,7 @@ struct PlaylistTrackMenuContent: View {
     let onPlay: () -> Void
     let onAddToPlaylist: () -> Void
     let onRemoveFromPlaylist: ((Song) -> Void)?
+    let shareAnchor: ShareAnchor?
 
     var body: some View {
         Button {
@@ -364,7 +370,7 @@ struct PlaylistTrackMenuContent: View {
 
         Divider()
 
-        ShareContextMenu.menuItem(for: self.song)
+        ShareContextMenu.menuItem(for: self.song, anchor: self.shareAnchor)
 
         Divider()
 

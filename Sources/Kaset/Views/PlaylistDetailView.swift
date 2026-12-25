@@ -2033,17 +2033,23 @@ private struct AlbumHeaderContextMenu: ViewModifier {
     let playerService: PlayerService
     let library: AlbumContextMenuContent.LibraryAction?
 
+    /// The header's own bounds, which its share popover aligns to.
+    @State private var shareAnchor = ShareAnchor()
+
     @ViewBuilder
     func body(content: Content) -> some View {
         if self.detail.isAlbum {
-            content.contextMenu {
-                AlbumContextMenuContent(
-                    album: self.album,
-                    client: self.client,
-                    playerService: self.playerService,
-                    library: self.library
-                )
-            }
+            content
+                .background(ShareAnchorView(anchor: self.shareAnchor))
+                .contextMenu {
+                    AlbumContextMenuContent(
+                        album: self.album,
+                        client: self.client,
+                        playerService: self.playerService,
+                        library: self.library,
+                        shareAnchor: self.shareAnchor
+                    )
+                }
         } else {
             content
         }

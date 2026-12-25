@@ -99,6 +99,7 @@ struct HomeCardMenuContent: View {
     let likeStatusManager: SongLikeStatusManager
     let playerService: PlayerService
     let libraryViewModel: LibraryViewModel?
+    let shareAnchor: ShareAnchor?
 
     var body: some View {
         switch self.item {
@@ -119,7 +120,7 @@ struct HomeCardMenuContent: View {
 
             Divider()
 
-            ShareContextMenu.menuItem(for: song)
+            ShareContextMenu.menuItem(for: song, anchor: self.shareAnchor)
 
             Divider()
 
@@ -187,7 +188,7 @@ struct HomeCardMenuContent: View {
 
             Divider()
 
-            ShareContextMenu.menuItem(for: album)
+            ShareContextMenu.menuItem(for: album, anchor: self.shareAnchor)
 
         case let .playlist(playlist):
             NavigationLink(value: playlist) {
@@ -196,7 +197,7 @@ struct HomeCardMenuContent: View {
 
             Divider()
 
-            ShareContextMenu.menuItem(for: playlist)
+            ShareContextMenu.menuItem(for: playlist, anchor: self.shareAnchor)
 
         case let .artist(artist):
             NavigationLink(value: artist) {
@@ -205,7 +206,7 @@ struct HomeCardMenuContent: View {
 
             Divider()
 
-            ShareContextMenu.menuItem(for: artist)
+            ShareContextMenu.menuItem(for: artist, anchor: self.shareAnchor)
         }
     }
 

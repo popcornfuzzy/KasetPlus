@@ -852,14 +852,11 @@ struct NowPlayingSidebarView: View {
                     LyricsSearchingCaption(horizontalPadding: 0, verticalPadding: 2)
                 }
 
-                // A better sheet usually arrives in the same update that removes the caption. It is
-                // exempted from the animation above so its rows swap without animating; only the
-                // card's layout moves with the caption.
                 self.lyricsPreview
-                    .animation(nil, value: self.syncedLyricsService.currentLyrics)
                     .frame(height: NowPlayingSidebarLayout.lyricsPreviewHeight)
             }
             .animation(.smooth(duration: 0.4), value: self.showsLyricsSearchingCaption)
+            .animation(self.reduceMotion ? nil : LyricsSurfaceMotion.reveal, value: self.lyricsPresentationPhase)
         }
         // Where the page this card opens grows out of. Measured here rather than derived from the
         // column's layout: the artwork's height, the title's line count and the overview's scroll
@@ -988,14 +985,16 @@ struct NowPlayingSidebarView: View {
                 message: String(localized: "Play a song to view its lyrics here.", comment: "No song playing lyrics message"),
                 compact: true
             )
+            .transition(.opacity)
         case .loading:
-            LyricsStateView(
-                icon: nil,
-                title: String(localized: "Loading lyrics...", comment: "Lyrics panel loading state"),
-                message: self.loadingProviderText,
-                isLoading: true,
-                compact: true
+            LyricsSkeletonView(
+                palette: .sidebarPreview,
+                compact: true,
+                statusTitle: String(localized: "Loading lyrics...", comment: "Lyrics panel loading state"),
+                statusMessage: self.loadingProviderText
             )
+            .mask(NowPlayingSidebarLayout.lyricsPreviewFadeMask)
+            .transition(LyricsSurfaceMotion.skeletonSwap(reduceMotion: self.reduceMotion))
         case let .synced(synced):
             // The clock stream stops at the sheet (`LyricsClockReader`): this column's artwork,
             // cards and wash do not change with playback, and rebuilding all of them ten times a
@@ -1013,8 +1012,13 @@ struct NowPlayingSidebarView: View {
                     palette: .sidebarPreview,
                     onSeek: { _ in self.expand(to: .lyrics) }
                 )
+                // A better sheet usually arrives in the same update that removes the caption.
+                // Exempt only the sheet (not its branch's transition) so its rows swap without
+                // animating; only the card's layout moves with the caption.
+                .animation(nil, value: self.syncedLyricsService.currentLyrics)
             }
             .mask(NowPlayingSidebarLayout.lyricsPreviewFadeMask)
+            .transition(LyricsSurfaceMotion.contentReveal(reduceMotion: self.reduceMotion))
         case .plain:
             LyricsStateView(
                 icon: "text.quote",
@@ -1022,6 +1026,7 @@ struct NowPlayingSidebarView: View {
                 message: String(localized: "Open them to read the whole song."),
                 compact: true
             )
+            .transition(LyricsSurfaceMotion.contentReveal(reduceMotion: self.reduceMotion))
         case .unavailable:
             LyricsStateView(
                 icon: "music.note",
@@ -1030,6 +1035,7 @@ struct NowPlayingSidebarView: View {
                     ?? String(localized: "There aren't any lyrics available for this song."),
                 compact: true
             )
+            .transition(.opacity)
         }
     }
 
@@ -1102,13 +1108,15 @@ struct NowPlayingSidebarView: View {
                     title: String(localized: "No Song Playing"),
                     message: String(localized: "Play a song to view its lyrics here.", comment: "No song playing lyrics message")
                 )
+                .transition(.opacity)
             case .loading:
-                LyricsStateView(
-                    icon: nil,
-                    title: String(localized: "Loading lyrics...", comment: "Lyrics panel loading state"),
-                    message: self.loadingProviderText,
-                    isLoading: true
+                LyricsSkeletonView(
+                    palette: .lyricsPage,
+                    lineFontSize: NowPlayingSidebarLayout.lyricsPageLineFontSize,
+                    statusTitle: String(localized: "Loading lyrics...", comment: "Lyrics panel loading state"),
+                    statusMessage: self.loadingProviderText
                 )
+                .transition(LyricsSurfaceMotion.skeletonSwap(reduceMotion: self.reduceMotion))
             case let .synced(synced):
                 VStack(spacing: 0) {
                     LyricsClockReader { currentTimeMs, isPlaying, isFullscreenPresented in
@@ -1137,6 +1145,7 @@ struct NowPlayingSidebarView: View {
                         onRefresh: { self.refreshLyrics() }
                     )
                 }
+                .transition(LyricsSurfaceMotion.contentReveal(reduceMotion: self.reduceMotion))
             case let .plain(plain):
                 VStack(spacing: 0) {
                     ScrollView {
@@ -1162,6 +1171,7 @@ struct NowPlayingSidebarView: View {
                         onRefresh: { self.refreshLyrics() }
                     )
                 }
+                .transition(LyricsSurfaceMotion.contentReveal(reduceMotion: self.reduceMotion))
             case let .unavailable(message):
                 VStack(spacing: 0) {
                     LyricsStateView(
@@ -1179,8 +1189,10 @@ struct NowPlayingSidebarView: View {
                         onRefresh: { self.refreshLyrics() }
                     )
                 }
+                .transition(.opacity)
             }
         }
+        .animation(self.reduceMotion ? nil : LyricsSurfaceMotion.reveal, value: self.lyricsPresentationPhase)
         .padding(.horizontal, NowPlayingSidebarLayout.lyricsPagePadding)
     }
 
@@ -1235,6 +1247,19 @@ struct NowPlayingSidebarView: View {
     }
 
     // MARK: - Model
+
+    private enum LyricsPresentationPhase: Equatable {
+        case loading
+        case content
+    }
+
+    /// Whether the lyric surface is waiting for its sheet or has one. Drives the swap between the
+    /// skeleton and the content; a better sheet arriving while one is already shown leaves this
+    /// unchanged so only the arrival is animated.
+    private var lyricsPresentationPhase: LyricsPresentationPhase {
+        if case .loading = self.lyricsState { return .loading }
+        return .content
+    }
 
     private var lyricsState: LyricsState {
         guard let track = self.playerService.currentTrack else { return .noTrack }

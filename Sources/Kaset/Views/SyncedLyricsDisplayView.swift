@@ -1246,6 +1246,36 @@ struct SyncedPauseRowView: View, @MainActor Equatable {
     }
 }
 
+/// The row's emphasis look.
+///
+/// SwiftUI rows animate their own opacity, scale and drift with the line-change animation. A row
+/// drawn by the Core Animation layer renderer leaves all three to its `KaraokeLayerLineView`s:
+/// SwiftUI re-evaluates an animated row containing an `NSViewRepresentable` every frame, and at a
+/// line change that made the whole visible column's SwiftUI layout cost more than the song.
+private struct SyncedLineEmphasisModifier: ViewModifier {
+    let emphasis: LyricLineEmphasis
+    let alignment: Alignment
+    let usesLayerRenderer: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if self.usesLayerRenderer {
+            content
+        } else {
+            content
+                .opacity(self.emphasis.opacity)
+                // Anchored to the edge the row sits on, so an other-singer line grows and shrinks
+                // from its own side rather than sliding across the panel.
+                .scaleEffect(self.emphasis.scale, anchor: self.alignment == .trailing ? .trailing : .leading)
+                .offset(y: self.emphasis.drift)
+                // Keyed to the resolved emphasis rather than to the status, so the row moves both
+                // when it takes or gives the baton and when the highlight moves anywhere else in
+                // the column. Never conditional: a line change is the panel's most visible motion.
+                .animation(AppAnimation.lyricEmphasis, value: self.emphasis)
+        }
+    }
+}
+
 // MARK: - SyncedLineView
 
 struct SyncedLineView: View, @MainActor Equatable {
@@ -1316,8 +1346,10 @@ struct SyncedLineView: View, @MainActor Equatable {
             style: self.style
         )
 
+        let usesLayerRenderer = self.usesLayerRenderer(layout: layout, backgroundLayout: backgroundLayout)
+
         return Group {
-            if self.usesLayerRenderer(layout: layout, backgroundLayout: backgroundLayout) {
+            if usesLayerRenderer {
                 self.layerContent(layout: layout, backgroundLayout: backgroundLayout)
             } else {
                 KaraokeTimeSource(
@@ -1333,17 +1365,18 @@ struct SyncedLineView: View, @MainActor Equatable {
             }
         }
         .frame(maxWidth: .infinity, alignment: self.alignment)
-        .opacity(self.lineEmphasis.opacity)
-        // Anchored to the edge the row sits on, so an other-singer line grows and shrinks
-        // from its own side rather than sliding across the panel.
-        .scaleEffect(self.lineEmphasis.scale, anchor: self.alignment == .trailing ? .trailing : .leading)
-        .offset(y: self.lineEmphasis.drift)
+        // A layer row animates its own emphasis on the hosted view's Core Animation layer. Letting
+        // SwiftUI animate scale, offset and opacity over an `NSViewRepresentable` re-ran its
+        // attribute graph and AppKit layout for every visible row on every frame of the line
+        // change; the transition cost more CPU per second than the karaoke fill itself.
+        .modifier(
+            SyncedLineEmphasisModifier(
+                emphasis: self.lineEmphasis,
+                alignment: self.alignment,
+                usesLayerRenderer: usesLayerRenderer
+            )
+        )
         .padding(.vertical, self.palette.rowVerticalPadding)
-        // Keyed to the resolved emphasis rather than to the status, so the row moves both when it
-        // takes or gives the baton and when the highlight moves anywhere else in the column. Never
-        // conditional: a line change is the panel's most visible motion — see the panel's
-        // initializer for the bug a conditional here caused.
-        .animation(AppAnimation.lyricEmphasis, value: self.lineEmphasis)
         .contentShape(Rectangle())
         .onTapGesture {
             self.seekAction(self.line.timeInMs)
@@ -1396,7 +1429,8 @@ struct SyncedLineView: View, @MainActor Equatable {
                     lineSpacing: self.palette.lineSpacing,
                     style: self.style,
                     richTiming: self.richTiming,
-                    isTrailingAligned: self.isTrailingAligned
+                    isTrailingAligned: self.isTrailingAligned,
+                    lineEmphasis: self.lineEmphasis
                 )
                 .fixedSize(horizontal: false, vertical: self.palette.fixesLineSize)
             }
@@ -1414,7 +1448,8 @@ struct SyncedLineView: View, @MainActor Equatable {
                     lineSpacing: self.palette.lineSpacing,
                     style: self.style,
                     richTiming: self.richTiming,
-                    isTrailingAligned: self.isTrailingAligned
+                    isTrailingAligned: self.isTrailingAligned,
+                    lineEmphasis: self.lineEmphasis
                 )
                 .fixedSize(horizontal: false, vertical: self.palette.fixesLineSize)
             }

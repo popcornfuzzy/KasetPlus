@@ -11,7 +11,10 @@ struct SearchTopResultCard: View {
     let onSelect: (SearchResultItem) -> Void
     let onQuickAction: (SearchResultItem, QuickAction) -> Void
     /// The menu the results list gives a row, so the card and its rows answer a right-click the same way.
-    let contextMenu: (SearchResultItem) -> AnyView
+    let contextMenu: (SearchResultItem, ShareAnchor) -> AnyView
+
+    /// The card's own bounds, which its share popover aligns to.
+    @State private var shareAnchor = ShareAnchor()
 
     private static let artworkSize: CGFloat = 64
     private static let cornerRadius: CGFloat = 16
@@ -76,6 +79,7 @@ struct SearchTopResultCard: View {
             .contentShape(.rect(cornerRadius: Self.cornerRadius))
         }
         .buttonStyle(.plain)
+        .background(ShareAnchorView(anchor: self.shareAnchor))
     }
 
     // MARK: - Head
@@ -129,7 +133,7 @@ struct SearchTopResultCard: View {
         }
         // On the head, not the whole card: a menu on the outer button answers the right-clicks that
         // belong to the song rows beside it, which carry menus of their own.
-        .contextMenu { self.contextMenu(self.topResult.item) }
+        .contextMenu { self.contextMenu(self.topResult.item, self.shareAnchor) }
     }
 
     private var isSong: Bool {
@@ -240,13 +244,15 @@ struct SearchTopResultCard: View {
     private var relatedStrip: some View {
         HStack(alignment: .center, spacing: 10) {
             ForEach(self.topResult.relatedItems.prefix(3)) { item in
-                self.relatedRow(item)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                ShareAnchorHost { anchor in
+                    self.relatedRow(item, anchor: anchor)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
-    private func relatedRow(_ item: SearchResultItem) -> some View {
+    private func relatedRow(_ item: SearchResultItem, anchor: ShareAnchor) -> some View {
         Button {
             self.onSelect(item)
         } label: {
@@ -294,7 +300,7 @@ struct SearchTopResultCard: View {
             .contentShape(.rect(cornerRadius: Self.rowCornerRadius))
         }
         .buttonStyle(.interactiveRow(cornerRadius: Self.rowCornerRadius))
-        .contextMenu { self.contextMenu(item) }
+        .contextMenu { self.contextMenu(item, anchor) }
     }
 
     private func rowSubtitle(_ item: SearchResultItem) -> String {

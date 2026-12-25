@@ -109,3 +109,4 @@ What becomes easier or more difficult because of this change?
 | [0077](0077-playlist-header-artwork-cache.md) | The Playlist Header Cover Reads from the Cache | Accepted |
 | [0078](0078-fullscreen-player-window-drag.md) | The Fullscreen Player Drags the Window Through the App's Own Titlebar Drag | Accepted |
 | [0079](0079-core-animation-karaoke-renderer.md) | The Classic Karaoke Wipe on Core Animation Layers | Accepted |
+| [0080](0080-share-popover-anchors.md) | Share Popovers Align to Their Row or Card | Accepted |
