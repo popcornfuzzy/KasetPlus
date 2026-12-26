@@ -5,6 +5,52 @@ import Testing
 
 @Suite("Vocal separation")
 struct VocalSeparationTests {
+    // MARK: - Live capture
+
+    @Test("Live resampler turns 48 kHz chunks into 44.1 kHz without gaps at the edges")
+    func liveResampler() {
+        var resampler = VocalLiveResampler(inputRate: 48_000, outputRate: 44_100)
+        var left = [Float]()
+        var right = [Float]()
+        let chunk = 512
+        var remaining = 48_000
+        while remaining > 0 {
+            let count = min(chunk, remaining)
+            let inputLeft = [Float](repeating: 0.5, count: count)
+            let inputRight = [Float](repeating: -0.25, count: count)
+            let output = resampler.process(left: inputLeft, right: inputRight)
+            left += output.left
+            right += output.right
+            remaining -= count
+        }
+        #expect(abs(left.count - 44_100) <= 2)
+        #expect(right.count == left.count)
+        #expect(left.allSatisfy { abs($0 - 0.5) < 0.001 })
+        #expect(right.allSatisfy { abs($0 + 0.25) < 0.001 })
+    }
+
+    @Test("Live resampler is a straight copy when the tap already runs at 44.1 kHz")
+    func liveResamplerPassthrough() {
+        var resampler = VocalLiveResampler(inputRate: 44_100, outputRate: 44_100)
+        let output = resampler.process(left: [1, 2, 3], right: [4, 5, 6])
+        #expect(output.left == [1, 2, 3])
+        #expect(output.right == [4, 5, 6])
+    }
+
+    @Test("Live PCM buffer appends chunks and copies a range with zero fill past the end")
+    func livePCMBuffer() {
+        let buffer = VocalLivePCMBuffer()
+        buffer.append(left: [1, 2, 3], right: [10, 20, 30])
+        buffer.append(left: [4, 5], right: [40, 50])
+        #expect(buffer.count == 5)
+        let whole = buffer.copy(range: 1 ..< 5)
+        #expect(whole[0] == [2, 3, 4, 5])
+        #expect(whole[1] == [20, 30, 40, 50])
+        let padded = buffer.copy(range: 4 ..< 7)
+        #expect(padded[0] == [5, 0, 0])
+        #expect(padded[1] == [50, 0, 0])
+    }
+
     // MARK: - Balance
 
     @Test("Balance keeps one stem at full level on each side of the original mix")

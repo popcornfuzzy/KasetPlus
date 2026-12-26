@@ -129,6 +129,10 @@ final class PlayerService: NSObject {
     /// High-resolution playback time in milliseconds, updated at ~10Hz when synced lyrics are active.
     var currentTimeMs: Int = 0
 
+    /// Milliseconds subtracted from the WebView clock and progress while delayed live vocal
+    /// stems play (see `VocalSeparationService.liveDelaySeconds`). Zero otherwise.
+    var webViewClockOffsetMs: Int = 0
+
     /// Total duration of current track in seconds.
     var duration: TimeInterval = 0
 

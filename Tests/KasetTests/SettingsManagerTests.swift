@@ -78,6 +78,22 @@ struct SettingsManagerTests {
         #expect(manager.preferAudioVersionsEnabled == true)
     }
 
+    @Test("Vocal balance audio defaults to live capture and persists the download choice")
+    func vocalSeparationAudioSourceDefaultsAndPersists() {
+        let suiteName = "SettingsManagerTests.vocalAudio.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let manager = SettingsManager(defaults: defaults)
+        #expect(manager.vocalSeparationAudioSource == .liveCapture)
+
+        manager.vocalSeparationAudioSource = .download
+        #expect(defaults.string(forKey: "settings.vocalSeparationAudioSource") == "download")
+
+        let reloaded = SettingsManager(defaults: defaults)
+        #expect(reloaded.vocalSeparationAudioSource == .download)
+    }
+
     @Test("Word animation defaults to Better Lyrics and is stored by its raw value")
     func lyricsAnimationStyleDefaultsAndPersists() {
         let manager = SettingsManager.shared

@@ -65,6 +65,40 @@ the README; the app never bundles the weights, and users download them explicitl
 
 Core ML is one chunk at a time (about 0.4 s per segment on an Apple Silicon Mac after warm-up).
 
+### Live capture (default): the WebView's own audio, with a delay
+
+The default source is now a prototype that takes the audio from the WebView itself, with no
+network request: `VocalSeparationLive` starts a `AudioProcessTap` over WebKit's helper processes
+(the same tap the Cast feature uses, without muting them), resamples the tap's 48 kHz stereo float
+buffers to 44.1 kHz with a linear chunk resampler (`VocalLiveResampler`), and streams overlapping
+HTDemucs segments from `VocalLivePCMBuffer` into the track's `VocalStemStream` as soon as the page
+has played the audio each segment needs. Page Web Audio capture was tried first and gives only
+zeros in WKWebView (`createMediaElementSource` on the MSE video), so the process tap is the
+working route. While the page plays audibly the samples are scaled by 1 / app volume; once
+element volume is the inaudible 0.001, they are scaled by 1000. A muted tap stops delivering audio,
+so `muteWhenTapped` stays false and the WebView's tiny volume is what silences it.
+
+HTDemucs needs a whole 7.8 s segment before it can output anything, and inference takes about
+2.4 s on the test Mac, so the separated audio can never be at the live position: it trails the page
+by `VocalSeparationService.liveDelaySeconds` (12 s: one segment, inference and margin). The page's
+clock and progress are moved back by that delay while the live mix plays: `PlayerService` has a
+`webViewClockOffsetMs` that the lyric poll (`LYRICS_TIME`) subtracts from `currentTimeMs` and
+`applyObservedPlaybackState` subtracts from `progress`, so the lyrics, progress bar and engine clock
+all describe the delayed audio. When the first segment and the delay are ready the WebView is made
+inaudible, capture gain switches to the 0.001 level, the offset is applied and the engine starts at
+capture frame 0, moving the clock and lyrics back with the audio. Live separation does not write
+the stem cache. A tap that cannot start falls back to the download path; a seek at any time, while
+live capture waits or while the mix plays, stops the current capture, gives the WebView its sound
+back at the new position, removes the clock offset and starts a new capture from there; the clock
+offset and the listener's balance return when that capture has its first delayed segment ready.
+Live separation that falls behind the clock holds the mix for up to two seconds while it catches
+up, and only then turns the balance off and restores the WebView's sound (its clock offset is
+removed). Changing track stops the live mix early (the page ends while the delayed mix is still
+playing the last seconds). The mode is a Settings > Lyrics choice ("Vocal Balance Audio"):
+`SettingsManager.vocalSeparationAudioSource` defaults to live capture, and `.download` restores
+the downloaded-stream path below; that path and the stem cache are unchanged. The setting is read
+when vocal balance starts, so a change applies to the next activation without a restart.
+
 ### Audio: the `player` endpoint, decoded natively
 
 Kaset asks the `player` endpoint for the highest-bitrate `audio/mp4` format (`itag 140`) and decodes

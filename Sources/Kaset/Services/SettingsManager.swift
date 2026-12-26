@@ -39,6 +39,7 @@ final class SettingsManager {
         static let nowPlayingSidebarEnabled = "settings.nowPlayingSidebarEnabled"
         static let nowPlayingSidebarWidth = "settings.nowPlayingSidebarWidth"
         static let preferAudioVersionsEnabled = "settings.preferAudioVersionsEnabled"
+        static let vocalSeparationAudioSource = "settings.vocalSeparationAudioSource"
         static let appearance = "settings.appearance"
     }
 
@@ -113,6 +114,33 @@ final class SettingsManager {
             case .likedMusic: .likedMusic
             case .playlists: .library
             case .lastUsed: .home // Fallback, actual value comes from lastUsedPage
+            }
+        }
+    }
+
+    // MARK: - Vocal Separation Audio Source
+
+    /// How vocal balance gets the song's audio: capture the WebView's own sound live, or fetch
+    /// and download the track's audio stream.
+    enum VocalSeparationAudioSource: String, CaseIterable, Identifiable, Sendable {
+        case liveCapture
+        case download
+
+        var id: String {
+            rawValue
+        }
+
+        var displayName: String {
+            switch self {
+            case .liveCapture: String(localized: "Live Capture")
+            case .download: String(localized: "Download Track Audio")
+            }
+        }
+
+        var detail: String {
+            switch self {
+            case .liveCapture: String(localized: "Captures the page's own sound. No download; the mix trails the song by about 12 seconds.")
+            case .download: String(localized: "Fetches and downloads the track's audio. No delay; the separated stems are cached for later.")
             }
         }
     }
@@ -448,6 +476,13 @@ final class SettingsManager {
         }
     }
 
+    /// How vocal balance gets the song's audio. Defaults to live capture, which needs no download.
+    var vocalSeparationAudioSource: VocalSeparationAudioSource {
+        didSet {
+            self.defaults.set(self.vocalSeparationAudioSource.rawValue, forKey: Keys.vocalSeparationAudioSource)
+        }
+    }
+
     // MARK: - Initialization
 
     /// - Parameter defaults: the store to read and write. The app's own by default; the keys are the
@@ -504,6 +539,8 @@ final class SettingsManager {
         self.preferAudioVersionsEnabled = self.defaults.object(forKey: Keys.preferAudioVersionsEnabled) as? Bool ?? true
         self.appearance = self.defaults.string(forKey: Keys.appearance)
             .flatMap(AppAppearance.init(rawValue:)) ?? .system
+        self.vocalSeparationAudioSource = self.defaults.string(forKey: Keys.vocalSeparationAudioSource)
+            .flatMap(VocalSeparationAudioSource.init(rawValue:)) ?? .liveCapture
 
         if let rawValue = self.defaults.string(forKey: Keys.mediaControlStyle),
            let style = MediaControlStyle(rawValue: rawValue)

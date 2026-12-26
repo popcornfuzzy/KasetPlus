@@ -1371,7 +1371,8 @@ final class SingletonPlayerWebView {
             if type == "LYRICS_TIME" {
                 if let time = body["time"] as? Double {
                     Task.detached { @MainActor in
-                        playerService.currentTimeMs = Int(time * 1000)
+                        let offsetMs = playerService.webViewClockOffsetMs
+                        playerService.currentTimeMs = max(0, Int(time * 1000) - offsetMs)
                     }
                 }
                 return

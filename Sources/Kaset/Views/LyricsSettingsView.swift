@@ -75,6 +75,21 @@ struct LyricsSettingsView: View {
                 }
             }
 
+            // MARK: - Vocal balance
+
+            Section {
+                Picker("Vocal Balance Audio", selection: self.$settings.vocalSeparationAudioSource) {
+                    ForEach(SettingsManager.VocalSeparationAudioSource.allCases) { source in
+                        Text(source.displayName).tag(source)
+                    }
+                }
+                .pickerStyle(.radioGroup)
+            } header: {
+                Text("Vocal Balance")
+            } footer: {
+                Text(self.settings.vocalSeparationAudioSource.detail)
+            }
+
             // MARK: - Providers
 
             Section {
