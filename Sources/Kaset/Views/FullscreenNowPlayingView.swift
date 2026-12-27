@@ -22,7 +22,7 @@ struct FullscreenNowPlayingView: View {
         static let pausedArtworkScale: CGFloat = 0.94
     }
 
-    /// How far a new track's artwork travels in from the side it was skipped from, in points.
+    /// How far the scrubber and the track meta travel in behind a new cover, in points.
     private static let trackArrivalDistance: CGFloat = 26
 
 
@@ -57,12 +57,25 @@ struct FullscreenNowPlayingView: View {
     /// When the reader asked to leave, so the exit can report how long it took to land. The one number
     /// that says whether "leaving sometimes takes really long" is happening in the build in front of them.
     @State private var dismissalRequestedAt: Date?
-    /// How far the incoming artwork is currently nudged off its resting place: positive for a skip
-    /// forward, negative for a skip back, zero when nothing is arriving.
-    @State private var trackArrivalOffset: CGFloat = 0
-    /// Queue row the last track change animated from, so a change can tell which way it went.
-    /// `nil` while the queue has no highlight (YouTube autoplay, standalone episodes).
+    /// The track artwork the card is showing, so a track change can leave its cover behind.
+    @State private var displayedArtwork: FullscreenArtworkSnapshot?
+    /// The last artwork asked for, so an unchanged track does not start another load.
+    @State private var requestedArtwork: FullscreenArtworkSnapshot?
+    /// Which way a track change travels: forward puts the old cover out to the left and the new one
+    /// in from the right; backward is the reverse, for a skip back.
+    @State private var artworkSwapDirection: FullscreenArtworkSwap.Direction = .forward
+    /// Queue row the last track change started from, so a skip can tell forward from back.
     @State private var lastTrackQueueIndex: Int?
+    /// The still cover the card draws. It comes from `ImageCache` directly so both covers of a swap
+    /// are already decoded when the move starts.
+    @State private var currentArtworkImage: NSImage?
+    /// The previous cover's image, drawn sliding out to the left while the new one arrives.
+    @State private var outgoingArtworkImage: NSImage?
+    /// How far the cover swap has moved: 0 is the old cover at rest with the new one off the right,
+    /// 1 is the new cover at rest.
+    @State private var artworkSwapProgress: CGFloat = 1
+    @State private var artworkSwapTask: Task<Void, Never>?
+    @State private var artworkLoadTask: Task<Void, Never>?
     /// Whether the pointer is inside the left column, so the transport buttons fade in.
     @State private var isLeftColumnHovered = false
     /// Which seek is the latest, so one that lands late cannot unlock a drag that began after it.
@@ -184,9 +197,19 @@ struct FullscreenNowPlayingView: View {
         }
         .onChange(of: self.playerService.currentTrack?.videoId) { _, newVideoId in
             self.vocalSeparationService.deactivate()
+            let queueIndex = self.playerService.queueHighlightIndex
+            if let queueIndex, let previousIndex = self.lastTrackQueueIndex, queueIndex < previousIndex {
+                self.artworkSwapDirection = .backward
+            } else {
+                self.artworkSwapDirection = .forward
+            }
+            self.lastTrackQueueIndex = queueIndex
+            self.scheduleArtworkLoad()
             guard self.playerService.showFullscreenNowPlaying else { return }
             self.startLyricsLoad(for: newVideoId)
-            self.animateTrackArrival()
+        }
+        .onChange(of: self.playerService.currentTrack?.thumbnailURL) { _, _ in
+            self.scheduleArtworkLoad()
         }
         .onChange(of: self.playerService.observedWebMetadata) { _, _ in
             self.retryLyricsLoadIfMetadataImproved()
@@ -265,7 +288,7 @@ struct FullscreenNowPlayingView: View {
                 // card's own geometry follows the entrance's scale and offset, so measuring it reported
                 // a shrinking, moving target — the cover then flew toward a frame that ran away from it.
                 ZStack {
-                    self.artworkCard
+                    self.artworkCard(side: mediaWidth)
                         .frame(minWidth: mediaWidth, idealWidth: mediaWidth, maxWidth: mediaWidth, maxHeight: mediaWidth)
                         // The real card is what flies: it is the image the reader pressed in the bar, so
                         // it is the image that has to travel. Nothing is swapped in at the end.
@@ -284,16 +307,14 @@ struct FullscreenNowPlayingView: View {
                 self.progressScrubber
                     .frame(width: mediaWidth)
                     .padding(.top, 2)
-                    .opacity(self.chromeProgress)
-                    .offset(y: 18 * (1 - self.chromeProgress))
+                    .opacity(self.chromeProgress * self.trackArrivalOpacity)
+                    .offset(x: self.trackArrivalOffset, y: 18 * (1 - self.chromeProgress))
 
                 self.trackMeta
                     .frame(width: mediaWidth)
-                    .opacity(self.chromeProgress)
-                    .offset(y: 18 * (1 - self.chromeProgress))
+                    .opacity(self.chromeProgress * self.trackArrivalOpacity)
+                    .offset(x: self.trackArrivalOffset, y: 18 * (1 - self.chromeProgress))
             }
-            .offset(x: self.trackArrivalOffset)
-            .opacity(self.trackArrivalOpacity)
 
             // The transport row keeps its slot whether or not it is drawn, so revealing it on hover
             // can never land on top of the title above it. Hidden, it is only empty room the column
@@ -310,36 +331,186 @@ struct FullscreenNowPlayingView: View {
         }
     }
 
-    /// The arriving artwork's opacity: it fades up as it travels back to its resting place, so a
-    /// skip reads as one motion rather than a jump.
-    private var trackArrivalOpacity: Double {
-        let travelled = min(abs(self.trackArrivalOffset) / Self.trackArrivalDistance, 1)
-        return 1 - 0.55 * travelled
+    /// How far the scrubber and the track meta still sit off their rest place, in points: they follow
+    /// the new cover in from the same side.
+    private var trackArrivalOffset: CGFloat {
+        self.artworkSwapDirection.sign * (1 - self.artworkSwapProgress) * Self.trackArrivalDistance
     }
 
-    /// Falls the artwork back to full size and full presence from the side a skip came from, and
-    /// does nothing at all when the track changed for another reason (the first song of a session,
-    /// YouTube autoplay, a station) or when Reduce Motion is on.
-    @MainActor
-    private func animateTrackArrival() {
-        let queueIndex = self.playerService.queueHighlightIndex
-        defer { self.lastTrackQueueIndex = queueIndex }
+    /// Opacity of the scrubber and the track meta while they arrive behind the new cover.
+    private var trackArrivalOpacity: Double {
+        1 - 0.55 * (1 - self.artworkSwapProgress)
+    }
 
-        guard self.playerService.showFullscreenNowPlaying,
-              !self.reduceMotion,
-              let queueIndex,
-              let previousIndex = self.lastTrackQueueIndex,
-              queueIndex != previousIndex
-        else {
-            self.trackArrivalOffset = 0
+    /// The track's artwork as the swap needs it: the id and the URLs the card draws.
+    private func artworkSnapshot() -> FullscreenArtworkSnapshot? {
+        guard let track = self.playerService.currentTrack else { return nil }
+        return FullscreenArtworkSnapshot(
+            videoId: track.videoId,
+            url: track.thumbnailURL?.highQualityThumbnailURL,
+            fallbackURL: track.thumbnailURL
+        )
+    }
+
+    /// Loads the cover for the current track in the background. The swap starts when the image has
+    /// arrived, so the old cover stays on screen instead of being replaced by a placeholder.
+    @MainActor
+    private func scheduleArtworkLoad() {
+        guard let snapshot = self.artworkSnapshot() else { return }
+        if self.requestedArtwork == snapshot { return }
+        self.requestedArtwork = snapshot
+        self.artworkLoadTask?.cancel()
+        // A cover the app already decoded goes on the card now, so the swap does not wait a turn.
+        if let cached = Self.cachedArtworkImage(for: snapshot) {
+            self.artworkLoadTask = nil
+            self.applyLoadedArtwork(cached, snapshot: snapshot)
+            return
+        }
+        self.artworkLoadTask = Task { @MainActor in
+            var retryIndex = 0
+            while !Task.isCancelled {
+                let image = await Self.loadArtworkImage(for: snapshot)
+                guard !Task.isCancelled else { return }
+                if let image {
+                    self.applyLoadedArtwork(image, snapshot: snapshot)
+                    return
+                }
+                // Failed: show the placeholder once, then keep trying quietly while the track is up.
+                if retryIndex == 0 {
+                    self.applyLoadedArtwork(nil, snapshot: snapshot)
+                }
+                let delay = min(1 << min(retryIndex, 5), 30)
+                try? await Task.sleep(for: .seconds(delay))
+                retryIndex += 1
+            }
+        }
+    }
+
+    /// The artwork's URL candidates, best quality first, ending with the exact URLs.
+    private static func artworkCandidates(for snapshot: FullscreenArtworkSnapshot) -> [URL] {
+        var candidates: [URL] = []
+        if let url = snapshot.url {
+            candidates.append(contentsOf: url.highQualityThumbnailCandidates)
+            candidates.append(url)
+        }
+        if let fallback = snapshot.fallbackURL {
+            candidates.append(contentsOf: fallback.highQualityThumbnailCandidates)
+            candidates.append(fallback)
+        }
+        var seen: Set<String> = []
+        return candidates.filter { seen.insert($0.absoluteString).inserted }
+    }
+
+    /// The fullscreen-size decode for a snapshot when it is already in memory, without a task hop.
+    private static func cachedArtworkImage(for snapshot: FullscreenArtworkSnapshot) -> NSImage? {
+        let targetSize = CGSize(
+            width: FullscreenArtworkGeometry.maxSide,
+            height: FullscreenArtworkGeometry.maxSide
+        )
+        for candidate in self.artworkCandidates(for: snapshot) {
+            if let cached = ImageCache.shared.cachedImage(for: candidate, targetSize: targetSize) {
+                return cached
+            }
+        }
+        return nil
+    }
+
+    /// Loads the fullscreen-size decode for a snapshot, from memory when it is already there.
+    private static func loadArtworkImage(for snapshot: FullscreenArtworkSnapshot) async -> NSImage? {
+        if let cached = self.cachedArtworkImage(for: snapshot) {
+            return cached
+        }
+        let targetSize = CGSize(
+            width: FullscreenArtworkGeometry.maxSide,
+            height: FullscreenArtworkGeometry.maxSide
+        )
+        for candidate in self.artworkCandidates(for: snapshot) {
+            if let image = await ImageCache.shared.image(for: candidate, targetSize: targetSize) {
+                return image
+            }
+        }
+        return nil
+    }
+
+    /// Puts a loaded cover on the card. A cover for a new track swaps in once the image is really
+    /// there, so the old cover is never replaced by a placeholder on the way; a same-track URL
+    /// upgrade (YouTube rotating the thumbnail) just replaces the picture in place.
+    @MainActor
+    private func applyLoadedArtwork(_ image: NSImage?, snapshot: FullscreenArtworkSnapshot) {
+        let previousSnapshot = self.displayedArtwork
+        let previousImage = self.currentArtworkImage
+
+        if let previousSnapshot, previousSnapshot.videoId == snapshot.videoId {
+            guard let image else { return }
+            self.displayedArtwork = snapshot
+            if self.reduceMotion {
+                self.currentArtworkImage = image
+            } else {
+                withAnimation(.easeIn(duration: 0.2)) { self.currentArtworkImage = image }
+            }
             return
         }
 
-        // The nudge has to be on screen for a frame before it can be animated away from, so the
-        // fall back to rest happens in the next update.
-        self.trackArrivalOffset = queueIndex > previousIndex ? Self.trackArrivalDistance : -Self.trackArrivalDistance
-        Task { @MainActor in
-            withAnimation(AppAnimation.smooth) { self.trackArrivalOffset = 0 }
+        self.displayedArtwork = snapshot
+        guard let image else {
+            self.currentArtworkImage = nil
+            self.outgoingArtworkImage = nil
+            self.artworkSwapProgress = 1
+            return
+        }
+
+        if self.playerService.showFullscreenNowPlaying,
+           !self.reduceMotion,
+           previousSnapshot != nil,
+           let previousImage
+        {
+            self.outgoingArtworkImage = previousImage
+            self.currentArtworkImage = image
+            self.startArtworkSwap(previous: previousSnapshot?.videoId, next: snapshot.videoId)
+        } else {
+            self.currentArtworkImage = image
+            self.outgoingArtworkImage = nil
+            self.artworkSwapProgress = 1
+        }
+    }
+
+    /// Runs the two-cover move: the old cover leaves to the left while the new one arrives from the
+    /// right. Both images are already decoded and stay opaque, so the move is a slide, not a fade.
+    @MainActor
+    private func startArtworkSwap(previous: String?, next: String) {
+        let directionName = self.artworkSwapDirection == .forward ? "forward" : "backward"
+        let message = "Fullscreen artwork swap started: \(previous ?? "none") -> \(next) (\(directionName))"
+        DiagnosticsLogger.ui.notice("\(message, privacy: .public)")
+        self.artworkSwapTask?.cancel()
+        // The start position has to be on screen for a frame before the move can leave it.
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            self.artworkSwapProgress = 0
+        }
+        self.artworkSwapTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(16))
+            guard !Task.isCancelled else { return }
+            withAnimation(AppAnimation.smooth) {
+                self.artworkSwapProgress = 1
+            }
+            // The outgoing cover is done once the move has landed; drop it so it is not kept around.
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            self.outgoingArtworkImage = nil
+        }
+    }
+
+    /// Drops any swap in flight and draws the current cover at rest.
+    @MainActor
+    private func resetArtworkSwap() {
+        self.artworkSwapTask?.cancel()
+        self.artworkSwapTask = nil
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            self.artworkSwapProgress = 1
+            self.outgoingArtworkImage = nil
         }
     }
 
@@ -508,6 +679,14 @@ struct FullscreenNowPlayingView: View {
         self.frameGapTask?.cancel()
         self.frameGapTask = nil
         self.closeResetTask?.cancel()
+        self.artworkSwapTask?.cancel()
+        self.artworkSwapTask = nil
+        var instantSwap = Transaction()
+        instantSwap.disablesAnimations = true
+        withTransaction(instantSwap) {
+            self.outgoingArtworkImage = nil
+            self.artworkSwapProgress = 1
+        }
         if self.reduceMotion {
             self.closeResetTask = nil
             self.isVisible = false
@@ -570,7 +749,10 @@ struct FullscreenNowPlayingView: View {
     /// The way back: it settles rather than bounces, because the cover is landing on the bar's thumbnail
     /// and a bounce would read as a miss.
     private static let exitCurve = Animation.easeInOut(duration: 0.28)
-    private var artworkCard: some View {
+    /// The artwork card: the current cover, the outgoing cover while a track swap is running, and the
+    /// canvas when it is on. `side` is the card's resting side, which the swap travel and the edge
+    /// dissolve are measured against.
+    private func artworkCard(side: CGFloat) -> some View {
         ZStack {
             // The clear square the card *is*. Both artwork layers are sized to it and the card's
             // own clip crops them, so art that is not 1:1 — a video thumbnail, a 4:3 upload —
@@ -579,23 +761,7 @@ struct FullscreenNowPlayingView: View {
             // stretch the square itself.
             Rectangle()
                 .fill(.clear)
-                .overlay { self.artworkStill }
-
-            if self.shouldShowCanvas, let canvasURL = self.canvasService.currentCanvasURL {
-                CanvasVideoView(
-                    url: canvasURL,
-                    onReadyToPlay: { self.canvasReady = true },
-                    onFailure: {
-                        // Keep the still artwork: stop showing and unmount the
-                        // failed player so it is not retried every render.
-                        self.canvasReady = false
-                        self.canvasFailed = true
-                    }
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .opacity(self.canvasReady ? 1 : 0)
-                .animation(self.shouldAnimateCanvas ? .easeInOut(duration: 0.6) : nil, value: self.canvasReady)
-            }
+                .overlay { self.artworkSwapLayers(side: side) }
         }
         .aspectRatio(1, contentMode: .fit)
         // Invisible switch: a click anywhere on the artwork flips between the still cover and the
@@ -603,10 +769,79 @@ struct FullscreenNowPlayingView: View {
         .overlay { self.canvasSwitch }
         .clipShape(RoundedRectangle(cornerRadius: self.artworkCornerRadius, style: .continuous))
         // No shadow at the bar's size: the thumbnail in the bar has none, so a shadow present at the
-        // handoff would pop. It appears as the cover grows away from the bar.
-        .shadow(color: .black.opacity(0.5 * Double(self.entranceProgress)), radius: 24, y: 10)
+        // handoff would pop. It appears as the cover grows away from the bar. The shadow sits on a
+        // plain shape behind the card, not on the card itself: a shadow under the moving covers has
+        // to be rendered offscreen again on every frame of the slide, a static shape does not.
+        .background {
+            RoundedRectangle(cornerRadius: self.artworkCornerRadius, style: .continuous)
+                .fill(.black)
+                .shadow(color: .black.opacity(0.5 * Double(self.entranceProgress)), radius: 24, y: 10)
+        }
         .scaleEffect(self.artworkScale)
         .animation(self.reduceMotion ? nil : AppAnimation.spring, value: self.artworkScale)
+    }
+
+    /// The old cover sliding out and the new one sliding in, both opaque, clipped to the card. The
+    /// motion is the whole move: no mask and no blur, so a skip stays on the compositor.
+    private func artworkSwapLayers(side: CGFloat) -> some View {
+        let progress = self.artworkSwapProgress
+        let direction = self.artworkSwapDirection
+        return ZStack {
+            if let outgoingImage = self.outgoingArtworkImage {
+                self.artworkLayer(image: outgoingImage)
+                    .offset(x: FullscreenArtworkSwap.outgoingOffset(
+                        progress: progress,
+                        side: side,
+                        direction: direction
+                    ))
+                    .allowsHitTesting(false)
+            }
+
+            ZStack {
+                self.currentArtworkLayer
+
+                if self.shouldShowCanvas, let canvasURL = self.canvasService.currentCanvasURL {
+                    CanvasVideoView(
+                        url: canvasURL,
+                        onReadyToPlay: { self.canvasReady = true },
+                        onFailure: {
+                            // Keep the still artwork: stop showing and unmount the
+                            // failed player so it is not retried every render.
+                            self.canvasReady = false
+                            self.canvasFailed = true
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .opacity(self.canvasReady ? 1 : 0)
+                    .animation(self.shouldAnimateCanvas ? .easeInOut(duration: 0.6) : nil, value: self.canvasReady)
+                }
+            }
+            .offset(x: FullscreenArtworkSwap.incomingOffset(
+                progress: progress,
+                side: side,
+                direction: direction
+            ))
+        }
+    }
+
+    /// The current track's still cover, or the placeholder until its image is loaded.
+    @ViewBuilder
+    private var currentArtworkLayer: some View {
+        if let image = self.currentArtworkImage {
+            self.artworkLayer(image: image)
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: Layout.artworkCornerRadius, style: .continuous).fill(.white.opacity(0.08))
+                CassetteIcon(size: 76).foregroundStyle(.white.opacity(0.7))
+            }
+        }
+    }
+
+    /// One still cover, filling the square card proportionally.
+    private func artworkLayer(image: NSImage) -> some View {
+        Image(nsImage: image)
+            .resizable()
+            .aspectRatio(contentMode: .fill)
     }
 
     /// The invisible switch over the artwork card: a click flips between the still cover and the
@@ -639,25 +874,8 @@ struct FullscreenNowPlayingView: View {
             : String(localized: "Play the animated canvas")
     }
 
-    /// The YouTube Music still album art: always the base layer, always filling the square card.
-    private var artworkStill: some View {
-        CachedAsyncImage(
-            url: self.playerService.currentTrack?.thumbnailURL?.highQualityThumbnailURL,
-            fallbackURL: self.playerService.currentTrack?.thumbnailURL,
-            identity: self.playerService.currentTrack?.videoId,
-            targetSize: CGSize(
-                width: FullscreenArtworkGeometry.maxSide,
-                height: FullscreenArtworkGeometry.maxSide
-            )
-        ) { image in
-            image.resizable().aspectRatio(contentMode: .fill)
-        } placeholder: {
-            ZStack {
-                RoundedRectangle(cornerRadius: Layout.artworkCornerRadius, style: .continuous).fill(.white.opacity(0.08))
-                CassetteIcon(size: 76).foregroundStyle(.white.opacity(0.7))
-            }
-        }
-    }
+    /// The YouTube Music still album art is drawn from `currentArtworkImage` (see
+    /// `scheduleArtworkLoad`), so both covers of a swap are decoded before the move starts.
 
     /// Full size while the song plays, a little smaller while it is paused — the way Apple Music
     /// settles the artwork down when playback stops. Reduce Motion keeps the full size: the shrink
@@ -1011,6 +1229,10 @@ struct FullscreenNowPlayingView: View {
             self.isVisible = true
             FullscreenCoverMotion.shared.coverTookOverFromBar()
         }
+        self.resetArtworkSwap()
+        self.displayedArtwork = self.artworkSnapshot()
+        self.lastTrackQueueIndex = self.playerService.queueHighlightIndex
+        self.scheduleArtworkLoad()
         self.beginEntrance()
         self.fadeInBackdrop()
         self.updateLyricsPolling(for: self.syncedLyricsService.currentLyrics)
@@ -1078,6 +1300,9 @@ struct FullscreenNowPlayingView: View {
         }
         self.loadTask?.cancel()
         self.loadTask = nil
+        self.artworkLoadTask?.cancel()
+        self.artworkLoadTask = nil
+        self.requestedArtwork = nil
         self.beginExit()
         self.removeKeyMonitor()
         self.removePointerMonitor()
@@ -1359,6 +1584,61 @@ struct FullscreenCoverEntrance: Equatable {
         let drawn = start + (restRadius * self.restScale - start) * progress
         let scale = self.scale(at: progress) * self.restScale
         return drawn / max(scale, 0.001)
+    }
+}
+
+// MARK: - FullscreenArtworkSwap
+
+/// A track's artwork as the fullscreen card draws it: the identity the cache keys on and the two
+/// URLs it tries. Held for the cover on screen so a track change can leave that cover behind.
+struct FullscreenArtworkSnapshot: Equatable {
+    let videoId: String
+    let url: URL?
+    let fallbackURL: URL?
+}
+
+/// The arithmetic of the fullscreen artwork swap: one cover slides out while the next slides in,
+/// matching the direction of the skip.
+struct FullscreenArtworkSwap {
+    /// Which way a track change travels: forward puts the old cover out to the left and the new one
+    /// in from the right; backward is the reverse, for a skip back.
+    enum Direction {
+        case forward
+        case backward
+
+        /// +1 for forward, -1 for backward: the sign every horizontal travel is multiplied by.
+        var sign: CGFloat {
+            switch self {
+            case .forward: 1
+            case .backward: -1
+            }
+        }
+    }
+
+    /// How far each cover travels, as a fraction of the card's side. One full card width: the old
+    /// cover's edge leaves the card exactly as the new cover's edge enters it.
+    static let travelFraction: CGFloat = 1
+
+    /// Travel of the outgoing cover at `progress`: it rests at 0 and has left the card at 1.
+    static func outgoingOffset(
+        progress: CGFloat,
+        side: CGFloat,
+        direction: Direction = .forward
+    ) -> CGFloat {
+        -direction.sign * Self.clamped(progress) * side * Self.travelFraction
+    }
+
+    /// Travel of the incoming cover at `progress`: it waits off the card at 0 and rests at 1.
+    static func incomingOffset(
+        progress: CGFloat,
+        side: CGFloat,
+        direction: Direction = .forward
+    ) -> CGFloat {
+        direction.sign * (1 - Self.clamped(progress)) * side * Self.travelFraction
+    }
+
+    private static func clamped(_ progress: CGFloat) -> CGFloat {
+        min(max(progress, 0), 1)
     }
 }
 

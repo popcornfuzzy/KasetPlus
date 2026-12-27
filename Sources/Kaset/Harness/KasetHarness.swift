@@ -176,6 +176,142 @@ final class KasetHarness {
         ]
     }
 
+    /// Swaps the track while the fullscreen player is open and draws a frame at each step of the move.
+    ///
+    /// The second cover is green left / orange right, unlike the first pink / blue, so a frame says
+    /// where each cover is. Each stage saves a PNG and samples the colour across the card's middle row.
+    func artworkSwapReport(into directory: URL) throws -> [String: Any] {
+        _ = self.waitUntil(timeout: 10) { self.feedRequested }
+        self.installFixtureTrack()
+        let player = self.services.playerService
+        let firstSong = player.currentTrack
+        let artworkURL = URL(string: "https://example.invalid/fixture-artwork-b.jpg")
+        if let artworkURL {
+            ImageCache.shared.storeForHarness(Self.secondFixtureArtwork(), for: artworkURL)
+        }
+        let secondSong = Song(
+            id: "fixture-song-b",
+            title: "Second Fixture Song",
+            artists: [Artist(id: "fixture-artist-b", name: "Second Fixture Artist")],
+            duration: 180,
+            thumbnailURL: artworkURL,
+            videoId: "fixture-video-b"
+        )
+        // A two-song queue, so the queue highlight says which way each skip went.
+        if let firstSong {
+            player.queue = [firstSong, secondSong]
+            player.currentIndex = 0
+        }
+        player.showFullscreenNowPlaying = true
+        self.pump(1.0)
+        // The offscreen host paints the overlay only after a display pass; capture until the card
+        // shows its cover rather than timing it by a fixed wait.
+        var before = try self.renderSwapFrame(to: directory.appendingPathComponent("swap-before.png"))
+        for _ in 0 ..< 20 where !Self.cardHasCover(before) {
+            self.pump(0.25)
+            before = try self.renderSwapFrame(to: directory.appendingPathComponent("swap-before.png"))
+        }
+        player.currentIndex = 1
+        let forward = try self.captureSwap(to: directory, prefix: "fwd", changingTo: secondSong)
+        self.pump(0.6)
+        player.currentIndex = 0
+        var backward: [[String: Any]] = []
+        if let firstSong {
+            backward = try self.captureSwap(to: directory, prefix: "back", changingTo: firstSong)
+        }
+        player.showFullscreenNowPlaying = false
+        self.pump(0.6)
+        return [
+            "directory": directory.path,
+            "before": before,
+            "forward": forward,
+            "backward": backward,
+        ]
+    }
+
+    /// Changes to `song` and saves a frame every ~20 ms of run loop for the length of the move.
+    private func captureSwap(to directory: URL, prefix: String, changingTo song: Song) throws -> [[String: Any]] {
+        let started = Date()
+        self.services.playerService.currentTrack = song
+        var stages: [[String: Any]] = []
+        for index in 0 ..< 20 {
+            // Let the run loop turn so the swap's own task and the animation advance between frames.
+            self.pump(0.02)
+            let path = directory.appendingPathComponent(String(format: "%@-%02d.png", prefix, index))
+            var stage = try self.renderSwapFrame(to: path)
+            stage["atMs"] = Int(Date().timeIntervalSince(started) * 1000)
+            stages.append(stage)
+        }
+        return stages
+    }
+
+    /// Where the artwork card rests in the 1280x820 harness window.
+    private static let swapCardRect = NSRect(x: 60, y: 137, width: 380, height: 380)
+
+    private static func cardHasCover(_ stage: [String: Any]) -> Bool {
+        guard let samples = stage["samples"] as? [String: [Int]],
+              let middle = samples["0.50"], middle.count >= 3
+        else { return false }
+        return middle.max() ?? 0 > 60
+    }
+
+    /// Saves the artwork card, and reads the colour across its middle row. The fullscreen host is
+    /// drawn with `cacheDisplay` over just the card's rect: the theme-frame layer render comes out
+    /// transparent for the fullscreen player, and the card alone is quick enough to catch the move.
+    private func renderSwapFrame(to url: URL) throws -> [String: Any] {
+        guard let window, let themeFrame = self.themeFrame,
+              let host = Self.view(in: themeFrame, named: "PlayerOverlayHost")
+        else { throw HarnessError.noDrawing }
+        window.layoutIfNeeded()
+        host.layoutSubtreeIfNeeded()
+        let rect = Self.swapCardRect
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: rect) else {
+            throw HarnessError.noDrawing
+        }
+        host.cacheDisplay(in: rect, to: rep)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try rep.representation(using: .png, properties: [:])?.write(to: url)
+        let width = rep.pixelsWide
+        let height = rep.pixelsHigh
+        guard let data = rep.bitmapData, rep.bytesPerRow > 0, rep.samplesPerPixel >= 3 else {
+            throw HarnessError.noDrawing
+        }
+        func pixel(_ x: Int, _ y: Int) -> [Int] {
+            let row = min(max(y, 0), height - 1)
+            let col = min(max(x, 0), width - 1)
+            let offset = row * rep.bytesPerRow + col * rep.samplesPerPixel
+            return [Int(data[offset]), Int(data[offset + 1]), Int(data[offset + 2])]
+        }
+        let row = height / 2
+        var samples: [String: [Int]] = [:]
+        for fraction in [0.08, 0.25, 0.42, 0.5, 0.58, 0.75, 0.92] {
+            let x = Int(Double(width) * fraction)
+            samples[String(format: "%.2f", fraction)] = pixel(x, row)
+        }
+        return [
+            "path": url.lastPathComponent,
+            "width": width,
+            "height": height,
+            "samples": samples,
+        ]
+    }
+
+    /// A stand-in for the second song's cover: green left, orange right, so the two covers differ at
+    /// every sample point across the card.
+    private static func secondFixtureArtwork(side: CGFloat = 760) -> NSImage {
+        let image = NSImage(size: NSSize(width: side, height: side))
+        image.lockFocus()
+        NSColor(calibratedRed: 0.10, green: 0.70, blue: 0.25, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: side * 0.5, height: side).fill()
+        NSColor(calibratedRed: 0.95, green: 0.55, blue: 0.10, alpha: 1).setFill()
+        NSRect(x: side * 0.5, y: 0, width: side * 0.5, height: side).fill()
+        image.unlockFocus()
+        return image
+    }
+
     /// The window's theme frame: the view above the content, the titlebar and everything AppKit draws.
     private var themeFrame: NSView? { self.window?.contentView?.superview }
 
