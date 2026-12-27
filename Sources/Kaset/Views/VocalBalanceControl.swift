@@ -22,10 +22,13 @@ struct VocalBalanceControl: View {
             phase: self.service.phase,
             balance: $service.balance,
             isModelInstalled: self.service.isModelInstalled,
+            isHoldingPlayback: self.service.isHoldingPlayback,
             errorMessage: self.service.errorMessage,
             showsDownloadPrompt: self.$showsDownloadPrompt,
             onVocalTap: { self.service.toggle() },
             onDownload: { self.service.toggle() },
+            onPauseDownload: { self.service.pauseModelDownload() },
+            onResumeDownload: { self.service.resumeModelDownload() },
             onClose: self.onClose
         )
     }
@@ -40,10 +43,14 @@ struct VocalBalanceView: View {
     let phase: VocalSeparationService.Phase
     @Binding var balance: Double
     let isModelInstalled: Bool
+    /// Whether live capture holds the song silent until the first separated audio is ready.
+    let isHoldingPlayback: Bool
     let errorMessage: String?
     @Binding var showsDownloadPrompt: Bool
     let onVocalTap: () -> Void
     let onDownload: () -> Void
+    let onPauseDownload: () -> Void
+    let onResumeDownload: () -> Void
     let onClose: () -> Void
 
     private var isActive: Bool {
@@ -54,8 +61,26 @@ struct VocalBalanceView: View {
     private var isWorking: Bool {
         switch self.phase {
         case .downloadingModel, .preparingAudio, .separating: true
-        case .idle, .active: false
+        case .idle, .modelDownloadPaused, .active: false
         }
+    }
+
+    /// Whether the model download is paused and the pill offers Resume.
+    private var isPaused: Bool {
+        if case .modelDownloadPaused = self.phase { return true }
+        return false
+    }
+
+    /// Whether the service is downloading the model and the pill offers Pause.
+    private var isDownloadingModel: Bool {
+        if case .downloadingModel = self.phase { return true }
+        return false
+    }
+
+    /// The progress of a paused model download.
+    private var pausedProgress: Double? {
+        if case let .modelDownloadPaused(progress) = self.phase { return progress }
+        return nil
     }
 
     /// Whether the inline download notice is up: only while no model is installed and nothing runs.
@@ -80,6 +105,10 @@ struct VocalBalanceView: View {
                                 .multilineTextAlignment(.leading)
                         }
                     }
+                } else if self.isHoldingPlayback, self.isWorking {
+                    self.holdingPill
+                } else if self.isPaused {
+                    self.pausedPill
                 } else if self.isWorking {
                     self.workingPill
                 }
@@ -90,6 +119,8 @@ struct VocalBalanceView: View {
         .glassEffectTransition(.materialize)
         .animation(.smooth(duration: 0.3), value: self.isActive)
         .animation(.smooth(duration: 0.3), value: self.isWorking)
+        .animation(.smooth(duration: 0.3), value: self.isPaused)
+        .animation(.smooth(duration: 0.3), value: self.isHoldingPlayback)
         .animation(.smooth(duration: 0.3), value: self.isAskingToDownload)
     }
 
@@ -190,8 +221,30 @@ struct VocalBalanceView: View {
             .glassEffect(.regular.tint(.black.opacity(0.25)), in: .capsule)
     }
 
+    /// Live capture silences the song until the first delayed segment is ready: the pill says
+    /// that the song is paused and when it starts again, so the silence is expected.
+    private var holdingPill: some View {
+        self.statusPill {
+            HStack(alignment: .center, spacing: 8) {
+                SidebarSpinner(side: 11)
+                MaxWidthHugLayout(maxWidth: 220) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Starting vocal balance…")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white)
+                        Text("The song is paused while the first part is separated. It starts again in about 12 seconds.")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.8))
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+            }
+        }
+    }
+
     /// Working progress: the pill's wash is the bar when there is a fraction, the spinner says
-    /// "waiting" when there is not.
+    /// "waiting" when there is not. While the model downloads, a Pause button sits beside the
+    /// percentage.
     private var workingPill: some View {
         self.statusPill(progress: self.workingProgress) {
             HStack(spacing: 6) {
@@ -203,10 +256,58 @@ struct VocalBalanceView: View {
                     Text(verbatim: "\(Int((progress * 100).rounded()))%")
                         .monospacedDigit()
                 }
+                if self.isDownloadingModel {
+                    self.pillButton(
+                        "pause.fill",
+                        label: String(localized: "Pause"),
+                        action: self.onPauseDownload
+                    )
+                }
             }
             .font(.caption.weight(.medium))
             .foregroundStyle(.white)
         }
+    }
+
+    /// Paused download: the wash holds at the paused percentage and a Resume button continues
+    /// the download from where it stopped.
+    private var pausedPill: some View {
+        self.statusPill(progress: self.workingProgress) {
+            HStack(spacing: 6) {
+                Text("Download paused")
+                if let progress = self.workingProgress {
+                    Text(verbatim: "\(Int((progress * 100).rounded()))%")
+                        .monospacedDigit()
+                }
+                self.pillButton(
+                    "play.fill",
+                    label: String(localized: "Resume"),
+                    action: self.onResumeDownload
+                )
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.white)
+        }
+    }
+
+    /// A small round icon button inside a status pill: a pause glyph while the model downloads, a
+    /// play glyph on the paused pill.
+    private func pillButton(
+        _ systemImage: String,
+        label: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(.white.opacity(0.18)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
     }
 
     /// The notice's inset around its buttons.
@@ -270,6 +371,8 @@ struct VocalBalanceView: View {
         switch self.phase {
         case .downloadingModel:
             String(localized: "Downloading model…")
+        case .modelDownloadPaused:
+            String(localized: "Download paused")
         case .preparingAudio:
             String(localized: "Preparing audio…")
         case .separating:
@@ -283,6 +386,8 @@ struct VocalBalanceView: View {
         switch self.phase {
         case let .downloadingModel(progress), let .separating(progress):
             progress
+        case let .modelDownloadPaused(progress):
+            progress
         case .idle, .preparingAudio, .active:
             nil
         }
@@ -294,6 +399,9 @@ struct VocalBalanceView: View {
         }
         if self.isWorking {
             return String(localized: "Cancel vocal separation")
+        }
+        if self.isPaused {
+            return String(localized: "Stop the model download")
         }
         if self.isModelInstalled {
             return String(localized: "Separate the vocals and music of this song")

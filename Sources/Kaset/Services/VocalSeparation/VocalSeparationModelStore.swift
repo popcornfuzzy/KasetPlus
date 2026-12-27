@@ -173,17 +173,31 @@ struct VocalSeparationModelStore: Sendable {
 
     /// Downloads the files that are missing, with SHA-256 verification of the weights.
     ///
-    /// - Parameter progress: Called with 0...1 as bytes arrive.
-    func download(progress: @escaping @Sendable (Double) -> Void) async throws {
+    /// A file already on disk is checked against its pinned SHA-256 before it is skipped. A file
+    /// that fails the check (for example after the app quit during an earlier download) is deleted
+    /// and downloaded again.
+    ///
+    /// - Parameters:
+    ///   - resumeData: Resume data from an earlier paused download, for the file that was in
+    ///     progress. It is used for the first file that is still missing.
+    ///   - progress: Called with 0...1 as bytes arrive.
+    ///   - control: Lets the caller pause the download, which then returns `.paused`.
+    /// - Returns: `.finished` when every file is on disk, `.paused` when the reader paused.
+    func download(
+        resumeData: Data? = nil,
+        progress: @escaping @Sendable (Double) -> Void,
+        control: VocalSeparationDownloadControl? = nil
+    ) async throws -> VocalSeparationDownloadOutcome {
         let fileManager = FileManager.default
         self.removeOutdated()
         try fileManager.createDirectory(at: self.packageURL, withIntermediateDirectories: true)
 
         var completedBytes: Int64 = 0
         let total = Double(Self.totalBytes)
+        var pendingResumeData = resumeData
         for file in Self.files {
             let destination = self.packageURL.appendingPathComponent(file.path)
-            if fileManager.fileExists(atPath: destination.path) {
+            if self.keepExistingFile(file, at: destination) {
                 completedBytes += file.byteCount
                 progress(Double(completedBytes) / total)
                 continue
@@ -197,12 +211,29 @@ struct VocalSeparationModelStore: Sendable {
                 let clamped = min(Double(written), Double(file.byteCount))
                 progress(min(1, (Double(base) + clamped) / total))
             }
+            control?.setPauseHandler { [weak downloader] in downloader?.pause() }
+            let fileResumeData = pendingResumeData
+            pendingResumeData = nil
+            let outcome: VocalSeparationFileDownload.Outcome
             do {
-                try await downloader.download(from: remote)
-            } catch is CancellationError {
-                throw CancellationError()
+                outcome = try await downloader.download(from: remote, resumeData: fileResumeData)
             } catch {
+                control?.setPauseHandler(nil)
+                if error is CancellationError {
+                    throw CancellationError()
+                }
                 throw VocalSeparationModelError.downloadFailed(error.localizedDescription)
+            }
+            control?.setPauseHandler(nil)
+
+            if case let .paused(pausedData) = outcome {
+                let paused = Self.pausedProgress(
+                    completedBytes: completedBytes,
+                    writtenBytes: downloader.receivedBytes,
+                    fileByteCount: file.byteCount,
+                    resumeData: pausedData
+                )
+                return .paused(resumeData: pausedData, progress: paused)
             }
 
             if let expected = file.sha256 {
@@ -215,6 +246,38 @@ struct VocalSeparationModelStore: Sendable {
             completedBytes += file.byteCount
             progress(Double(completedBytes) / total)
         }
+        return .finished
+    }
+
+    /// Progress (0...1) of the whole model when a file download is paused: the finished files
+    /// plus the bytes kept as resume data. Without resume data those bytes are lost, so only the
+    /// finished files count.
+    nonisolated static func pausedProgress(
+        completedBytes: Int64,
+        writtenBytes: Int64,
+        fileByteCount: Int64,
+        resumeData: Data?
+    ) -> Double {
+        let written = resumeData == nil ? 0 : min(writtenBytes, fileByteCount)
+        let total = Double(Self.totalBytes)
+        return min(1, max(0, (Double(completedBytes) + Double(written)) / total))
+    }
+
+    /// Whether the file at `url` can be kept instead of downloaded again.
+    ///
+    /// A file with a pinned SHA-256 is kept only when its content matches. A file that fails the
+    /// check is deleted, so the caller downloads it again. A file without a pinned checksum is kept
+    /// as it is. Returns `false` when the file is missing or was deleted.
+    func keepExistingFile(_ file: VocalSeparationModelFile, at url: URL) -> Bool {
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: url.path) else { return false }
+        guard let expected = file.sha256 else { return true }
+        let actual = try? Self.sha256(of: url)
+        guard actual == expected else {
+            try? fileManager.removeItem(at: url)
+            return false
+        }
+        return true
     }
 
     /// Loads the model, compiling it on first use.
@@ -235,25 +298,84 @@ struct VocalSeparationModelStore: Sendable {
     }
 }
 
-/// Downloads one file with progress, cancelable through the task that awaits it.
+/// Outcome of one model download attempt.
+enum VocalSeparationDownloadOutcome: Sendable, Equatable {
+    /// Every model file is on disk.
+    case finished
+    /// The reader paused the download. `resumeData` holds the bytes of the file in progress when
+    /// the server gave them (otherwise `nil`, and that file starts again), and `progress` is how
+    /// much of the whole model is on disk.
+    case paused(resumeData: Data?, progress: Double)
+}
+
+/// Lets the caller pause a running model download with URLSession resume data.
+///
+/// The service holds one while `download` runs and calls ``pause()`` from the pill's Pause
+/// button. The download registers the file downloader as the pause handler and clears it when
+/// the file ends.
+final class VocalSeparationDownloadControl: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pauseHandler: (@Sendable () -> Void)?
+
+    /// Sets the action that pauses the download in progress; `nil` clears it.
+    func setPauseHandler(_ handler: (@Sendable () -> Void)?) {
+        self.lock.lock()
+        self.pauseHandler = handler
+        self.lock.unlock()
+    }
+
+    /// Asks the download in progress to stop and keep its bytes as resume data. Does nothing
+    /// when no download runs.
+    func pause() {
+        self.lock.lock()
+        let handler = self.pauseHandler
+        self.lock.unlock()
+        handler?()
+    }
+}
+
+/// Downloads one file with progress, cancelable through the task that awaits it and pausable
+/// with URLSession resume data.
 private final class VocalSeparationFileDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    /// How a file download ended.
+    enum Outcome: Sendable {
+        case finished
+        /// Cancelled for a pause; `resumeData` holds the bytes received so far when the server
+        /// allows a resume.
+        case paused(resumeData: Data?)
+    }
+
     private let destination: URL
     private let progress: @Sendable (Int64, Int64) -> Void
     private let lock = NSLock()
-    private var continuation: CheckedContinuation<Void, Error>?
+    private var continuation: CheckedContinuation<Outcome, Error>?
     private var task: URLSessionDownloadTask?
     private var session: URLSession?
     private var isFinished = false
     private var moveError: Error?
+    private var completionError: Error?
+    private var didComplete = false
+    private var pauseRequested = false
+    private var resumeDataReady = false
+    private var producedResumeData: Data?
+    private var bytesWritten: Int64 = 0
 
     init(destination: URL, progress: @escaping @Sendable (Int64, Int64) -> Void) {
         self.destination = destination
         self.progress = progress
     }
 
-    func download(from url: URL) async throws {
+    /// Bytes received so far for the file in progress, including a resumed part.
+    var receivedBytes: Int64 {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.bytesWritten
+    }
+
+    /// Downloads from `url`, continuing from `resumeData` when given.
+    func download(from url: URL, resumeData: Data?) async throws -> Outcome {
         try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Outcome, Error>) in
                 self.lock.lock()
                 self.continuation = continuation
                 self.lock.unlock()
@@ -261,7 +383,11 @@ private final class VocalSeparationFileDownload: NSObject, URLSessionDownloadDel
                 let configuration = URLSessionConfiguration.ephemeral
                 configuration.timeoutIntervalForRequest = 60
                 let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
-                let task = session.downloadTask(with: url)
+                let task: URLSessionDownloadTask = if let resumeData {
+                    session.downloadTask(withResumeData: resumeData)
+                } else {
+                    session.downloadTask(with: url)
+                }
                 self.lock.lock()
                 self.session = session
                 self.task = task
@@ -273,11 +399,79 @@ private final class VocalSeparationFileDownload: NSObject, URLSessionDownloadDel
         }
     }
 
+    /// Stops the download and keeps its bytes as resume data for a later `download` call.
+    ///
+    /// The outcome is `.paused` with the resume data, or `nil` when URLSession has none to give;
+    /// the file then starts again from zero on resume.
+    func pause() {
+        self.lock.lock()
+        guard self.task != nil, !self.didComplete, !self.pauseRequested else {
+            self.lock.unlock()
+            return
+        }
+        self.pauseRequested = true
+        let task = self.task
+        self.lock.unlock()
+        task?.cancel { [weak self] data in
+            self?.resumeDataProduced(data)
+        }
+    }
+
+    /// The awaited task was cancelled (the reader stopped the work): no resume data is kept.
     private func cancel() {
         self.lock.lock()
         let task = self.task
         self.lock.unlock()
         task?.cancel()
+    }
+
+    private func resumeDataProduced(_ data: Data?) {
+        self.lock.lock()
+        self.producedResumeData = data
+        self.resumeDataReady = true
+        self.lock.unlock()
+        self.completeIfReady()
+    }
+
+    /// Resumes the awaiting caller once the download has ended and, for a pause, the resume data
+    /// has arrived. URLSession reports the cancelled task and calls the resume-data handler in
+    /// either order, so both have to be there before the call returns.
+    private func completeIfReady() {
+        self.lock.lock()
+        guard !self.isFinished, self.didComplete else {
+            self.lock.unlock()
+            return
+        }
+        if self.pauseRequested, !self.resumeDataReady {
+            self.lock.unlock()
+            return
+        }
+        self.isFinished = true
+        let continuation = self.continuation
+        self.continuation = nil
+        let session = self.session
+        self.session = nil
+        self.task = nil
+        let pauseRequested = self.pauseRequested
+        let resumeData = self.producedResumeData
+        let error = self.completionError
+        let moveError = self.moveError
+        self.lock.unlock()
+        session?.finishTasksAndInvalidate()
+
+        if pauseRequested {
+            continuation?.resume(returning: .paused(resumeData: resumeData))
+        } else if let error {
+            if (error as? URLError)?.code == .cancelled {
+                continuation?.resume(throwing: CancellationError())
+            } else {
+                continuation?.resume(throwing: error)
+            }
+        } else if let moveError {
+            continuation?.resume(throwing: moveError)
+        } else {
+            continuation?.resume(returning: .finished)
+        }
     }
 
     func urlSession(
@@ -287,6 +481,9 @@ private final class VocalSeparationFileDownload: NSObject, URLSessionDownloadDel
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
+        self.lock.lock()
+        self.bytesWritten = max(self.bytesWritten, totalBytesWritten)
+        self.lock.unlock()
         self.progress(totalBytesWritten, totalBytesExpectedToWrite)
     }
 
@@ -308,25 +505,13 @@ private final class VocalSeparationFileDownload: NSObject, URLSessionDownloadDel
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         self.lock.lock()
-        guard !self.isFinished else {
+        guard !self.isFinished, !self.didComplete else {
             self.lock.unlock()
             return
         }
-        self.isFinished = true
-        let continuation = self.continuation
-        self.continuation = nil
-        let moveError = self.moveError
-        let session = self.session
-        self.session = nil
+        self.completionError = error
+        self.didComplete = true
         self.lock.unlock()
-        session?.finishTasksAndInvalidate()
-
-        if let error {
-            continuation?.resume(throwing: error)
-        } else if let moveError {
-            continuation?.resume(throwing: moveError)
-        } else {
-            continuation?.resume()
-        }
+        self.completeIfReady()
     }
 }

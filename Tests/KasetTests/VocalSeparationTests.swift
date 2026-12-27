@@ -51,6 +51,16 @@ struct VocalSeparationTests {
         #expect(padded[1] == [50, 0, 0])
     }
 
+    @Test("Live hold offset freezes the clock at the stop position until the delay is reached")
+    func liveHoldOffset() {
+        let delay = Int(VocalSeparationService.liveDelaySeconds * 1000)
+        #expect(VocalSeparationService.liveHoldOffsetMs(rawMs: 10_000, originMs: 10_000, delayMs: delay) == 0)
+        #expect(VocalSeparationService.liveHoldOffsetMs(rawMs: 16_000, originMs: 10_000, delayMs: delay) == 6_000)
+        #expect(VocalSeparationService.liveHoldOffsetMs(rawMs: 22_000, originMs: 10_000, delayMs: delay) == 12_000)
+        #expect(VocalSeparationService.liveHoldOffsetMs(rawMs: 30_000, originMs: 10_000, delayMs: delay) == 12_000)
+        #expect(VocalSeparationService.liveHoldOffsetMs(rawMs: 4_000, originMs: 10_000, delayMs: delay) == 0)
+    }
+
     // MARK: - Balance
 
     @Test("Balance keeps one stem at full level on each side of the original mix")
@@ -285,6 +295,93 @@ struct VocalSeparationTests {
         store.removeOutdated()
         #expect(!fileManager.fileExists(atPath: legacyPackage.path))
         #expect(!store.isInstalled())
+    }
+
+    @Test("Model download deletes a damaged file on disk and keeps a good one")
+    func damagedModelFileIsRemoved() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kaset-vocal-file-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let store = VocalSeparationModelStore(directory: directory)
+
+        // A file with a pinned checksum is kept only when its content matches.
+        let good = directory.appendingPathComponent("weights.bin")
+        try Data("weights".utf8).write(to: good)
+        let spec = VocalSeparationModelFile(
+            path: "weights.bin",
+            byteCount: 7,
+            sha256: try VocalSeparationModelStore.sha256(of: good)
+        )
+        #expect(store.keepExistingFile(spec, at: good))
+        #expect(fileManager.fileExists(atPath: good.path))
+
+        // A damaged file is deleted, so the download fetches it again.
+        try Data("damaged".utf8).write(to: good)
+        #expect(!store.keepExistingFile(spec, at: good))
+        #expect(!fileManager.fileExists(atPath: good.path))
+
+        // A missing file is not kept.
+        #expect(!store.keepExistingFile(spec, at: good))
+
+        // A file without a pinned checksum is kept as it is.
+        let manifest = directory.appendingPathComponent("Manifest.json")
+        try Data("{}".utf8).write(to: manifest)
+        let unpinned = VocalSeparationModelFile(path: "Manifest.json", byteCount: 2, sha256: nil)
+        #expect(store.keepExistingFile(unpinned, at: manifest))
+    }
+
+    @Test("Paused download progress counts the bytes kept as resume data, and only finished files without them")
+    func pausedDownloadProgress() {
+        let total = Double(VocalSeparationModelStore.totalBytes)
+        let completed: Int64 = 539_000
+        let written: Int64 = 10_000_000
+        let fileBytes: Int64 = 209_160_960
+        let withData = VocalSeparationModelStore.pausedProgress(
+            completedBytes: completed,
+            writtenBytes: written,
+            fileByteCount: fileBytes,
+            resumeData: Data([1, 2, 3])
+        )
+        #expect(abs(withData - (Double(completed) + Double(written)) / total) < 0.0001)
+        let withoutData = VocalSeparationModelStore.pausedProgress(
+            completedBytes: completed,
+            writtenBytes: written,
+            fileByteCount: fileBytes,
+            resumeData: nil
+        )
+        #expect(abs(withoutData - Double(completed) / total) < 0.0001)
+        #expect(withData > withoutData)
+    }
+
+    @Test("Download control sends Pause to the running download and stops after it is cleared")
+    func downloadControlPause() {
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            func increment() {
+                self.lock.lock()
+                self.count += 1
+                self.lock.unlock()
+            }
+
+            var value: Int {
+                self.lock.lock()
+                defer { self.lock.unlock() }
+                return self.count
+            }
+        }
+        let control = VocalSeparationDownloadControl()
+        let counter = Counter()
+        control.pause()
+        #expect(counter.value == 0)
+        control.setPauseHandler { counter.increment() }
+        control.pause()
+        #expect(counter.value == 1)
+        control.setPauseHandler(nil)
+        control.pause()
+        #expect(counter.value == 1)
     }
 
     // MARK: - Audio source

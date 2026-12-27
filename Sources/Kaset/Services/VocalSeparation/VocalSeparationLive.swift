@@ -106,9 +106,8 @@ final class VocalLivePCMBuffer: @unchecked Sendable {
 
 /// The scale applied to the tap's samples so they match the song's real level.
 ///
-/// While the WebView plays audibly the tap carries the song at the app volume; once vocal
-/// balance turns on, the WebView is held at the tiny inaudible volume and the same audio arrives
-/// scaled by that level, so the tap's samples are scaled back up.
+/// Live capture holds the WebView at the tiny inaudible volume from the start, so the tap's
+/// samples arrive scaled by that level and are scaled back up by its inverse.
 final class VocalLiveCaptureGain: @unchecked Sendable {
     private let value: OSAllocatedUnfairLock<Float>
 

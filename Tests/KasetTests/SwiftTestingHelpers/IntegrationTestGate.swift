@@ -25,6 +25,7 @@ import Testing
 /// KASET_INTEGRATION_TESTS=1 swift test --skip KasetUITests --filter MusicIntentIntegrationTests
 /// KASET_INTEGRATION_TESTS=1 swift test --skip KasetUITests --filter CanvasVideoViewTests
 /// KASET_INTEGRATION_TESTS=1 swift test --skip KasetUITests --filter KaraokeLyricsPerformanceTests
+/// KASET_INTEGRATION_TESTS=1 swift test --skip KasetUITests --filter VocalSeparationDownloadTests
 /// ```
 ///
 /// The tags stay on the suites (`.integration`, `.slow`), so the Xcode test navigator groups them and

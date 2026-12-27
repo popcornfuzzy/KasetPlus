@@ -37,6 +37,18 @@ Hugging Face into an `.mlpackage` directory, the weights are checked against the
 and Core ML compiles the package once to a sibling `.mlmodelc`. The first press of the button asks
 for the download; it is never part of the app bundle.
 
+While the model downloads the working pill has a round Pause icon button (`pause.fill`). Pause
+cancels the file download with URLSession resume data (`cancel(byProducingResumeData:)`); the service
+keeps the resume data and the progress in memory, moves to
+`VocalSeparationService.Phase.modelDownloadPaused`, and the pill shows "Download paused", the held
+percentage and a round Resume icon button (`play.fill`). Resume calls
+`VocalSeparationModelStore.download` again with that resume data, which continues the first file
+still missing through `downloadTask(withResumeData:)`; files already on disk are skipped after their
+checksum check. When URLSession gives no resume data the file starts again from zero. Stopping with
+the vocal button or quitting deletes the resume data (the finished files stay on disk). A file on
+disk whose checksum fails is deleted and downloaded again, so a quit in the middle of a download
+cannot leave a bad model behind.
+
 The model lives in a folder named after its whole spec — the pinned revision plus a digest of the
 repository, file paths, sizes and checksums (`VocalSeparationModelStore.versionName`). After an
 app update that changes the model in any way, the new folder is not installed yet, so the app asks
@@ -84,17 +96,22 @@ by `VocalSeparationService.liveDelaySeconds` (12 s: one segment, inference and m
 clock and progress are moved back by that delay while the live mix plays: `PlayerService` has a
 `webViewClockOffsetMs` that the lyric poll (`LYRICS_TIME`) subtracts from `currentTimeMs` and
 `applyObservedPlaybackState` subtracts from `progress`, so the lyrics, progress bar and engine clock
-all describe the delayed audio. When the first segment and the delay are ready the WebView is made
-inaudible, capture gain switches to the 0.001 level, the offset is applied and the engine starts at
-capture frame 0, moving the clock and lyrics back with the audio. Live separation does not write
-the stem cache. A tap that cannot start falls back to the download path; a seek at any time, while
-live capture waits or while the mix plays, stops the current capture, gives the WebView its sound
-back at the new position, removes the clock offset and starts a new capture from there; the clock
-offset and the listener's balance return when that capture has its first delayed segment ready.
-Live separation that falls behind the clock holds the mix for up to two seconds while it catches
-up, and only then turns the balance off and restores the WebView's sound (its clock offset is
-removed). Changing track stops the live mix early (the page ends while the delayed mix is still
-playing the last seconds). The mode is a Settings > Lyrics choice ("Vocal Balance Audio"):
+all describe the delayed audio. The page has to keep playing for the tap to capture it, so it is
+made inaudible the moment live capture starts: the listener hears nothing while the first delayed
+segment fills, and the visible clock, lyrics and progress are held at the stop position with a
+clock offset that grows from zero to `liveDelaySeconds` (no run ahead and no jump back). The
+working pill says so ("Starting vocal balance…" — the song is paused and starts again in about 12
+seconds). When the first segment and the delay are ready the offset is the full delay, capture gain
+is the 0.001 level and the engine starts at capture frame 0 from the stop position, so the song
+continues where it stopped. Live separation does not write the stem cache. A tap that cannot start
+falls back to the download path; a seek at any time, while live capture waits or while the mix
+plays, stops the current capture, clears the clock offset to the new page position and starts a
+new capture from there; the page stays inaudible and the clock holds at the seek position until
+that capture has its first delayed segment ready, then the mix takes over with the offset and the
+listener's balance. Live separation that falls behind the clock holds the mix for up to two
+seconds while it catches up, and only then turns the balance off and restores the WebView's sound
+(its clock offset is removed). Changing track stops the live mix early (the page ends while the
+delayed mix is still playing the last seconds). The mode is a Settings > Lyrics choice ("Vocal Balance Audio"):
 `SettingsManager.vocalSeparationAudioSource` defaults to live capture, and `.download` restores
 the downloaded-stream path below; that path and the stem cache are unchanged. The setting is read
 when vocal balance starts, so a change applies to the next activation without a restart.
@@ -182,9 +199,9 @@ visible; a non-clear background on the whole pill lights the glass all over.)
 
 The control can be looked at on its own: `swift run Kaset --preview-vocals` (debug builds) opens
 `VocalBalancePreview`, a window with the real `VocalBalanceView` over a blurred backdrop and a
-driver for every phase (off, downloading, preparing, separating, active, error), a “Model
+driver for every phase (off, downloading, paused, preparing, separating, active, error), a “Model
 installed” switch for the inline download notice (its Download button runs a simulated download
-that fills the pill), and a stem-gain readout. It needs no model, stems or network, and its slider
+that fills the pill, and Pause and Resume hold and continue it), and a stem-gain readout. It needs no model, stems or network, and its slider
 is the real one (drag, double-click).
 
 ### Cache

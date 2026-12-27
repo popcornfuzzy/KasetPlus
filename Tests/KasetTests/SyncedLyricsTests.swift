@@ -373,6 +373,43 @@ struct SyncedLyricsServiceTests {
         #expect(service.isLoading == false)
     }
 
+    @Test("a second surface joining a shared search keeps the displayed sheet and caption")
+    func sharedSearchKeepsDisplayedSheet() async {
+        let gate = SearchGate()
+        let lrclibLyrics = Self.makeSyncedLyrics(source: "LRCLIB", lineText: "Line-only result")
+        let paxsenixLyrics = Self.makeWordSyncedLyrics(source: "Paxsenix", lineText: "Word-synced result")
+        let lrclib = MockLyricsProvider(name: "LRCLIB", result: .synced(lrclibLyrics))
+        let paxsenix = MockLyricsProvider(name: "Paxsenix", result: .synced(paxsenixLyrics), gate: gate)
+        let service = SyncedLyricsService(providers: [lrclib, paxsenix])
+        let info = Self.makeSearchInfo(videoId: "video-shared-sheet")
+
+        let first = Task { @MainActor in await service.fetchLyrics(for: info) }
+        await gate.waitUntilStarted()
+        while !service.currentLyrics.isAvailable { await Task.yield() }
+
+        #expect(service.currentLyrics == .synced(lrclibLyrics))
+        #expect(service.searchingForBetterLyrics)
+        #expect(service.isLoading == false)
+
+        // Opening fullscreen joins the in-flight search: the line-synced sheet and
+        // its caption stay on screen instead of dropping to the loading skeleton.
+        let second = Task { @MainActor in await service.fetchLyrics(for: info) }
+        try? await Task.sleep(for: .milliseconds(20))
+
+        #expect(service.isLoading == false)
+        #expect(service.searchingForBetterLyrics)
+        #expect(service.currentLyrics == .synced(lrclibLyrics))
+
+        await gate.release()
+        await first.value
+        await second.value
+
+        #expect(service.currentLyrics == .synced(paxsenixLyrics))
+        #expect(service.isLoading == false)
+        #expect(service.searchingForBetterLyrics == false)
+        #expect(await paxsenix.callCount() == 1)
+    }
+
     @Test("fetchLyrics can upgrade cached plain lyrics to synced results")
     func fetchLyricsUpgradesCachedPlainLyricsToSyncedResults() async {
         let plain = Lyrics(text: "Fallback lyrics", source: "Lyrics by LyricFind")

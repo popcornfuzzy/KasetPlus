@@ -69,8 +69,10 @@ private final class VocalBalancePreviewDelegate: NSObject, NSApplicationDelegate
 private enum VocalBalancePreviewState: String, CaseIterable, Identifiable {
     case idle
     case downloading
+    case paused
     case preparing
     case separating
+    case holding
     case active
     case error
 
@@ -80,8 +82,10 @@ private enum VocalBalancePreviewState: String, CaseIterable, Identifiable {
         switch self {
         case .idle: "Off"
         case .downloading: "Downloading"
+        case .paused: "Paused"
         case .preparing: "Preparing"
         case .separating: "Separating"
+        case .holding: "Starting"
         case .active: "Active"
         case .error: "Error"
         }
@@ -89,7 +93,7 @@ private enum VocalBalancePreviewState: String, CaseIterable, Identifiable {
 
     /// Whether the state shows a progress number, so the driver offers a progress slider.
     var showsProgress: Bool {
-        self == .downloading || self == .separating
+        self == .downloading || self == .paused || self == .separating
     }
 }
 
@@ -119,16 +123,26 @@ private struct VocalBalancePreviewContent: View {
                 phase: self.phase,
                 balance: self.$balance,
                 isModelInstalled: self.isModelInstalled,
+                isHoldingPlayback: self.state == .holding,
                 errorMessage: self.state == .error ? "The audio stream could not be loaded." : nil,
                 showsDownloadPrompt: self.$showsDownloadPrompt,
                 onVocalTap: self.vocalTapped,
                 onDownload: self.startDownload,
+                onPauseDownload: {
+                    withAnimation(.smooth(duration: 0.3)) { self.state = .paused }
+                },
+                onResumeDownload: {
+                    withAnimation(.smooth(duration: 0.3)) { self.state = .downloading }
+                },
                 onClose: { NSApplication.shared.terminate(nil) }
             )
             .padding(.trailing, 18)
         }
         .onChange(of: self.state) { _, newState in
-            if newState != .downloading {
+            switch newState {
+            case .downloading:
+                self.startDownloadProgress()
+            default:
                 self.downloadTask?.cancel()
                 self.downloadTask = nil
             }
@@ -145,10 +159,14 @@ private struct VocalBalancePreviewContent: View {
             .idle
         case .downloading:
             .downloadingModel(progress: self.progress)
+        case .paused:
+            .modelDownloadPaused(progress: self.progress)
         case .preparing:
             .preparingAudio
         case .separating:
             .separating(progress: self.progress)
+        case .holding:
+            .separating(progress: 0)
         case .active:
             .active
         }
@@ -160,7 +178,7 @@ private struct VocalBalancePreviewContent: View {
             switch self.state {
             case .idle, .error:
                 self.state = .active
-            case .active, .downloading, .preparing, .separating:
+            case .active, .downloading, .paused, .preparing, .separating, .holding:
                 self.state = .idle
             }
         }
@@ -174,6 +192,11 @@ private struct VocalBalancePreviewContent: View {
             self.progress = 0.02
             self.state = .downloading
         }
+    }
+
+    /// Fills the pill while the state is downloading; Pause holds it at the current progress and
+    /// Resume continues from there.
+    private func startDownloadProgress() {
         self.downloadTask?.cancel()
         self.downloadTask = Task { @MainActor in
             while self.progress < 1, !Task.isCancelled {
@@ -264,7 +287,7 @@ private struct VocalBalancePreviewContent: View {
             }
             .frame(maxWidth: 340)
 
-            Text("With “Model installed” off, clicking the mic button shows the download notice beside the pill; its Download button fills the pill like the player bar's loading wash.")
+            Text("With “Model installed” off, clicking the mic button shows the download notice beside the pill; its Download button fills the pill like the player bar's loading wash. Pause holds the download and Resume continues it.")
                 .font(.system(size: 11))
                 .foregroundStyle(.white.opacity(0.55))
                 .fixedSize(horizontal: false, vertical: true)

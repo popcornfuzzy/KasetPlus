@@ -204,25 +204,32 @@ struct LyricsView: View {
     private var loadedLyricsView: some View {
         VStack(alignment: .leading, spacing: 0) {
             // A lower-fidelity result is shown, but a better one may still
-            // arrive from another provider. The animation is scoped to this
-            // caption so a lyrics swap in the same update is not animated
-            // with it.
+            // arrive from another provider. The animation sits on the stack,
+            // not on a transparent `Group`, so the caption's removal takes its
+            // height with it and the sheet closes the gap.
+            if self.syncedLyricsService.searchingForBetterLyrics {
+                LyricsSearchingCaption()
+            }
+
             Group {
-                if self.syncedLyricsService.searchingForBetterLyrics {
-                    LyricsSearchingCaption()
+                switch self.syncedLyricsService.currentLyrics {
+                case let .synced(synced):
+                    self.syncedLyricsContentView(synced)
+                case let .plain(plain):
+                    self.plainLyricsContentView(plain)
+                case .unavailable:
+                    self.noLyricsView
                 }
             }
-            .animation(.smooth(duration: 0.4), value: self.syncedLyricsService.searchingForBetterLyrics)
-
-            switch self.syncedLyricsService.currentLyrics {
-            case let .synced(synced):
-                self.syncedLyricsContentView(synced)
-            case let .plain(plain):
-                self.plainLyricsContentView(plain)
-            case .unavailable:
-                self.noLyricsView
-            }
+            // A better sheet usually arrives in the same update that removes the
+            // caption: exempt the sheet so its rows swap without animating; only
+            // the panel's layout moves with the caption.
+            .animation(nil, value: self.syncedLyricsService.currentLyrics)
         }
+        .animation(
+            self.reduceMotion ? nil : LyricsSurfaceMotion.searchingCaption,
+            value: self.syncedLyricsService.searchingForBetterLyrics
+        )
     }
 
     private var loadingView: some View {
