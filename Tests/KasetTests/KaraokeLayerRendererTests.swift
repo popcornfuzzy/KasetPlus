@@ -532,12 +532,6 @@ struct KaraokeLayerRendererTests {
             window.contentView = nil
         }
 
-        // Let SwiftUI attach the hosted rows and finish its first layout.
-        let deadline = Date().addingTimeInterval(0.35)
-        while Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-        }
-
         func hosts(in view: NSView) -> [KaraokeLayerHostView] {
             var found: [KaraokeLayerHostView] = []
             if let host = view as? KaraokeLayerHostView { found.append(host) }
@@ -545,10 +539,26 @@ struct KaraokeLayerRendererTests {
             return found
         }
 
-        let hosted = hosts(in: hosting)
+        // Wait until SwiftUI attaches the hosted rows and finishes the layout that applies their
+        // emphasis. The number of rows and the applied transform depend on when SwiftUI runs its
+        // layout, so poll for the settled state instead of waiting a fixed time.
+        let deadline = Date().addingTimeInterval(2)
+        var hosted: [KaraokeLayerHostView] = []
+        var scales: [CGFloat] = []
+        var opacities: [Float] = []
+        while Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            hosted = hosts(in: hosting)
+            scales = hosted.compactMap { $0.layer?.sublayers?.first?.transform.m11 }
+            opacities = hosted.compactMap { $0.layer?.sublayers?.first?.opacity }
+            if hosted.count >= 3,
+               scales.contains(where: { $0 < 0.99 }),
+               opacities.contains(where: { $0 < 0.99 }) {
+                break
+            }
+        }
+
         #expect(hosted.count >= 3)
-        let scales = hosted.compactMap { $0.layer?.sublayers?.first?.transform.m11 }
-        let opacities = hosted.compactMap { $0.layer?.sublayers?.first?.opacity }
         #expect(scales.contains { $0 < 0.99 }, "inactive rows are still at full scale before any hover")
         #expect(opacities.contains { $0 < 0.99 })
     }
