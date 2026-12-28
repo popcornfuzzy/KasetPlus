@@ -503,12 +503,15 @@ struct VocalSeparationTests {
         let cache = VocalSeparationStemCache(directory: directory)
 
         let frames = 44_100
-        let vocals = (0 ..< 2).map { _ in
-            (0 ..< frames).map { Float(sin(2 * .pi * 440 * Double($0) / 44_100)) * 0.25 }
+        func channel(frequency: Double, amplitude: Double) -> [Float] {
+            (0 ..< frames).map { index in
+                let phase = 2 * Double.pi * frequency * Double(index) / 44_100
+                let value = sin(phase) * amplitude
+                return Float(value)
+            }
         }
-        let instrumental = (0 ..< 2).map { _ in
-            (0 ..< frames).map { Float(sin(2 * .pi * 880 * Double($0) / 44_100)) * 0.2 }
-        }
+        let vocals = (0 ..< 2).map { _ in channel(frequency: 440, amplitude: 0.25) }
+        let instrumental = (0 ..< 2).map { _ in channel(frequency: 880, amplitude: 0.2) }
 
         let videoId = "../Song ID"
         #expect(cache.stems(for: videoId) == nil)
