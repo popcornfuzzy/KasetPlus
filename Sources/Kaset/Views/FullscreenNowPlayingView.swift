@@ -97,6 +97,9 @@ struct FullscreenNowPlayingView: View {
     /// Where the cover rests, measured in window coordinates so it can be grown out of the bar's
     /// thumbnail, which is measured in the same space.
     @State private var artworkRestFrame: CGRect = .zero
+    /// The artwork card's resting frame in the stage's own coordinates, where the two-cover slide
+    /// travels across the whole stage (over the backdrop, behind the lyrics).
+    @State private var stageArtworkFrame: CGRect = .zero
     @State private var entranceTask: Task<Void, Never>?
     @State private var closeResetTask: Task<Void, Never>?
     /// Whether the player is drawn. Set by the presentation's own lifecycle, not by the window, so a slow
@@ -111,6 +114,9 @@ struct FullscreenNowPlayingView: View {
     @State private var areEdgeControlsVisible = true
     @State private var edgeControlsHideTask: Task<Void, Never>?
     @State private var pointerMonitor: Any?
+
+    /// The coordinate space of the player's stage: the window the covers travel across.
+    private static let stageCoordinateSpace = "fullscreenStage"
 
     private var hasLyricsForCurrentTrack: Bool {
         guard let videoId = self.playerService.currentTrack?.videoId else { return false }
@@ -128,6 +134,9 @@ struct FullscreenNowPlayingView: View {
             let stageLayout = FullscreenStageLayout(stageWidth: stageWidth, artworkWidth: artworkWidth)
             let columnGap = stageLayout.columnGap
             let lyricsWidth = stageLayout.lyricsWidth
+            // The left edge of the lyrics column: the covers travel to and from behind it and are
+            // never drawn in the stage right of it.
+            let lyricsMinX = (stageWidth - artworkWidth - lyricsWidth - columnGap) / 2 + artworkWidth + columnGap
 
             ZStack {
                 // The backdrop is one opaque panel, drawn in the same frame the player is shown. It does not
@@ -135,6 +144,27 @@ struct FullscreenNowPlayingView: View {
                 // panel was tried and removed — the move competed with the window's own appearance and the
                 // close had nothing left to land on.
                 self.backgroundLayer(size: proxy.size)
+
+                // The two covers of a track change travel between the artwork card and the edges of
+                // the stage — under the lyrics column and never visible to the right of it — over
+                // the backdrop. Driven by Core Animation, so the stage (and the sheet in it) is not
+                // re-rendered per frame; see `FullscreenArtworkSlide`.
+                FullscreenArtworkSlide(
+                    token: self.artworkSwap.token,
+                    outgoingImage: self.artworkSwap.outgoingImage,
+                    incomingImage: self.currentArtworkImage,
+                    direction: self.artworkSwap.direction,
+                    cardFrame: self.stageArtworkFrame,
+                    cardScale: self.artworkScale,
+                    clipMaxX: lyricsMinX,
+                    clipFadeWidth: columnGap,
+                    cornerRadius: self.artworkCornerRadius,
+                    shadowOpacity: 0.5 * Double(self.entranceProgress),
+                    reduceMotion: self.reduceMotion,
+                    onFinished: { token in self.finishArtworkSwap(token: token) }
+                )
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .allowsHitTesting(false)
 
                 VStack(spacing: 0) {
                     HStack(alignment: .center, spacing: columnGap) {
@@ -154,6 +184,7 @@ struct FullscreenNowPlayingView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .coordinateSpace(name: Self.stageCoordinateSpace)
         .ignoresSafeArea()
         // The pill sits at the middle of the right edge, clear of the window's toolbar row (52pt).
         .overlay(alignment: .trailing) {
@@ -267,7 +298,8 @@ struct FullscreenNowPlayingView: View {
                     height: FullscreenArtworkGeometry.maxSide
                 ),
                 isPresented: self.playerService.showFullscreenNowPlaying,
-                reduceMotion: self.reduceMotion
+                reduceMotion: self.reduceMotion,
+                slideToken: self.artworkSwap.isRunning ? self.artworkSwap.token : 0
             )
             // Apple Music lets the cover's colour carry the backdrop: only enough darkening here to
             // keep white text readable where the art is pale.
@@ -300,10 +332,17 @@ struct FullscreenNowPlayingView: View {
                         // it is the image that has to travel. Nothing is swapped in at the end.
                         .scaleEffect(self.coverEntranceScale)
                         .offset(self.coverEntranceOffset)
+                        // While the two covers cross the stage the card's own content steps aside:
+                        // the incoming cover is still on its way in, and the resting card under it
+                        // would show the new art before it arrives.
+                        .opacity(self.artworkSwap.isRunning ? 0 : 1)
                     Color.clear
                         .allowsHitTesting(false)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                             self.artworkRestFrame = frame
+                        }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.stageCoordinateSpace)) } action: { frame in
+                            self.stageArtworkFrame = frame
                         }
                 }
                 // The clear marker is flexible; without this the ZStack grows to eat the column's
@@ -776,10 +815,8 @@ struct FullscreenNowPlayingView: View {
         .animation(self.reduceMotion ? nil : AppAnimation.spring, value: self.artworkScale)
     }
 
-    /// The old cover sliding out and the new one sliding in, both opaque, clipped to the card. The
-    /// motion is the whole move: no mask and no blur, and it runs on the compositor (see
-    /// ``FullscreenArtworkSlide``) so a skip does not tick SwiftUI — and the lyric sheet with it — on
-    /// every frame.
+    /// The artwork at rest on the card: the current cover, or the canvas when it is on. The moving
+    /// covers of a track change are drawn by the stage-wide ``FullscreenArtworkSlide`` instead.
     private var artworkSwapLayers: some View {
         ZStack {
             self.currentArtworkLayer
@@ -799,18 +836,6 @@ struct FullscreenNowPlayingView: View {
                 .opacity(self.canvasReady ? 1 : 0)
                 .animation(self.shouldAnimateCanvas ? .easeInOut(duration: 0.6) : nil, value: self.canvasReady)
             }
-
-            // The two sliding covers, drawn over the resting content for the length of the slide.
-            FullscreenArtworkSlide(
-                token: self.artworkSwap.token,
-                outgoingImage: self.artworkSwap.outgoingImage,
-                incomingImage: self.currentArtworkImage,
-                direction: self.artworkSwap.direction,
-                cornerRadius: self.artworkCornerRadius,
-                reduceMotion: self.reduceMotion,
-                onFinished: { token in self.finishArtworkSwap(token: token) }
-            )
-            .allowsHitTesting(false)
         }
     }
 
@@ -870,8 +895,19 @@ struct FullscreenNowPlayingView: View {
     /// Full size while the song plays, a little smaller while it is paused — the way Apple Music
     /// settles the artwork down when playback stops. Reduce Motion keeps the full size: the shrink
     /// is decoration, nothing reads from it.
+    ///
+    /// Loading and buffering count as the full size: a skip briefly puts playback into `.loading`, and
+    /// dipping the card to the paused size for that would make it shrink and pop on every skip. It
+    /// goes from the paused size to the full size once, when the skip starts — which is the growth the
+    /// cover slide carries while it travels.
     private var artworkScale: CGFloat {
-        (self.reduceMotion || self.playerService.isPlaying) ? 1 : Layout.pausedArtworkScale
+        guard !self.reduceMotion else { return 1 }
+        switch self.playerService.state {
+        case .paused, .idle, .ended, .error:
+            return Layout.pausedArtworkScale
+        case .playing, .loading, .buffering:
+            return 1
+        }
     }
 
     /// The clip's corner radius at the current progress, in the card's own (unscaled) space.
@@ -1852,20 +1888,36 @@ final class FullscreenLyricsSheetModel {
     var pending: SyncedLyrics?
 }
 
-/// The two-cover slide of a track change, drawn by Core Animation on two layers rather than by a
-/// SwiftUI animation.
+/// The two covers of a track change, drawn by Core Animation on two layers that travel between
+/// the artwork card and the stage's edges.
 ///
 /// A SwiftUI animation ticks the whole hosting view's display list on every frame — the lyric sheet
 /// rows included — which made a skip stutter while the sheet was on screen. Core Animation moves
 /// the two cover layers on the render server, so the slide costs the main thread nothing per frame
-/// and the sheet simply stays where it is.
+/// and the sheet simply stays where it is. The covers are clipped only at the lyrics column's left
+/// edge and at the stage's left edge: a cover that enters from or leaves to the right slips behind
+/// the lyrics column and is never drawn in the stage to the right of it. Each cover carries the
+/// card's drop shadow, and it grows or shrinks with the playing state's spring while it travels, so
+/// it lands on the card at the size the card is drawn at.
 private struct FullscreenArtworkSlide: NSViewRepresentable {
     /// Changes for every slide and every reset (see ``FullscreenArtworkSwapModel/token``).
     let token: Int
     let outgoingImage: NSImage?
     let incomingImage: NSImage?
     let direction: FullscreenArtworkSwap.Direction
+    /// The artwork card's resting frame, in the stage's top-leading coordinates.
+    let cardFrame: CGRect
+    /// The scale the card rests at: the playing size is 1, the paused dip is smaller.
+    let cardScale: CGFloat
+    /// The right edge of the slide's clip window — the lyrics column's left edge, in stage points.
+    let clipMaxX: CGFloat
+    /// How wide the soft fade is just inside the clip window's right edge: the gap between the
+    /// artwork card and the lyrics column, so the fade never touches the card itself.
+    let clipFadeWidth: CGFloat
+    /// The corner radius the covers draw at, in stage points.
     let cornerRadius: CGFloat
+    /// Opacity of the card's drop shadow, which each cover carries while it travels.
+    let shadowOpacity: Double
     let reduceMotion: Bool
     let onFinished: (Int) -> Void
 
@@ -1882,147 +1934,372 @@ private struct FullscreenArtworkSlide: NSViewRepresentable {
             outgoingImage: self.outgoingImage,
             incomingImage: self.incomingImage,
             direction: self.direction,
+            cardFrame: self.cardFrame,
+            cardScale: self.cardScale,
+            clipMaxX: self.clipMaxX,
+            clipFadeWidth: self.clipFadeWidth,
             cornerRadius: self.cornerRadius,
+            shadowOpacity: self.shadowOpacity,
             reduceMotion: self.reduceMotion
         )
     }
 }
 
-/// The layer host of ``FullscreenArtworkSlide``: a clipped container with the outgoing and incoming
-/// cover layers, moved together with one `transform.translation.x` animation each.
+/// One cover of the slide: an unclipped container that casts the drop shadow, holding the clipped
+/// rounded image layer. The container is what moves and scales.
+@MainActor
+private final class FullscreenSlideCover {
+    let container = CALayer()
+    let image = CALayer()
+
+    init() {
+        self.container.shadowColor = NSColor.black.cgColor
+        self.container.shadowOffset = CGSize(width: 0, height: -10)
+        self.container.shadowRadius = 24
+        self.container.shadowOpacity = 0
+        self.container.isHidden = true
+        self.container.actions = Self.staticActions
+        self.image.contentsGravity = .resizeAspectFill
+        self.image.masksToBounds = true
+        self.image.cornerCurve = .continuous
+        self.image.actions = Self.staticActions
+        self.container.addSublayer(self.image)
+    }
+
+    private static let staticActions: [String: CAAction] = [
+        "contents": NSNull(),
+        "hidden": NSNull(),
+        "bounds": NSNull(),
+        "position": NSNull(),
+        "frame": NSNull(),
+        "cornerRadius": NSNull(),
+        "shadowPath": NSNull(),
+        "shadowOpacity": NSNull(),
+        "transform": NSNull()
+    ]
+
+    /// Places the cover, unscaled, at `center` in the clip layer's coordinates. The size is the
+    /// card's resting size; `scale` and the travel are applied through the transform.
+    func place(center: CGPoint, side: CGFloat, cornerRadius: CGFloat, scale: CGFloat, contents: CGImage, contentsScale: CGFloat) {
+        self.container.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        self.container.position = center
+        self.container.transform = CATransform3DMakeScale(scale, scale, 1)
+        self.image.bounds = self.container.bounds
+        self.image.position = CGPoint(x: side / 2, y: side / 2)
+        self.image.cornerRadius = cornerRadius
+        self.image.contentsScale = contentsScale
+        self.image.contents = contents
+    }
+
+    /// Updates the shadow path to the rounded card silhouette the shadow is cast from.
+    func updateShadowPath(side: CGFloat, cornerRadius: CGFloat) {
+        self.container.shadowPath = CGPath(
+            roundedRect: CGRect(x: 0, y: 0, width: side, height: side),
+            cornerWidth: cornerRadius,
+            cornerHeight: cornerRadius,
+            transform: nil
+        )
+    }
+
+    func hide() {
+        self.container.removeAnimation(forKey: FullscreenArtworkSlideView.travelKey)
+        self.container.removeAnimation(forKey: FullscreenArtworkSlideView.scaleKey)
+        self.container.isHidden = true
+        self.container.transform = CATransform3DIdentity
+        self.container.shadowOpacity = 0
+        self.image.contents = nil
+    }
+}
+
+/// The layer host of ``FullscreenArtworkSlide``: a clip window ending at the lyrics column, holding
+/// the outgoing and incoming covers. Each cover travels with a `position.x` animation and, when the
+/// playing state changes, grows or shrinks with a spring on `transform.scale`.
 @MainActor
 final class FullscreenArtworkSlideView: NSView {
-    /// One slide's duration, matching the ease-in-out curve the rest of the player moves on.
-    static let duration: CFTimeInterval = 0.35
+    /// One slide's duration. Long and softly eased: the covers cross the stage, so the move reads
+    /// as a wide glide rather than a quick nudge.
+    static let duration: CFTimeInterval = 0.55
+    /// A smooth ease in and out — slow at both ends, with the fastest part in the middle.
+    static let timing = CAMediaTimingFunction(controlPoints: 0.32, 0.0, 0.18, 1.0)
+    /// The playing-state spring the card itself uses (response 0.35 s, damping fraction 0.7).
+    private static let scaleStiffness: CGFloat = 322.2
+    private static let scaleDamping: CGFloat = 25.1
+    /// How much the covers change size while they travel: the old cover shrinks to this share of
+    /// its size by the time it leaves, the new one starts at this share and grows as it arrives.
+    private static let travelScaleFactor: CGFloat = 0.85
 
-    private let outgoingLayer = CALayer()
-    private let incomingLayer = CALayer()
+    static let travelKey = "travel"
+    static let scaleKey = "scale"
+
+    private let clipLayer = CALayer()
+    /// Softens the clip window's right edge: opaque up to the gap before the lyrics column, then
+    /// fading out, so a cover slips behind the lyrics instead of ending at a hard vertical line.
+    private let fadeMask = CAGradientLayer()
+    private let outgoingCover = FullscreenSlideCover()
+    private let incomingCover = FullscreenSlideCover()
     /// The token last seen, so an unrelated update does not restart or hide a running slide.
     private var shownToken = 0
     private var runningToken: Int?
-    private var cornerRadius: CGFloat = 0
+    /// The scale target the last update asked for, so a change is seen once.
+    private var displayedScale: CGFloat = 1
+    /// The card's scale spring, tracked so the slide can read the scale the card is drawn at when
+    /// a cover has to start there. It mirrors the SwiftUI spring on the card (stiffness 322.2,
+    /// damping 25.1, zero initial velocity, mass 1).
+    private var scaleTarget: CGFloat = 1
+    private var scaleStart: CGFloat = 1
+    private var scaleStartTime: CFTimeInterval = 0
     var onFinished: ((Int) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         self.wantsLayer = true
-        self.layer?.masksToBounds = true
-        self.layer?.cornerCurve = .continuous
         self.layer?.backgroundColor = NSColor.clear.cgColor
-        for cover in [self.outgoingLayer, self.incomingLayer] {
-            cover.isHidden = true
-            cover.contentsGravity = .resizeAspectFill
-            cover.masksToBounds = true
-            // A cover is placed and hidden by the slide itself; nothing here may animate it.
-            cover.actions = [
-                "contents": NSNull(),
-                "hidden": NSNull(),
-                "frame": NSNull(),
-                "position": NSNull(),
-                "transform": NSNull()
-            ]
-            self.layer?.addSublayer(cover)
-        }
+        self.clipLayer.masksToBounds = true
+        self.clipLayer.backgroundColor = NSColor.clear.cgColor
+        self.clipLayer.actions = [
+            "bounds": NSNull(),
+            "position": NSNull(),
+            "hidden": NSNull()
+        ]
+        self.fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
+        self.fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
+        self.fadeMask.colors = [
+            NSColor.black.cgColor,
+            NSColor.black.cgColor,
+            NSColor.clear.cgColor
+        ]
+        self.fadeMask.actions = [
+            "bounds": NSNull(),
+            "position": NSNull(),
+            "locations": NSNull()
+        ]
+        self.clipLayer.mask = self.fadeMask
+        self.layer?.addSublayer(self.clipLayer)
+        self.clipLayer.addSublayer(self.outgoingCover.container)
+        self.clipLayer.addSublayer(self.incomingCover.container)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("FullscreenArtworkSlideView is created in code only") }
-
-    override func layout() {
-        super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        self.layer?.cornerRadius = self.cornerRadius
-        for cover in [self.outgoingLayer, self.incomingLayer] {
-            cover.frame = self.bounds
-        }
-        CATransaction.commit()
-    }
 
     func update(
         token: Int,
         outgoingImage: NSImage?,
         incomingImage: NSImage?,
         direction: FullscreenArtworkSwap.Direction,
+        cardFrame: CGRect,
+        cardScale: CGFloat,
+        clipMaxX: CGFloat,
+        clipFadeWidth: CGFloat,
         cornerRadius: CGFloat,
+        shadowOpacity: Double,
         reduceMotion: Bool
     ) {
-        self.cornerRadius = cornerRadius
-        guard token != self.shownToken else { return }
-        self.shownToken = token
-        // Whatever slide this replaces is dropped at once.
-        self.hideCovers(animatingToken: nil)
+        let now = CACurrentMediaTime()
+        let previousScale = self.displayedScale
+        if cardScale != self.scaleTarget {
+            // The card starts a new spring now; remember where it starts from, so a slide that
+            // begins while the card is still on its way starts at the scale the card shows now.
+            self.scaleStart = self.currentCardScale(at: now)
+            self.scaleStartTime = now
+            self.scaleTarget = cardScale
+        }
+        self.displayedScale = cardScale
+        if token != self.shownToken {
+            self.shownToken = token
+            // Whatever slide this replaces is dropped at once.
+            self.hideCovers()
+            guard token > 0, !reduceMotion,
+                  let outgoingImage, let incomingImage,
+                  let outgoing = outgoingImage.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                  let incoming = incomingImage.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            else { return }
+            self.runSlide(
+                token: token,
+                outgoing: outgoing,
+                incoming: incoming,
+                direction: direction,
+                cardFrame: cardFrame,
+                startScale: self.currentCardScale(at: now),
+                targetScale: cardScale,
+                clipMaxX: clipMaxX,
+                clipFadeWidth: clipFadeWidth,
+                cornerRadius: cornerRadius,
+                shadowOpacity: shadowOpacity
+            )
+        } else if self.runningToken != nil {
+            // The playing state changed while the covers travel: grow or shrink them with the
+            // card's own spring so they land at the size the card is drawn at.
+            if cardScale != previousScale {
+                self.animateScale(to: cardScale)
+            }
+        } else if outgoingImage == nil {
+            // The parent ended the slide (the covers have landed and the resting card is back in
+            // the same commit): hide the covers so neither stays drawn over the card.
+            self.hideCovers()
+        }
+    }
 
-        guard token > 0, !reduceMotion,
-              let outgoingImage, let incomingImage,
-              let outgoing = outgoingImage.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              let incoming = incomingImage.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              self.bounds.width > 1
-        else { return }
+    /// Places both covers at the card and starts them: the old cover leaves to the side it came
+    /// from at the lyrics column (or the stage's left edge), the new one enters from the opposite
+    /// side and lands on the card.
+    private func runSlide(
+        token: Int,
+        outgoing: CGImage,
+        incoming: CGImage,
+        direction: FullscreenArtworkSwap.Direction,
+        cardFrame: CGRect,
+        startScale: CGFloat,
+        targetScale: CGFloat,
+        clipMaxX: CGFloat,
+        clipFadeWidth: CGFloat,
+        cornerRadius: CGFloat,
+        shadowOpacity: Double
+    ) {
+        let stage = self.bounds
+        let side = cardFrame.width
+        let clipWidth = min(max(clipMaxX, 1), stage.width)
+        guard stage.width > 1, side > 1, clipWidth > 1 else { return }
 
         let scale = self.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        let side = self.bounds.width
-        let sign = direction.sign
-
+        // Top-leading (SwiftUI) coordinates to the layer's bottom-left origin.
+        let cardCenter = CGPoint(
+            x: cardFrame.midX,
+            y: stage.height - cardFrame.midY
+        )
+        // The clip window covers the stage left of the lyrics column, at full height.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        self.layer?.contentsScale = scale
-        self.layer?.cornerRadius = cornerRadius
-        for (cover, image) in [(self.outgoingLayer, outgoing), (self.incomingLayer, incoming)] {
-            cover.frame = self.bounds
-            cover.contentsScale = scale
-            cover.contents = image
-            cover.isHidden = false
-            cover.transform = CATransform3DIdentity
+        self.clipLayer.frame = CGRect(x: 0, y: 0, width: clipWidth, height: stage.height)
+        self.clipLayer.contentsScale = scale
+        self.fadeMask.frame = self.clipLayer.bounds
+        self.fadeMask.contentsScale = scale
+        // Opaque up to the gap before the lyrics column, then clear at the clip edge.
+        let fadeWidth = min(max(clipFadeWidth, 1), clipWidth)
+        let opaqueEnd = max(0, 1 - fadeWidth / clipWidth)
+        self.fadeMask.locations = [0, NSNumber(value: Double(opaqueEnd)), 1]
+        let leftHide = CGPoint(x: -side / 2, y: cardCenter.y)
+        let rightHide = CGPoint(x: clipWidth + side / 2, y: cardCenter.y)
+        let forward = direction == .forward
+        let outgoingEnd = forward ? leftHide : rightHide
+        let incomingStart = forward ? rightHide : leftHide
+
+        for cover in [self.outgoingCover, self.incomingCover] {
+            cover.updateShadowPath(side: side, cornerRadius: cornerRadius)
+            cover.container.shadowOpacity = Float(shadowOpacity)
+            cover.container.isHidden = false
         }
-        // Where each cover rests once the slide has landed: the old one has left against the skip,
-        // the new one has arrived at the card.
-        self.outgoingLayer.transform = CATransform3DMakeTranslation(-sign * side, 0, 0)
+        // The old cover leaves at the size it has now and shrinks on the way out; the new one starts
+        // smaller and grows to the card's size as it arrives. The model values are where each cover
+        // rests when the slide is done.
+        let leaveScale = startScale * Self.travelScaleFactor
+        let emergeScale = targetScale * Self.travelScaleFactor
+        self.outgoingCover.place(center: cardCenter, side: side, cornerRadius: cornerRadius, scale: targetScale, contents: outgoing, contentsScale: scale)
+        self.incomingCover.place(center: cardCenter, side: side, cornerRadius: cornerRadius, scale: targetScale, contents: incoming, contentsScale: scale)
+        self.outgoingCover.container.transform = CATransform3DMakeScale(leaveScale, leaveScale, 1)
+        self.outgoingCover.container.position = outgoingEnd
+        self.incomingCover.container.position = cardCenter
         CATransaction.commit()
 
-        let timing = CAMediaTimingFunction(name: .easeInEaseOut)
-        let outgoingAnimation = CABasicAnimation(keyPath: "transform.translation.x")
-        outgoingAnimation.fromValue = 0
-        outgoingAnimation.toValue = -sign * side
-        outgoingAnimation.duration = Self.duration
-        outgoingAnimation.timingFunction = timing
-
-        let incomingAnimation = CABasicAnimation(keyPath: "transform.translation.x")
-        incomingAnimation.fromValue = sign * side
-        incomingAnimation.toValue = 0
-        incomingAnimation.duration = Self.duration
-        incomingAnimation.timingFunction = timing
-
+        // One transaction for every animation of the slide, so its completion fires when the
+        // covers have landed.
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
             Task { @MainActor in
                 self?.finishSlide(token: token)
             }
         }
-        self.outgoingLayer.add(outgoingAnimation, forKey: Self.animationKey)
-        self.incomingLayer.add(incomingAnimation, forKey: Self.animationKey)
-        CATransaction.commit()
+        self.addTravel(to: self.outgoingCover, from: cardCenter.x, to: outgoingEnd.x)
+        self.addTravel(to: self.incomingCover, from: incomingStart.x, to: cardCenter.x)
+        self.addGrow(to: self.outgoingCover, from: startScale, to: leaveScale)
+        self.addGrow(to: self.incomingCover, from: emergeScale, to: targetScale)
         self.runningToken = token
-    }
-
-    private static let animationKey = "slide"
-
-    private func hideCovers(animatingToken: Int?) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for cover in [self.outgoingLayer, self.incomingLayer] {
-            cover.removeAnimation(forKey: Self.animationKey)
-            cover.isHidden = true
-            cover.transform = CATransform3DIdentity
-            cover.contents = nil
-        }
         CATransaction.commit()
-        self.runningToken = animatingToken
     }
 
+    private func addTravel(to cover: FullscreenSlideCover, from: CGFloat, to: CGFloat) {
+        let animation = CABasicAnimation(keyPath: "position.x")
+        animation.fromValue = from
+        animation.toValue = to
+        animation.duration = Self.duration
+        animation.timingFunction = Self.timing
+        animation.isRemovedOnCompletion = false
+        cover.container.add(animation, forKey: Self.travelKey)
+    }
+
+    /// The scale the card is drawn at at `now`, read from the tracked spring. The closed form is
+    /// the underdamped spring with zero initial velocity, so a slide that starts in the middle of a
+    /// grow begins exactly where the card is.
+    private func currentCardScale(at now: CFTimeInterval) -> CGFloat {
+        let from = self.scaleStart
+        let to = self.scaleTarget
+        guard from != to else { return to }
+        let elapsed = now - self.scaleStartTime
+        guard elapsed > 0, elapsed < 1 else { return elapsed > 0 ? to : from }
+        let omega = sqrt(Self.scaleStiffness)
+        let fraction = Self.scaleDamping / (2 * omega)
+        guard fraction < 1 else { return to }
+        let omegaDamped = omega * sqrt(1 - fraction * fraction)
+        let decay = exp(-fraction * omega * elapsed)
+        let wave = cos(omegaDamped * elapsed) + fraction / sqrt(1 - fraction * fraction) * sin(omegaDamped * elapsed)
+        return to + (from - to) * decay * wave
+    }
+
+    /// A size change that follows the travel: same duration and easing, so the cover grows or
+    /// shrinks at the pace it moves.
+    private func addGrow(to cover: FullscreenSlideCover, from: CGFloat, to: CGFloat) {
+        guard from != to else { return }
+        let animation = CABasicAnimation(keyPath: "transform.scale")
+        animation.fromValue = from
+        animation.toValue = to
+        animation.duration = Self.duration
+        animation.timingFunction = Self.timing
+        animation.isRemovedOnCompletion = false
+        cover.container.add(animation, forKey: Self.scaleKey)
+    }
+
+    private func addScale(to cover: FullscreenSlideCover, from: CGFloat, to: CGFloat) {
+        guard from != to else { return }
+        let animation = CASpringAnimation(keyPath: "transform.scale")
+        animation.mass = 1
+        animation.stiffness = Self.scaleStiffness
+        animation.damping = Self.scaleDamping
+        animation.initialVelocity = 0
+        animation.fromValue = from
+        animation.toValue = to
+        animation.duration = animation.settlingDuration
+        animation.isRemovedOnCompletion = false
+        cover.container.add(animation, forKey: Self.scaleKey)
+    }
+
+    /// Re-targets the running covers' scale when the playing state changes mid-slide.
+    private func animateScale(to target: CGFloat) {
+        // The old cover still ends smaller than the card, the new one at the card's size.
+        let targets: [(cover: FullscreenSlideCover, scale: CGFloat)] = [
+            (self.outgoingCover, target * Self.travelScaleFactor),
+            (self.incomingCover, target)
+        ]
+        for entry in targets where !entry.cover.container.isHidden {
+            let shown = entry.cover.container.presentation()?.transform.m11 ?? entry.cover.container.transform.m11
+            self.addScale(to: entry.cover, from: shown, to: entry.scale)
+            entry.cover.container.transform = CATransform3DMakeScale(entry.scale, entry.scale, 1)
+        }
+    }
+
+    /// Hides both covers at once, with no implicit animation. The landing cover stays up until the
+    /// parent shows the resting card in the same commit, so the card never flickers empty.
+    private func hideCovers() {
+        for cover in [self.outgoingCover, self.incomingCover] {
+            cover.hide()
+        }
+        self.runningToken = nil
+    }
+
+    /// The covers have landed: tell the parent, which drops the slide and brings the resting card
+    /// back in its next commit. The covers stay drawn here until that commit reaches `update`.
     private func finishSlide(token: Int) {
         guard self.runningToken == token else { return }
-        self.hideCovers(animatingToken: nil)
+        self.runningToken = nil
         self.onFinished?(token)
     }
 }
