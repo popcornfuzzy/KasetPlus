@@ -855,7 +855,7 @@ struct NowPlayingSidebarView: View {
                 self.lyricsPreview
                     .frame(height: NowPlayingSidebarLayout.lyricsPreviewHeight)
             }
-            .animation(.smooth(duration: 0.4), value: self.showsLyricsSearchingCaption)
+            .animation(self.reduceMotion ? nil : LyricsSurfaceMotion.searchingCaption, value: self.showsLyricsSearchingCaption)
             .animation(self.reduceMotion ? nil : LyricsSurfaceMotion.reveal, value: self.lyricsPresentationPhase)
         }
         // Where the page this card opens grows out of. Measured here rather than derived from the
@@ -1123,6 +1123,12 @@ struct NowPlayingSidebarView: View {
                 .transition(LyricsSurfaceMotion.skeletonSwap(reduceMotion: self.reduceMotion))
             case let .synced(synced):
                 VStack(spacing: 0) {
+                    // Same caption and stack animation as the overview card, so the page
+                    // says a better sheet is still searching and closes its gap on removal.
+                    if self.showsLyricsSearchingCaption {
+                        LyricsSearchingCaption(horizontalPadding: 0, verticalPadding: 6)
+                    }
+
                     LyricsClockReader { currentTimeMs, isPlaying, isFullscreenPresented in
                         SyncedLyricsDisplayView(
                             lyrics: synced,
@@ -1140,6 +1146,9 @@ struct NowPlayingSidebarView: View {
                             }
                         )
                     }
+                    // A better sheet usually arrives in the same update that removes the
+                    // caption: exempt the sheet so its rows swap without animating.
+                    .animation(nil, value: self.syncedLyricsService.currentLyrics)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier(AccessibilityID.NowPlayingSidebar.lyricsPage)
 
@@ -1149,6 +1158,7 @@ struct NowPlayingSidebarView: View {
                         onRefresh: { self.refreshLyrics() }
                     )
                 }
+                .animation(self.reduceMotion ? nil : LyricsSurfaceMotion.searchingCaption, value: self.showsLyricsSearchingCaption)
                 .transition(LyricsSurfaceMotion.contentReveal(reduceMotion: self.reduceMotion))
             case let .plain(plain):
                 VStack(spacing: 0) {

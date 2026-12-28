@@ -883,9 +883,14 @@
 "Downloading model…" = "Downloading model…";
 "Preparing audio…" = "Preparing audio…";
 "Separating vocals…" = "Separating vocals…";
+"Starting vocal balance…" = "Starting vocal balance…";
+"The song is paused while the first part is separated. It starts again in about 12 seconds." = "The song is paused while the first part is separated. It starts again in about 12 seconds.";
 "Download Vocal Separation Model?" = "Download Vocal Separation Model?";
 "Download" = "Download";
 "Vocal separation uses the HTDemucs model (about 200 MB). The download runs once and is kept on this Mac." = "Vocal separation uses the HTDemucs model (about 200 MB). The download runs once and is kept on this Mac.";
 "Cancel vocal separation" = "Cancel vocal separation";
+"Download paused" = "Download paused";
+"Resume" = "Resume";
+"Stop the model download" = "Stop the model download";
 "Separate the vocals and music of this song" = "Separate the vocals and music of this song";
 "Download the model to separate vocals and music" = "Download the model to separate vocals and music";

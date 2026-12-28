@@ -6,9 +6,11 @@ import Observation
 /// The model is downloaded on demand. By default the WebView's own audio is captured live with a
 /// Core Audio process tap and HTDemucs runs on Core ML in overlapping 7.8 s segments while the song
 /// plays; the mix trails the page by ``liveDelaySeconds`` and the page clock and progress are moved
-/// back by the same amount so lyrics stay in step. The Settings > Lyrics choice (default live
-/// capture) can switch to the earlier downloaded path, which fetches the track's audio through the
-/// player endpoint and caches the stems.
+/// back by the same amount so lyrics stay in step. The page must play for the tap to capture it,
+/// so it is made inaudible from the start: the song is silent while the first delayed segment
+/// fills, and the clock, lyrics and progress stay at the stop position until the mix starts. The
+/// Settings > Lyrics choice (default live capture) can switch to the earlier downloaded path,
+/// which fetches the track's audio through the player endpoint and caches the stems.
 /// Segments are handed to the mix as they finish, so the balance turns on after the first few
 /// segments instead of after the whole track; the rest separates while the song plays. Stems are
 /// cached per track when separation completes (download path only).
@@ -25,6 +27,8 @@ final class VocalSeparationService {
     enum Phase: Equatable {
         case idle
         case downloadingModel(progress: Double?)
+        /// The model download is paused by the reader; Resume continues it from the same bytes.
+        case modelDownloadPaused(progress: Double?)
         case preparingAudio
         case separating(progress: Double?)
         case active
@@ -54,6 +58,12 @@ final class VocalSeparationService {
     /// not load it again. High memory pressure releases it sooner.
     nonisolated static let modelRetentionSeconds: Double = 600
 
+    /// Clock offset (ms) that keeps the visible clock at `originMs` while the page runs ahead
+    /// during the live capture fill, capped at the full live delay.
+    nonisolated static func liveHoldOffsetMs(rawMs: Int, originMs: Int, delayMs: Int) -> Int {
+        min(delayMs, max(0, rawMs - originMs))
+    }
+
     /// Size of the model download in megabytes, for the download prompt.
     static var modelDownloadMegabytes: Int {
         Int((Double(VocalSeparationModelStore.totalBytes) / 1_048_576).rounded())
@@ -63,6 +73,9 @@ final class VocalSeparationService {
     private(set) var errorMessage: String?
     private(set) var isModelInstalled: Bool
     private(set) var activeVideoId: String?
+    /// Whether live capture holds the song silent (and the clock still) until the first separated
+    /// audio is ready. The page keeps playing inaudibly so the tap can capture it.
+    private(set) var isHoldingPlayback = false
 
     /// Vocal/music balance: 0 is music only, 0.5 the original mix, 1 vocals only.
     var balance: Double {
@@ -73,10 +86,11 @@ final class VocalSeparationService {
         self.phase == .active
     }
 
-    /// Whether the service is downloading or separating and the button cancels instead.
+    /// Whether the service is downloading model, paused in that download, or separating: the
+    /// edge controls stay on screen and the vocal button cancels instead of starting.
     var isWorking: Bool {
         switch self.phase {
-        case .downloadingModel, .preparingAudio, .separating: true
+        case .downloadingModel, .modelDownloadPaused, .preparingAudio, .separating: true
         case .idle, .active: false
         }
     }
@@ -112,6 +126,14 @@ final class VocalSeparationService {
     private var syncMisses = 0
     /// When live stems first fell behind the clock, so a short lag can recover before the mix stops.
     private var liveUnderrunAt: ContinuousClock.Instant?
+    /// Identifies the current live restart, so a cancelled old one cannot clean up a new one.
+    private var liveRestartGeneration = 0
+    /// Pauses the model download in progress with URLSession resume data.
+    private var downloadControl: VocalSeparationDownloadControl?
+    /// Resume data of a paused model download, to continue it on Resume.
+    private var downloadResumeData: Data?
+    /// Progress (0...1) of the model download when it was paused, so Resume starts from it.
+    private var downloadPausedProgress: Double?
     /// The last WebView time report, to notice when the lyrics poll has been stopped.
     private var lastReportedMs: Int?
     private var lastReportChangeAt: ContinuousClock.Instant?
@@ -142,6 +164,29 @@ final class VocalSeparationService {
         }
     }
 
+    /// The pill's Pause button: stops the model download and keeps its bytes as resume data.
+    func pauseModelDownload() {
+        guard case .downloadingModel = self.phase else { return }
+        self.logger.info("Pausing the vocal separation model download")
+        self.downloadControl?.pause()
+    }
+
+    /// The pill's Resume button: continues a paused model download from where it stopped.
+    func resumeModelDownload() {
+        guard case .modelDownloadPaused = self.phase else { return }
+        guard let videoId = self.playerService.currentTrack?.videoId, !videoId.isEmpty else {
+            self.deactivate()
+            return
+        }
+        self.errorMessage = nil
+        self.workTask?.cancel()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.prepareAndStart(videoId: videoId)
+        }
+        self.workTask = task
+    }
+
     /// Prepares the playing track and turns the balance on.
     func activate() async {
         guard let videoId = self.playerService.currentTrack?.videoId, !videoId.isEmpty else { return }
@@ -158,6 +203,7 @@ final class VocalSeparationService {
 
     /// Stops vocal balance, cancels work in progress and gives the WebView its sound back.
     func deactivate() {
+        self.liveRestartGeneration += 1
         self.workTask?.cancel()
         self.workTask = nil
         self.syncTask?.cancel()
@@ -170,6 +216,9 @@ final class VocalSeparationService {
             self.restoreWebViewVolume()
         }
         self.clearWebViewClockOffset()
+        self.downloadControl = nil
+        self.downloadResumeData = nil
+        self.downloadPausedProgress = nil
         self.activeVideoId = nil
         self.errorMessage = nil
         self.stream = nil
@@ -177,6 +226,7 @@ final class VocalSeparationService {
         self.waitingForStems = false
         self.separationFinished = false
         self.scheduleModelRelease()
+        self.isHoldingPlayback = false
         self.resetClock()
         if self.phase != .idle {
             self.logger.info("Vocal balance stopped")
@@ -185,6 +235,48 @@ final class VocalSeparationService {
     }
 
     // MARK: - Preparation
+
+    /// Downloads the model, showing progress in the pill. Returns `false` when the reader paused
+    /// the download; the phase is then ``Phase/modelDownloadPaused(progress:)`` and the resume
+    /// data is kept for Resume.
+    private func downloadModel() async throws -> Bool {
+        let resumeData = self.downloadResumeData
+        self.downloadResumeData = nil
+        let startProgress: Double? = resumeData == nil ? 0 : (self.downloadPausedProgress ?? 0)
+        self.phase = .downloadingModel(progress: startProgress)
+        self.logger.info("Downloading the vocal separation model")
+        let control = VocalSeparationDownloadControl()
+        self.downloadControl = control
+        defer {
+            if self.downloadControl === control {
+                self.downloadControl = nil
+            }
+        }
+        let outcome = try await self.modelStore.download(
+            resumeData: resumeData,
+            progress: { [weak self] progress in
+                Task { @MainActor in
+                    guard let self, case .downloadingModel = self.phase else { return }
+                    self.phase = .downloadingModel(progress: progress)
+                }
+            },
+            control: control
+        )
+        switch outcome {
+        case .finished:
+            self.downloadResumeData = nil
+            self.downloadPausedProgress = nil
+            return true
+        case let .paused(pausedData, progress):
+            self.downloadResumeData = pausedData
+            self.downloadPausedProgress = progress
+            self.phase = .modelDownloadPaused(progress: progress)
+            self.logger.info(
+                "Vocal separation model download paused at \(Int((progress * 100).rounded()))%"
+            )
+            return false
+        }
+    }
 
     private func prepareAndStart(videoId: String) async {
         // The slider belongs to one song: a new track starts at the centre (the original mix).
@@ -211,14 +303,8 @@ final class VocalSeparationService {
             }
 
             if !self.modelStore.isInstalled() {
-                self.phase = .downloadingModel(progress: 0)
-                self.logger.info("Downloading the vocal separation model")
-                try await self.modelStore.download { [weak self] progress in
-                    Task { @MainActor in
-                        guard let self, case .downloadingModel = self.phase else { return }
-                        self.phase = .downloadingModel(progress: progress)
-                    }
-                }
+                let downloaded = try await self.downloadModel()
+                guard downloaded else { return }
                 self.isModelInstalled = true
             }
             try Task.checkCancellation()
@@ -294,6 +380,10 @@ final class VocalSeparationService {
             self.restoreWebViewVolume()
             self.clearWebViewClockOffset()
             self.scheduleModelRelease()
+            self.downloadControl = nil
+            self.downloadResumeData = nil
+            self.downloadPausedProgress = nil
+            self.isHoldingPlayback = false
             self.phase = .idle
         } catch {
             self.logger.error("Vocal separation failed: \(error.localizedDescription, privacy: .public)")
@@ -304,12 +394,16 @@ final class VocalSeparationService {
             self.playback.stop()
             self.restoreWebViewVolume()
             self.clearWebViewClockOffset()
+            self.downloadControl = nil
+            self.downloadResumeData = nil
+            self.downloadPausedProgress = nil
             self.activeVideoId = nil
             self.stream = nil
             self.streamOriginSeconds = 0
             self.waitingForStems = false
             self.separationFinished = false
             self.scheduleModelRelease()
+            self.isHoldingPlayback = false
             self.resetClock()
             self.errorMessage = error.localizedDescription
             self.phase = .idle
@@ -321,15 +415,36 @@ final class VocalSeparationService {
     /// Starts live capture from the page's current position and turns the balance on once the
     /// delayed stems cover the clock. Returns `false` when the tap cannot start, so the caller can
     /// use the downloaded stream instead.
+    /// Starts live capture from the page's current position and turns the balance on once the
+    /// delayed stems cover the clock. Returns `false` when the tap cannot start, so the caller can
+    /// use the downloaded stream instead.
+    ///
+    /// The page must keep playing for the tap to capture it, so it is made inaudible at once and
+    /// the visible clock, lyrics and progress are held where the song stopped until the first
+    /// delayed segment is ready. The listener hears silence for about ``liveDelaySeconds`` instead
+    /// of the raw song followed by a jump back.
     private func startLiveSeparation(videoId: String) async throws -> Bool {
+        self.phase = .separating(progress: 0)
         let model = try await self.model()
         try Task.checkCancellation()
 
-        var origin = Double(self.playerService.currentTimeMs) / 1000
-        guard var session = try self.makeLiveSession(model: model, origin: origin) else {
+        // The page plays at the inaudible level from the start of the capture: the listener must
+        // not hear the raw song while the first segment fills.
+        let volume = self.playerService.volume
+        SingletonPlayerWebView.shared.setInaudiblePlayback(true, appVolume: volume)
+        self.mutedAtVolume = volume
+        SingletonPlayerWebView.shared.startLyricsPoll()
+        // Give the page script a moment to apply the tiny volume before the tap reads it.
+        try await Task.sleep(for: .milliseconds(150))
+        try Task.checkCancellation()
+
+        let originMs = self.playerService.currentTimeMs + self.playerService.webViewClockOffsetMs
+        var holdOriginMs = originMs
+        guard var session = try self.makeLiveSession(model: model, origin: Double(originMs) / 1000) else {
+            self.restoreWebViewVolume()
             return false
         }
-        self.beginLiveSession(session, origin: origin)
+        self.beginLiveSession(session, origin: Double(originMs) / 1000)
 
         let delay = Self.liveDelaySeconds
         let delayMs = Int((delay * 1000).rounded())
@@ -348,12 +463,15 @@ final class VocalSeparationService {
                 self.streamOriginSeconds = 0
                 self.separationFinished = false
                 self.scheduleModelRelease()
+                self.isHoldingPlayback = false
+                self.restoreWebViewVolume()
+                self.clearWebViewClockOffset()
                 self.resetClock()
                 self.phase = .idle
                 return true
             }
-            // No clock offset yet: `currentTimeMs` is the page's own position.
-            let rawMs = self.playerService.currentTimeMs
+            // The page's own position: the visible time plus the offset that holds it in place.
+            let rawMs = self.playerService.currentTimeMs + self.playerService.webViewClockOffsetMs
             let now = ContinuousClock.now
             let newSeconds = Double(rawMs) / 1000
 
@@ -363,17 +481,22 @@ final class VocalSeparationService {
                     // The page seeked while the capture was still filling its first segment.
                     self.logger.info("Live vocal capture restarts after a seek")
                     session.stop()
+                    self.playerService.webViewClockOffsetMs = 0
+                    self.playerService.currentTimeMs = rawMs
                     let restartedOrigin = newSeconds
                     guard let restarted = try self.makeLiveSession(model: model, origin: restartedOrigin) else {
                         self.liveSession = nil
                         self.stream = nil
                         self.streamOriginSeconds = 0
                         self.scheduleModelRelease()
+                        self.isHoldingPlayback = false
+                        self.restoreWebViewVolume()
+                        self.resetClock()
                         return false
                     }
                     session = restarted
-                    origin = restartedOrigin
-                    self.beginLiveSession(session, origin: origin)
+                    holdOriginMs = rawMs
+                    self.beginLiveSession(session, origin: restartedOrigin)
                     waitClock = VocalPlaybackClock()
                     clockStarted = false
                     continue
@@ -386,17 +509,24 @@ final class VocalSeparationService {
             )
             clockStarted = true
 
-            let target = newSeconds - delay - origin
+            // Hold the visible clock, lyrics and progress where the song stopped until the mix
+            // starts, so nothing jumps back when the first delayed segment is ready.
+            let holdOffsetMs = Self.liveHoldOffsetMs(rawMs: rawMs, originMs: holdOriginMs, delayMs: delayMs)
+            self.playerService.webViewClockOffsetMs = holdOffsetMs
+            self.playerService.currentTimeMs = max(0, rawMs - holdOffsetMs)
+            let holdSeconds = Double(holdOriginMs) / 1000
+            if abs(self.playerService.progress - holdSeconds) > 0.05 {
+                if self.playerService.duration > 0 {
+                    self.playerService.progress = min(holdSeconds, self.playerService.duration)
+                } else {
+                    self.playerService.progress = holdSeconds
+                }
+            }
+
+            let target = newSeconds - delay - holdSeconds
             let targetSamples = Int(max(0, target) * rate)
             guard target >= 0, session.stream.availableSamples > targetSamples + margin else { continue }
 
-            // Silence the page first, give the page script a moment to apply the tiny volume,
-            // then switch the tap's scale to it.
-            SingletonPlayerWebView.shared.setInaudiblePlayback(true, appVolume: self.playerService.volume)
-            self.mutedAtVolume = self.playerService.volume
-            try? await Task.sleep(for: .milliseconds(150))
-            try Task.checkCancellation()
-            session.setGain(Float(1 / SingletonPlayerWebView.inaudiblePlaybackVolume))
             try self.startStreamingPlayback(
                 videoId: videoId,
                 stream: session.stream,
@@ -414,8 +544,9 @@ final class VocalSeparationService {
         let duration = self.playerService.duration > 0 ? self.playerService.duration : 600
         let remaining = max(1, duration - origin) + 2
         let totalSamples = Int(remaining * Double(HTDemucsDSP.sampleRate))
-        let volume = self.playerService.volume
-        let initialGain = Float(1 / max(SingletonPlayerWebView.inaudiblePlaybackVolume, volume))
+        // The page is already inaudible when the session starts, so the tap's samples are scaled
+        // up by the tiny element volume.
+        let initialGain = Float(1 / SingletonPlayerWebView.inaudiblePlaybackVolume)
         do {
             return try VocalLiveCaptureSession(
                 model: model,
@@ -444,6 +575,7 @@ final class VocalSeparationService {
         self.stream = session.stream
         self.streamOriginSeconds = origin
         self.separationFinished = false
+        self.isHoldingPlayback = true
         self.phase = .separating(progress: 0)
     }
 
@@ -566,7 +698,7 @@ final class VocalSeparationService {
         }
         if liveDelayMs > 0 {
             // The live mix trails the page: move the visible clock and lyrics back with it.
-            let rawMs = self.playerService.currentTimeMs
+            let rawMs = self.playerService.currentTimeMs + self.playerService.webViewClockOffsetMs
             self.playerService.webViewClockOffsetMs = liveDelayMs
             self.playerService.currentTimeMs = max(0, rawMs - liveDelayMs)
         }
@@ -588,6 +720,7 @@ final class VocalSeparationService {
             }
         } catch {
             self.playback.stop()
+            self.isHoldingPlayback = false
             self.restoreWebViewVolume()
             throw error
         }
@@ -596,6 +729,7 @@ final class VocalSeparationService {
         SingletonPlayerWebView.shared.startLyricsPoll()
         self.activeVideoId = videoId
         self.waitingForStems = false
+        self.isHoldingPlayback = false
         self.phase = .active
         self.startSyncLoop()
         self.logger.info("Vocal balance on for \(videoId)")
@@ -750,7 +884,8 @@ final class VocalSeparationService {
         self.liveSession?.stop()
         self.liveSession = nil
         self.playback.stop()
-        self.restoreWebViewVolume()
+        // The page stays inaudible: the new capture fills while the listener hears nothing,
+        // then the mix starts at the seek position.
         self.clearWebViewClockOffset()
         self.activeVideoId = nil
         self.stream = nil
@@ -758,25 +893,31 @@ final class VocalSeparationService {
         self.waitingForStems = false
         self.separationFinished = false
         self.resetClock()
+        self.isHoldingPlayback = true
         self.phase = .separating(progress: 0)
+        self.liveRestartGeneration += 1
+        let generation = self.liveRestartGeneration
         self.workTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.restartLive(videoId: videoId)
+            await self.restartLive(videoId: videoId, generation: generation)
         }
     }
 
-    private func restartLive(videoId: String) async {
+    private func restartLive(videoId: String, generation: Int) async {
         do {
             let started = try await self.startLiveSeparation(videoId: videoId)
+            guard self.liveRestartGeneration == generation else { return }
             if !started {
                 self.logger.info("Live vocal capture could not restart after a seek")
                 self.stopLiveRestart()
             }
         } catch is CancellationError {
+            guard self.liveRestartGeneration == generation else { return }
             if self.liveSession != nil || self.stream != nil {
                 self.stopLiveRestart()
             }
         } catch {
+            guard self.liveRestartGeneration == generation else { return }
             self.logger.error("Live vocal capture restart failed: \(error.localizedDescription, privacy: .public)")
             self.stopLiveRestart()
         }
@@ -795,6 +936,7 @@ final class VocalSeparationService {
         self.waitingForStems = false
         self.separationFinished = false
         self.scheduleModelRelease()
+        self.isHoldingPlayback = false
         self.resetClock()
         self.phase = .idle
     }
@@ -834,6 +976,7 @@ final class VocalSeparationService {
         self.waitingForStems = false
         self.separationFinished = false
         self.scheduleModelRelease()
+        self.isHoldingPlayback = false
         self.resetClock()
         self.errorMessage = error.localizedDescription
         self.phase = .idle

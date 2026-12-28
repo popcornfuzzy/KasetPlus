@@ -1045,16 +1045,13 @@ struct FullscreenNowPlayingView: View {
 
     private var lyricsPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Group {
-                // Scoped so a lyrics swap in the same update is not animated
-                // along with the caption.
-                if self.syncedLyricsService.searchingForBetterLyrics {
-                    ShimmerLine(text: String(localized: "Still searching for lyrics"), onDark: true)
-                        .padding(.horizontal, 8)
-                        .transition(.lyricsSearchingCaption)
-                }
+            // The animation sits on the stack, not on a transparent `Group`: an
+            // animation on a `Group` leaves with the caption and its removal runs
+            // unanimated. Only a sheet on screen shows the caption, never the
+            // loading skeleton.
+            if self.showsLyricsSearchingCaption {
+                LyricsSearchingCaption(onDark: true, horizontalPadding: 8, verticalPadding: 0)
             }
-            .animation(.smooth(duration: 0.4), value: self.syncedLyricsService.searchingForBetterLyrics)
             Group {
                 if self.playerService.currentTrack == nil {
                     self.emptyLyricsState(icon: "play.circle", title: String(localized: "No Song Playing"), message: String(localized: "Play a song to view synced lyrics."))
@@ -1098,6 +1095,9 @@ struct FullscreenNowPlayingView: View {
                         .padding(.horizontal, SyncedLyricsDisplayView.glowHorizontalBleed(forLineFontSize: LyricsSheetPalette.fullscreen.lineFontSize))
                         .mask(self.lyricsFadeMask)
                         .padding(.horizontal, -SyncedLyricsDisplayView.glowHorizontalBleed(forLineFontSize: LyricsSheetPalette.fullscreen.lineFontSize))
+                        // A better sheet arrives in the same update that removes the caption:
+                        // exempt the sheet so its rows swap without animating.
+                        .animation(nil, value: self.syncedLyricsService.currentLyrics)
                         .transition(LyricsSurfaceMotion.contentReveal(reduceMotion: self.reduceMotion))
                     case let .plain(plain):
                         ScrollView {
@@ -1109,6 +1109,7 @@ struct FullscreenNowPlayingView: View {
                                 }
                             }
                         }.scrollIndicators(.hidden).mask(self.lyricsFadeMask)
+                        .animation(nil, value: self.syncedLyricsService.currentLyrics)
                         .transition(LyricsSurfaceMotion.contentReveal(reduceMotion: self.reduceMotion))
                     case .unavailable:
                         self.emptyLyricsState(icon: "quote.bubble", title: String(localized: "No Lyrics Available"), message: self.syncedLyricsService.errorMessage ?? String(localized: "Try another song to see synced lyrics here."))
@@ -1119,6 +1120,10 @@ struct FullscreenNowPlayingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(self.reduceMotion ? nil : LyricsSurfaceMotion.reveal, value: self.lyricsPanelPhase)
         }
+        .animation(
+            self.reduceMotion ? nil : LyricsSurfaceMotion.searchingCaption,
+            value: self.showsLyricsSearchingCaption
+        )
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -1197,6 +1202,14 @@ struct FullscreenNowPlayingView: View {
         if self.artworkSwap.isRunning, !self.reduceMotion { return }
         self.lyricsSheet.pending = nil
         self.lyricsSheet.displayed = pending
+    }
+
+    /// Whether the lyrics panel shows the "still searching for lyrics" caption: only over a sheet
+    /// that is on screen, never above the loading skeleton or the empty state.
+    private var showsLyricsSearchingCaption: Bool {
+        self.syncedLyricsService.searchingForBetterLyrics
+            && self.lyricsPanelPhase == .content
+            && self.syncedLyricsService.currentLyrics.isAvailable
     }
 
     private var lyricsFadeMask: some View { LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: 0.92), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }

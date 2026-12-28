@@ -282,6 +282,10 @@ enum LyricsSurfaceMotion {
             removal: .opacity
         )
     }
+
+    /// The searching caption entering or leaving. The caller puts this on the stack that holds the
+    /// caption and its sheet (never on a transparent `Group`), so the sheet below moves with it.
+    static let searchingCaption = Animation.smooth(duration: 0.4)
 }
 
 // MARK: - SidebarSpinner
@@ -311,19 +315,23 @@ struct SidebarSpinner: View {
 /// The caption a lyric surface shows while a lower-fidelity result is on screen and a better one may
 /// still arrive from another provider.
 ///
-/// The animation is left to the caller, which scopes it to this caption so a lyrics swap in the same
-/// update is not animated along with it.
+/// The animation belongs on the stack that holds the caption and its sheet, keyed on the caption's
+/// visibility, with the sheet exempted from it so a lyrics swap in the same update is not animated
+/// along with the caption. A `Group` is transparent: an animation attached to it leaves with the
+/// caption, so its removal runs unanimated.
 @available(macOS 26.0, *)
 struct LyricsSearchingCaption: View {
     var onDark = false
     var horizontalPadding: CGFloat = 16
     var verticalPadding: CGFloat = 10
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         ShimmerLine(text: String(localized: "Still searching for lyrics"), onDark: self.onDark)
             .padding(.horizontal, self.horizontalPadding)
             .padding(.vertical, self.verticalPadding)
-            .transition(.lyricsSearchingCaption)
+            .transition(self.reduceMotion ? .opacity : .lyricsSearchingCaption)
     }
 }
 

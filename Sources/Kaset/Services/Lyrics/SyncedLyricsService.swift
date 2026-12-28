@@ -168,8 +168,14 @@ final class SyncedLyricsService {
            let inFlight = self.inFlightSearches[info.videoId],
            self.searchedTexts[info.videoId] == searchText
         {
-            self.isLoading = true
-            self.loadingProvider = self.providers.first?.name
+            // A lower-fidelity sheet already on screen stays there while the shared search
+            // finishes — it is what the "still searching" caption sits over. Only a surface
+            // with no sheet yet waits on its skeleton.
+            let hasSheet = self.currentLyricsVideoId == info.videoId && self.currentLyrics.isAvailable
+            if !hasSheet {
+                self.isLoading = true
+                self.loadingProvider = self.providers.first?.name
+            }
             let resolved = await inFlight.flight.value()
             self.finishSearch(resolved, for: info.videoId, requestID: self.fetchGeneration, flightID: inFlight.id)
             return
