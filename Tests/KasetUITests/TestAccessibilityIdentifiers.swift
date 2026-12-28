@@ -232,6 +232,9 @@ enum TestAccessibilityID {
         /// The invisible switch over the artwork card: a click flips between the still cover and the
         /// animated canvas.
         static let canvasToggle = "fullscreenNowPlaying.canvasToggle"
+        /// The vocal balance button and its music-to-vocals slider.
+        static let vocalBalanceButton = "fullscreenNowPlaying.vocalBalanceButton"
+        static let vocalBalanceSlider = "fullscreenNowPlaying.vocalBalanceSlider"
     }
 
     enum MainWindow {
