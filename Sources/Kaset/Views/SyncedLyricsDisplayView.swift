@@ -193,10 +193,20 @@ struct SyncedLyricsDisplayView: View {
     var palette: LyricsSheetPalette = .panel
     let onSeek: (Int) -> Void
 
+    private var reduceMotion: Bool {
+        self.statedReduceMotion ?? self.environmentReduceMotion
+    }
+
     /// A lyric line at the size the panel and the fullscreen player draw it.
     nonisolated static let defaultLineFontSize: CGFloat = 16
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var environmentReduceMotion
+    /// What the sheet answers to, when the caller states it; `nil` reads the environment.
+    ///
+    /// `\.accessibilityReduceMotion` is read-only in SwiftUI, and a test process cannot change the
+    /// system setting, so tests state it instead of inheriting the machine's setting. GitHub's
+    /// macOS runners have Reduce Motion on; every app call site leaves this `nil`.
+    private let statedReduceMotion: Bool?
     @Environment(\.colorScheme) private var colorScheme
     /// The word animation the reader chose, read here so a change of style reaches every row.
     @State private var settings = SettingsManager.shared
@@ -329,6 +339,7 @@ struct SyncedLyricsDisplayView: View {
         emphasis: Double = 0.55,
         isCovered: Bool = false,
         statedWindowVisible: Bool? = nil,
+        reduceMotion: Bool? = nil,
         allowsScrolling: Bool = true,
         animationStyle: LyricsAnimationStyle? = nil,
         forcesSwiftUIRenderer: Bool = false,
@@ -344,6 +355,7 @@ struct SyncedLyricsDisplayView: View {
         self.forcesSwiftUIRenderer = forcesSwiftUIRenderer
         self.isCovered = isCovered
         self.statedWindowVisible = statedWindowVisible
+        self.statedReduceMotion = reduceMotion
         self.allowsScrolling = allowsScrolling
         self.lineFontSize = lineFontSize
         self.palette = palette

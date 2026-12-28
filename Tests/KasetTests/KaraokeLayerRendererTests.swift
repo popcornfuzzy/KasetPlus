@@ -507,6 +507,7 @@ struct KaraokeLayerRendererTests {
                 currentTimeMs: 2500,
                 isPlaying: true,
                 statedWindowVisible: true,
+                reduceMotion: false,
                 allowsScrolling: false,
                 animationStyle: .braccato,
                 palette: .fullscreen,
