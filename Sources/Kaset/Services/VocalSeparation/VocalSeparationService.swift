@@ -54,6 +54,10 @@ final class VocalSeparationService {
     /// margin. The page's clock and progress are moved back by this much while it plays.
     nonisolated static let liveDelaySeconds: Double = 12.0
 
+    /// How long the loaded model stays in memory after separation stops, so a quick restart does
+    /// not load it again. High memory pressure releases it sooner.
+    nonisolated static let modelRetentionSeconds: Double = 600
+
     /// Clock offset (ms) that keeps the visible clock at `originMs` while the page runs ahead
     /// during the live capture fill, capped at the full live delay.
     nonisolated static func liveHoldOffsetMs(rawMs: Int, originMs: Int, delayMs: Int) -> Int {
@@ -97,6 +101,9 @@ final class VocalSeparationService {
     private let stemCache: VocalSeparationStemCache
     private let playback = VocalSeparationPlayback()
     private var loadedModel: HTDemucsModel?
+    /// Sleeps out the model's retention hold and releases the model when it ends or memory
+    /// pressure rises.
+    private var modelReleaseTask: Task<Void, Never>?
     private var workTask: Task<Void, Never>?
     private var syncTask: Task<Void, Never>?
     private var stream: VocalStemStream?
@@ -218,6 +225,7 @@ final class VocalSeparationService {
         self.streamOriginSeconds = 0
         self.waitingForStems = false
         self.separationFinished = false
+        self.scheduleModelRelease()
         self.isHoldingPlayback = false
         self.resetClock()
         if self.phase != .idle {
@@ -350,6 +358,7 @@ final class VocalSeparationService {
                 }
             )
             try Task.checkCancellation()
+            self.scheduleModelRelease()
             self.separationFinished = true
             self.logger.info("Separation finished for \(videoId)")
 
@@ -370,6 +379,7 @@ final class VocalSeparationService {
             self.playback.stop()
             self.restoreWebViewVolume()
             self.clearWebViewClockOffset()
+            self.scheduleModelRelease()
             self.downloadControl = nil
             self.downloadResumeData = nil
             self.downloadPausedProgress = nil
@@ -392,6 +402,7 @@ final class VocalSeparationService {
             self.streamOriginSeconds = 0
             self.waitingForStems = false
             self.separationFinished = false
+            self.scheduleModelRelease()
             self.isHoldingPlayback = false
             self.resetClock()
             self.errorMessage = error.localizedDescription
@@ -451,6 +462,7 @@ final class VocalSeparationService {
                 self.stream = nil
                 self.streamOriginSeconds = 0
                 self.separationFinished = false
+                self.scheduleModelRelease()
                 self.isHoldingPlayback = false
                 self.restoreWebViewVolume()
                 self.clearWebViewClockOffset()
@@ -476,6 +488,7 @@ final class VocalSeparationService {
                         self.liveSession = nil
                         self.stream = nil
                         self.streamOriginSeconds = 0
+                        self.scheduleModelRelease()
                         self.isHoldingPlayback = false
                         self.restoreWebViewVolume()
                         self.resetClock()
@@ -599,13 +612,65 @@ final class VocalSeparationService {
         }
     }
 
+    /// The model, loaded into memory on first use. The service holds it while separation runs and
+    /// for the retention hold after it stops.
     private func model() async throws -> HTDemucsModel {
+        self.modelReleaseTask?.cancel()
+        self.modelReleaseTask = nil
         if let loadedModel {
             return loadedModel
         }
         let model = try await self.modelStore.loadModel()
         self.loadedModel = model
         return model
+    }
+
+    /// Starts the hold on the loaded model when separation ends: it stays in memory for
+    /// ``modelRetentionSeconds``, so a quick restart skips the load, and is released sooner when
+    /// macOS reports memory pressure.
+    private func scheduleModelRelease() {
+        self.modelReleaseTask?.cancel()
+        self.modelReleaseTask = nil
+        guard self.loadedModel != nil else { return }
+        self.modelReleaseTask = Task { @MainActor [weak self] in
+            await self?.holdModelInMemory()
+        }
+    }
+
+    private func holdModelInMemory() async {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(Int(Self.modelRetentionSeconds)))
+        while !Task.isCancelled {
+            if Self.memoryPressureIsHigh() {
+                self.logger.info("Vocal separation model released: memory pressure is high")
+                self.releaseModel()
+                return
+            }
+            let now = ContinuousClock.now
+            guard now < deadline else {
+                self.logger.info("Vocal separation model released: the retention hold ended")
+                self.releaseModel()
+                return
+            }
+            try? await Task.sleep(until: min(deadline, now.advanced(by: .seconds(2))), clock: .continuous)
+        }
+    }
+
+    /// Drops the loaded model so its memory goes back to the system until the next start.
+    private func releaseModel() {
+        self.modelReleaseTask?.cancel()
+        self.modelReleaseTask = nil
+        guard self.loadedModel != nil else { return }
+        self.loadedModel = nil
+        self.logger.info("Vocal separation model released from memory")
+    }
+
+    /// Whether macOS reports elevated memory pressure (warning or critical) instead of normal.
+    private nonisolated static func memoryPressureIsHigh() -> Bool {
+        var level: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        let result = sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0)
+        // 1 is normal, 2 warning, 4 critical.
+        return result == 0 && level >= 2
     }
 
     /// Loads cached stems from disk into a stream whose samples are all available.
@@ -870,6 +935,7 @@ final class VocalSeparationService {
         self.streamOriginSeconds = 0
         self.waitingForStems = false
         self.separationFinished = false
+        self.scheduleModelRelease()
         self.isHoldingPlayback = false
         self.resetClock()
         self.phase = .idle
@@ -909,6 +975,7 @@ final class VocalSeparationService {
         self.streamOriginSeconds = 0
         self.waitingForStems = false
         self.separationFinished = false
+        self.scheduleModelRelease()
         self.isHoldingPlayback = false
         self.resetClock()
         self.errorMessage = error.localizedDescription

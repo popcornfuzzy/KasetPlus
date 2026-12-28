@@ -111,3 +111,4 @@ What becomes easier or more difficult because of this change?
 | [0079](0079-core-animation-karaoke-renderer.md) | The Classic Karaoke Wipe on Core Animation Layers | Accepted |
 | [0080](0080-share-popover-anchors.md) | Share Popovers Align to Their Row or Card | Accepted |
 | [0081](0081-vocal-separation.md) | Vocal Separation for the Fullscreen Lyrics | Accepted |
+| [0082](0082-fullscreen-track-artwork-swap.md) | The Fullscreen Artwork Swap Is One Two-Cover Sequence | Accepted |

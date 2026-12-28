@@ -18,13 +18,17 @@ struct WarpedArtworkBackdrop: View {
     let targetSize: CGSize
     let isPresented: Bool
     let reduceMotion: Bool
+    /// Non-zero while the fullscreen cover slide runs. The crossfade to a new cover waits for the
+    /// slide and then follows its pace, so backdrop and covers change together.
+    let slideToken: Int
 
     @State private var artwork: CGImage?
 
     var body: some View {
         WarpedArtworkMetalView(
             artwork: self.artwork,
-            isAnimating: self.isPresented && !self.reduceMotion
+            isAnimating: self.isPresented && !self.reduceMotion,
+            slideToken: self.slideToken
         )
         .task(id: "\(self.url?.absoluteString ?? "nil")|\(self.identity ?? "nil")") {
             await self.loadArtwork()
@@ -65,6 +69,7 @@ struct WarpedArtworkBackdrop: View {
 private struct WarpedArtworkMetalView: NSViewRepresentable {
     let artwork: CGImage?
     let isAnimating: Bool
+    let slideToken: Int
 
     func makeCoordinator() -> KawarpRenderer {
         KawarpRenderer()
@@ -84,7 +89,12 @@ private struct WarpedArtworkMetalView: NSViewRepresentable {
     }
 
     func updateNSView(_ view: MTKView, context: Context) {
-        context.coordinator.update(view: view, artwork: self.artwork, isAnimating: self.isAnimating)
+        context.coordinator.update(
+            view: view,
+            artwork: self.artwork,
+            isAnimating: self.isAnimating,
+            slideToken: self.slideToken
+        )
     }
 }
 
@@ -95,7 +105,11 @@ private struct WarpedArtworkMetalView: NSViewRepresentable {
 private final class KawarpRenderer: NSObject, MTKViewDelegate {
     private static let blurSize = 128
     private static let blurPasses = 8
-    private static let transitionDuration: CFTimeInterval = 1.0
+    /// The cover slide's duration and ease: the backdrop's crossfade to a new cover uses the same
+    /// ones, so both arrive at the same beat.
+    private static let transitionDuration: CFTimeInterval = 0.55
+    /// How long a ready new cover waits for a slide to start before the backdrop changes on its own.
+    private static let slideWaitGrace: CFTimeInterval = 0.15
 
     private var device: MTLDevice?
     private var commandQueue: MTLCommandQueue?
@@ -118,6 +132,11 @@ private final class KawarpRenderer: NSObject, MTKViewDelegate {
     private var previousAlbumIndex = 0
     private var transitionStart: CFTimeInterval = 0
     private var isTransitioning = false
+    /// A new cover that is uploaded but not shown yet.
+    private var pendingAlbumSince: CFTimeInterval?
+    /// The slide token last seen, and when the running slide started.
+    private var lastSlideToken = 0
+    private var slideStartTime: CFTimeInterval = 0
 
     private var isAnimating = false
     private var startTime = CACurrentMediaTime()
@@ -174,7 +193,13 @@ private final class KawarpRenderer: NSObject, MTKViewDelegate {
         return device.makeTexture(descriptor: descriptor)
     }
 
-    func update(view: MTKView, artwork: CGImage?, isAnimating: Bool) {
+    func update(view: MTKView, artwork: CGImage?, isAnimating: Bool, slideToken: Int) {
+        if slideToken != self.lastSlideToken {
+            self.lastSlideToken = slideToken
+            if slideToken != 0 {
+                self.slideStartTime = CACurrentMediaTime()
+            }
+        }
         if let artwork, artwork !== self.uploadedImage {
             self.uploadedImage = artwork
             self.processNewImage(artwork)
@@ -256,13 +281,16 @@ private final class KawarpRenderer: NSObject, MTKViewDelegate {
         if self.hasAlbum {
             self.previousAlbumIndex = self.currentAlbumIndex
             self.currentAlbumIndex = nextIndex
-            self.transitionStart = CACurrentMediaTime()
-            self.isTransitioning = true
+            // The crossfade starts when the slide runs, or shortly after the cover is ready if no
+            // slide comes; see `draw(in:)`.
+            self.pendingAlbumSince = CACurrentMediaTime()
+            self.isTransitioning = false
         } else {
             self.currentAlbumIndex = nextIndex
             self.previousAlbumIndex = nextIndex
             self.hasAlbum = true
             self.isTransitioning = false
+            self.pendingAlbumSince = nil
         }
     }
 
@@ -354,11 +382,32 @@ private final class KawarpRenderer: NSObject, MTKViewDelegate {
         let now = CACurrentMediaTime()
         let time: Float = self.isAnimating ? Float(now - self.startTime) : 12.0
         var blend: Float = 1
-        if self.isTransitioning {
-            let elapsed = max(0, now - self.transitionStart)
-            let factor = min(1.0, elapsed / Self.transitionDuration)
-            blend = Float(0.5 - 0.5 * cos(factor * .pi))
-            if factor >= 1.0 { self.isTransitioning = false }
+        if !self.isAnimating {
+            // A still backdrop (Reduce Motion, or a player that is closed) shows the new cover at
+            // once: a paused view does not draw again, so a crossfade would never finish.
+            self.pendingAlbumSince = nil
+            self.isTransitioning = false
+        } else {
+            if let pending = self.pendingAlbumSince {
+                if self.lastSlideToken != 0 {
+                    // The slide is running: follow its clock, so backdrop and covers change over the
+                    // same time with the same ease.
+                    self.pendingAlbumSince = nil
+                    self.transitionStart = self.slideStartTime
+                    self.isTransitioning = true
+                } else if now - pending >= Self.slideWaitGrace {
+                    // No slide came (for example the slide could not run): change on our own.
+                    self.pendingAlbumSince = nil
+                    self.transitionStart = pending
+                    self.isTransitioning = true
+                }
+            }
+            if self.isTransitioning {
+                let elapsed = max(0, now - self.transitionStart)
+                let factor = min(1.0, elapsed / Self.transitionDuration)
+                blend = Float(Self.slideEase(factor))
+                if factor >= 1.0 { self.isTransitioning = false }
+            }
         }
 
         let previousAlbum = self.previousAlbumIndex == 0 ? albumA : albumB
@@ -394,6 +443,24 @@ private final class KawarpRenderer: NSObject, MTKViewDelegate {
         commandBuffer.present(drawable)
 
         commandBuffer.commit()
+    }
+
+    /// The cover slide's ease curve (cubic-bezier 0.32, 0, 0.18, 1): solves the curve's x for the
+    /// parameter t, then returns its y, so the blend follows the slide's pace.
+    private static func slideEase(_ x: Double) -> Double {
+        let target = min(max(x, 0), 1)
+        var lower = 0.0
+        var upper = 1.0
+        var t = target
+        for _ in 0 ..< 20 {
+            let inverse = 1 - t
+            let value = 3 * inverse * inverse * t * 0.32 + 3 * inverse * t * t * 0.18 + t * t * t
+            if abs(value - target) < 1e-6 { break }
+            if value < target { lower = t } else { upper = t }
+            t = (lower + upper) / 2
+        }
+        let inverse = 1 - t
+        return 3 * inverse * t * t + t * t * t
     }
 
     private static let shaderSource = """

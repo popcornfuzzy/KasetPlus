@@ -2,6 +2,86 @@
 import AppKit
 import SwiftUI
 
+// MARK: - FrameRecorder
+
+/// Records main-thread display-link ticks around an event and reports the gaps between them.
+///
+/// A display link on the main run loop only fires when the main thread is free, so a gap much wider
+/// than one display refresh is a dropped frame. The link comes from the screen rather than a view:
+/// the harness window is offscreen, and `NSView.displayLink` stops ticking for it.
+@MainActor
+private final class FrameRecorder: NSObject {
+    private var link: CADisplayLink?
+    private var ticks: [CFTimeInterval] = []
+
+    func start() {
+        let link = NSScreen.main?.displayLink(target: self, selector: #selector(self.tick(_:)))
+        link?.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    func reset() {
+        self.ticks.removeAll()
+    }
+
+    func stop() {
+        self.link?.invalidate()
+        self.link = nil
+    }
+
+    @objc private func tick(_: CADisplayLink) {
+        self.ticks.append(CACurrentMediaTime())
+    }
+
+    func report() -> [String: Any] {
+        let ticks = self.ticks
+        guard let first = ticks.first, let last = ticks.last, ticks.count > 1 else {
+            return ["ticks": ticks.count]
+        }
+        var gaps: [Double] = []
+        for index in 1 ..< ticks.count {
+            gaps.append((ticks[index] - ticks[index - 1]) * 1000)
+        }
+        let maxGap = gaps.max() ?? 0
+        let meanGap = gaps.reduce(0, +) / Double(gaps.count)
+        let over20 = gaps.filter { $0 > 20 }
+        let over33 = gaps.filter { $0 > 33 }
+        let over50 = gaps.filter { $0 > 50 }
+        var longGaps: [[String: Any]] = []
+        for index in 1 ..< ticks.count where (ticks[index] - ticks[index - 1]) * 1000 > 20 {
+            longGaps.append([
+                "atMs": Int((ticks[index - 1] - first) * 1000),
+                "gapMs": ((ticks[index] - ticks[index - 1]) * 1000 * 10).rounded() / 10,
+            ])
+        }
+        // The worst gap in each 100 ms slice, so a stall's time in the transition is readable.
+        var slices: [Double] = []
+        var sliceStart = first
+        var sliceMax = 0.0
+        for index in 1 ..< ticks.count {
+            let gap = (ticks[index] - ticks[index - 1]) * 1000
+            if (ticks[index] - sliceStart) >= 0.1 {
+                slices.append((sliceMax * 10).rounded() / 10)
+                sliceStart = ticks[index]
+                sliceMax = 0
+            }
+            sliceMax = max(sliceMax, gap)
+        }
+        slices.append((sliceMax * 10).rounded() / 10)
+        return [
+            "ticks": ticks.count,
+            "durationMs": Int((last - first) * 1000),
+            "maxGapMs": (maxGap * 10).rounded() / 10,
+            "meanGapMs": (meanGap * 100).rounded() / 100,
+            "gapsOver20": over20.count,
+            "gapsOver33": over33.count,
+            "gapsOver50": over50.count,
+            "longGaps": longGaps,
+            "worstGapPer100ms": slices,
+        ]
+    }
+}
+
 // MARK: - KasetHarness
 
 /// One instance of the app's real window, mounted offscreen and readable.
@@ -174,6 +254,313 @@ final class KasetHarness {
             "closed": closed,
 
         ]
+    }
+
+    /// Swaps the track while the fullscreen player is open and draws a frame at each step of the move.
+    ///
+    /// The second cover is green left / orange right, unlike the first pink / blue, so a frame says
+    /// where each cover is. Each stage saves a PNG and samples the colour across the card's middle row.
+    func artworkSwapReport(into directory: URL) throws -> [String: Any] {
+        _ = self.waitUntil(timeout: 10) { self.feedRequested }
+        self.installFixtureTrack()
+        let player = self.services.playerService
+        let firstSong = player.currentTrack
+        let artworkURL = URL(string: "https://example.invalid/fixture-artwork-b.jpg")
+        if let artworkURL {
+            ImageCache.shared.storeForHarness(Self.secondFixtureArtwork(), for: artworkURL)
+        }
+        let secondSong = Song(
+            id: "fixture-song-b",
+            title: "Second Fixture Song",
+            artists: [Artist(id: "fixture-artist-b", name: "Second Fixture Artist")],
+            duration: 180,
+            thumbnailURL: artworkURL,
+            videoId: "fixture-video-b"
+        )
+        // A two-song queue, so the queue highlight says which way each skip went.
+        if let firstSong {
+            player.queue = [firstSong, secondSong]
+            player.currentIndex = 0
+        }
+        player.showFullscreenNowPlaying = true
+        self.pump(1.0)
+        // The offscreen host paints the overlay only after a display pass; capture until the card
+        // shows its cover rather than timing it by a fixed wait.
+        var before = try self.renderSwapFrame(to: directory.appendingPathComponent("swap-before.png"))
+        for _ in 0 ..< 20 where !Self.cardHasCover(before) {
+            self.pump(0.25)
+            before = try self.renderSwapFrame(to: directory.appendingPathComponent("swap-before.png"))
+        }
+        player.currentIndex = 1
+        let forward = try self.captureSwap(to: directory, prefix: "fwd", changingTo: secondSong)
+        self.pump(0.6)
+        player.currentIndex = 0
+        var backward: [[String: Any]] = []
+        if let firstSong {
+            backward = try self.captureSwap(to: directory, prefix: "back", changingTo: firstSong)
+        }
+        player.showFullscreenNowPlaying = false
+        self.pump(0.6)
+        return [
+            "directory": directory.path,
+            "before": before,
+            "forward": forward,
+            "backward": backward,
+        ]
+    }
+
+    // MARK: - Fullscreen track transition pacing
+
+    /// Measures the main thread's frame pacing through a fullscreen track change with lyrics on
+    /// screen: a display link ticks at the display rate while the track changes, the new track's
+    /// lyrics arrive partway through the move, and every gap between ticks above a frame is counted.
+    ///
+    /// The report is the before/after number for "the transition stutters": a smooth transition
+    /// has no gap much past 16.7 ms at 60 Hz, while a stalled main thread drops frames and shows up
+    /// as a long gap and a share of the window with no ticks at all.
+    func transitionReport(
+        into directory: URL,
+        rounds: Int = 1,
+        lyricsDelayMs: Double = 120,
+        stepsClock: Bool = true
+    ) throws -> [String: Any] {
+        _ = self.waitUntil(timeout: 10) { self.feedRequested }
+        // The shell runs a one-time sidebar surface / ink diagnostic 2.5 s after launch that renders
+        // the whole sidebar and scans its pixels on the main thread. Let it finish before measuring,
+        // so the probe prices the track change and not the launch report.
+        self.pump(3.0)
+        self.installFixtureTrack()
+        let player = self.services.playerService
+        guard let firstSong = player.currentTrack else { throw HarnessError.noDrawing }
+        let artworkURL = URL(string: "https://example.invalid/fixture-artwork-b.jpg")
+        if let artworkURL {
+            ImageCache.shared.storeForHarness(Self.secondFixtureArtwork(), for: artworkURL)
+        }
+        let secondSong = Song(
+            id: "fixture-song-b",
+            title: "Second Fixture Song",
+            artists: [Artist(id: "fixture-artist-b", name: "Second Fixture Artist")],
+            duration: 180,
+            thumbnailURL: artworkURL,
+            videoId: "fixture-video-b"
+        )
+        player.state = .playing
+        player.currentTimeMs = 6500
+        player.duration = 245
+        player.queue = [firstSong, secondSong]
+        player.currentIndex = 0
+        let service = self.services.syncedLyricsService
+        service.currentLyrics = .synced(Self.transitionLyrics(seed: 1))
+        service.currentLyricsVideoId = "fixture-video"
+        service.isLoading = false
+        player.showFullscreenNowPlaying = true
+        // The opening move and the first paint of the sheet, before anything is measured.
+        self.pump(1.6)
+
+        var roundReports: [[String: Any]] = []
+        for round in 0 ..< rounds {
+            let forward = round.isMultiple(of: 2)
+            let target = forward ? secondSong : firstSong
+            let targetVideoId = forward ? "fixture-video-b" : "fixture-video"
+            let targetIndex = forward ? 1 : 0
+            if !forward {
+                // Back to the first track's lyrics before the swap starts.
+                service.currentLyrics = .synced(Self.transitionLyrics(seed: 1))
+                service.currentLyricsVideoId = "fixture-video"
+            }
+            self.pump(0.4)
+            player.currentIndex = targetIndex
+
+            let recorder = FrameRecorder()
+            recorder.start()
+            self.pump(0.2)
+            recorder.reset()
+
+            let cpuStart = Self.cpuMs()
+            let threadCpuStart = Self.threadCpuMs()
+            let started = CACurrentMediaTime()
+            player.currentTrack = target
+            // A new track starts at zero and the WebView's poll reports it at 10 Hz.
+            if stepsClock {
+                player.currentTimeMs = 0
+            }
+            var lyricsAppliedAtMs: Int?
+            var lastClockMs = -1
+            while true {
+                let elapsed = CACurrentMediaTime() - started
+                let clockMs = Int(elapsed * 10) * 100
+                if stepsClock, clockMs != lastClockMs, clockMs < 1200 {
+                    lastClockMs = clockMs
+                    player.currentTimeMs = clockMs
+                }
+                if lyricsAppliedAtMs == nil, elapsed >= lyricsDelayMs / 1000 {
+                    lyricsAppliedAtMs = Int(elapsed * 1000)
+                    service.currentLyrics = .synced(Self.transitionLyrics(seed: forward ? 2 : 1))
+                    service.currentLyricsVideoId = targetVideoId
+                    service.isLoading = false
+                }
+                if elapsed >= 1.4 { break }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.004))
+            }
+            let cpuMs = Self.cpuMs() - cpuStart
+            let threadCpuMs = Self.threadCpuMs() - threadCpuStart
+            recorder.stop()
+            var report = recorder.report()
+            report["round"] = round
+            report["direction"] = forward ? "forward" : "backward"
+            report["lyricsAppliedAtMs"] = lyricsAppliedAtMs ?? -1
+            report["cpuMs"] = (cpuMs * 100).rounded() / 100
+            report["mainThreadCpuMs"] = (threadCpuMs * 100).rounded() / 100
+
+            // The same sheet, playing on with no track change: the cost of the steady player, so the
+            // transition window can be read against it rather than against zero.
+            recorder.start()
+            self.pump(0.2)
+            recorder.reset()
+            let steadyCpuStart = Self.threadCpuMs()
+            let steadyStarted = CACurrentMediaTime()
+            var steadyClockMs = 1400
+            while true {
+                let elapsed = CACurrentMediaTime() - steadyStarted
+                if elapsed >= 1.4 { break }
+                if stepsClock, steadyClockMs < 2400, elapsed >= Double(steadyClockMs - 1400) / 1000 {
+                    player.currentTimeMs = steadyClockMs
+                    steadyClockMs += 100
+                }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.004))
+            }
+            let steadyCpu = Self.threadCpuMs() - steadyCpuStart
+            recorder.stop()
+            let steadyReport = recorder.report()
+            report["steadyMainThreadCpuMs"] = (steadyCpu * 100).rounded() / 100
+            report["steadyMaxGapMs"] = steadyReport["maxGapMs"]
+            report["steadyMeanGapMs"] = steadyReport["meanGapMs"]
+            roundReports.append(report)
+        }
+        player.showFullscreenNowPlaying = false
+        self.pump(0.6)
+        return ["rounds": roundReports]
+    }
+
+    private static func cpuMs() -> Double {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        let user = Double(usage.ru_utime.tv_sec) * 1000 + Double(usage.ru_utime.tv_usec) / 1000
+        let system = Double(usage.ru_stime.tv_sec) * 1000 + Double(usage.ru_stime.tv_usec) / 1000
+        return user + system
+    }
+
+    /// CPU time burned by the calling thread — the main thread here, which is the one frames wait on.
+    /// Unlike the frame gaps it does not move with what else the machine is doing.
+    private static func threadCpuMs() -> Double {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return Double(time.tv_sec) * 1000 + Double(time.tv_nsec) / 1_000_000
+    }
+
+    /// Word-timed lyrics for the transition probe: sixteen 6 s lines, four words each.
+    private static func transitionLyrics(seed: Int) -> SyncedLyrics {
+        let lineMs = 6000
+        let lineCount = 16
+        let words = ["alpha", "bravo", "charlie", "delta"]
+        return SyncedLyrics(
+            lines: (0 ..< lineCount).map { index in
+                let start = index * lineMs
+                let text = words.map { "\($0)\(seed)" }.joined(separator: " ")
+                return SyncedLyricLine(
+                    timeInMs: start,
+                    duration: lineMs,
+                    text: text,
+                    words: words.enumerated().map { offset, word in
+                        TimedWord(timeInMs: start + offset * 1400, word: offset == 0 ? "\(word)\(seed)" : " \(word)\(seed)")
+                    }
+                )
+            },
+            source: "TransitionProbe"
+        )
+    }
+
+    /// Changes to `song` and saves a frame every ~20 ms of run loop for the length of the move.
+    private func captureSwap(to directory: URL, prefix: String, changingTo song: Song) throws -> [[String: Any]] {
+        let started = Date()
+        self.services.playerService.currentTrack = song
+        var stages: [[String: Any]] = []
+        for index in 0 ..< 20 {
+            // Let the run loop turn so the swap's own task and the animation advance between frames.
+            self.pump(0.02)
+            let path = directory.appendingPathComponent(String(format: "%@-%02d.png", prefix, index))
+            var stage = try self.renderSwapFrame(to: path)
+            stage["atMs"] = Int(Date().timeIntervalSince(started) * 1000)
+            stages.append(stage)
+        }
+        return stages
+    }
+
+    /// Where the artwork card rests in the 1280x820 harness window.
+    private static let swapCardRect = NSRect(x: 60, y: 137, width: 380, height: 380)
+
+    private static func cardHasCover(_ stage: [String: Any]) -> Bool {
+        guard let samples = stage["samples"] as? [String: [Int]],
+              let middle = samples["0.50"], middle.count >= 3
+        else { return false }
+        return middle.max() ?? 0 > 60
+    }
+
+    /// Saves the artwork card, and reads the colour across its middle row. The fullscreen host is
+    /// drawn with `cacheDisplay` over just the card's rect: the theme-frame layer render comes out
+    /// transparent for the fullscreen player, and the card alone is quick enough to catch the move.
+    private func renderSwapFrame(to url: URL) throws -> [String: Any] {
+        guard let window, let themeFrame = self.themeFrame,
+              let host = Self.view(in: themeFrame, named: "PlayerOverlayHost")
+        else { throw HarnessError.noDrawing }
+        window.layoutIfNeeded()
+        host.layoutSubtreeIfNeeded()
+        let rect = Self.swapCardRect
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: rect) else {
+            throw HarnessError.noDrawing
+        }
+        host.cacheDisplay(in: rect, to: rep)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try rep.representation(using: .png, properties: [:])?.write(to: url)
+        let width = rep.pixelsWide
+        let height = rep.pixelsHigh
+        guard let data = rep.bitmapData, rep.bytesPerRow > 0, rep.samplesPerPixel >= 3 else {
+            throw HarnessError.noDrawing
+        }
+        func pixel(_ x: Int, _ y: Int) -> [Int] {
+            let row = min(max(y, 0), height - 1)
+            let col = min(max(x, 0), width - 1)
+            let offset = row * rep.bytesPerRow + col * rep.samplesPerPixel
+            return [Int(data[offset]), Int(data[offset + 1]), Int(data[offset + 2])]
+        }
+        let row = height / 2
+        var samples: [String: [Int]] = [:]
+        for fraction in [0.08, 0.25, 0.42, 0.5, 0.58, 0.75, 0.92] {
+            let x = Int(Double(width) * fraction)
+            samples[String(format: "%.2f", fraction)] = pixel(x, row)
+        }
+        return [
+            "path": url.lastPathComponent,
+            "width": width,
+            "height": height,
+            "samples": samples,
+        ]
+    }
+
+    /// A stand-in for the second song's cover: green left, orange right, so the two covers differ at
+    /// every sample point across the card.
+    private static func secondFixtureArtwork(side: CGFloat = 760) -> NSImage {
+        let image = NSImage(size: NSSize(width: side, height: side))
+        image.lockFocus()
+        NSColor(calibratedRed: 0.10, green: 0.70, blue: 0.25, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: side * 0.5, height: side).fill()
+        NSColor(calibratedRed: 0.95, green: 0.55, blue: 0.10, alpha: 1).setFill()
+        NSRect(x: side * 0.5, y: 0, width: side * 0.5, height: side).fill()
+        image.unlockFocus()
+        return image
     }
 
     /// The window's theme frame: the view above the content, the titlebar and everything AppKit draws.

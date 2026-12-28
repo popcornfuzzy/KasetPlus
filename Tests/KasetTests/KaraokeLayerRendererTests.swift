@@ -53,6 +53,23 @@ struct KaraokeLayerRendererTests {
         )
     }
 
+    @Test("Primary lyric text resolves to the full label colour, not the translucent label colour")
+    func primaryTextResolvesToFullLabelColour() throws {
+        let dark = try #require(KaraokeLayerHostView.resolvedTextColor(.primary, colorScheme: .dark).components)
+        #expect(dark.count == 4)
+        #expect(abs(dark[0] - 1) < 0.001 && abs(dark[1] - 1) < 0.001 && abs(dark[2] - 1) < 0.001)
+        #expect(abs(dark[3] - 1) < 0.001, "dark-mode primary text is translucent white")
+
+        let light = try #require(KaraokeLayerHostView.resolvedTextColor(.primary, colorScheme: .light).components)
+        #expect(light.count == 4)
+        #expect(abs(light[0]) < 0.001 && abs(light[1]) < 0.001 && abs(light[2]) < 0.001)
+        #expect(abs(light[3] - 1) < 0.001, "light-mode primary text is translucent black")
+
+        // Secondary text keeps its translucent colour.
+        let secondary = try #require(KaraokeLayerHostView.resolvedTextColor(.secondary, colorScheme: .dark).components)
+        #expect(secondary[3] < 0.7)
+    }
+
     // MARK: Flow
 
     @Test("Flow wraps greedily and places trailing and right-to-left rows from the trailing edge")
