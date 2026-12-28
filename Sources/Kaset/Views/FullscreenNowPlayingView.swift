@@ -22,8 +22,6 @@ struct FullscreenNowPlayingView: View {
         static let pausedArtworkScale: CGFloat = 0.94
     }
 
-    /// How far the scrubber and the track meta travel in behind a new cover, in points.
-    private static let trackArrivalDistance: CGFloat = 26
 
 
     @State private var loadTask: Task<Void, Never>?
@@ -61,20 +59,24 @@ struct FullscreenNowPlayingView: View {
     @State private var displayedArtwork: FullscreenArtworkSnapshot?
     /// The last artwork asked for, so an unchanged track does not start another load.
     @State private var requestedArtwork: FullscreenArtworkSnapshot?
-    /// Which way a track change travels: forward puts the old cover out to the left and the new one
-    /// in from the right; backward is the reverse, for a skip back.
-    @State private var artworkSwapDirection: FullscreenArtworkSwap.Direction = .forward
     /// Queue row the last track change started from, so a skip can tell forward from back.
     @State private var lastTrackQueueIndex: Int?
     /// The still cover the card draws. It comes from `ImageCache` directly so both covers of a swap
     /// are already decoded when the move starts.
     @State private var currentArtworkImage: NSImage?
-    /// The previous cover's image, drawn sliding out to the left while the new one arrives.
-    @State private var outgoingArtworkImage: NSImage?
-    /// How far the cover swap has moved: 0 is the old cover at rest with the new one off the right,
-    /// 1 is the new cover at rest.
-    @State private var artworkSwapProgress: CGFloat = 1
+    /// The two-cover artwork slide: progress, direction, the outgoing cover and whether it is running.
+    ///
+    /// A model read only by the stage that draws the covers and the arrival modifiers, never by this
+    /// view's body: an animated value read in the body re-evaluates the whole player — the lyric
+    /// sheet included — on every frame of the slide, which is what made a skip stutter.
+    @State private var artworkSwap = FullscreenArtworkSwapModel()
     @State private var artworkSwapTask: Task<Void, Never>?
+    /// The synced sheet the lyrics panel draws and the next one, waiting for the artwork slide to
+    /// land.
+    ///
+    /// A model rather than `@State`: writing `pending` in stored state dirtied this whole view — the
+    /// sheet included — at the moment the lyrics arrived, even though the body never reads it.
+    @State private var lyricsSheet = FullscreenLyricsSheetModel()
     @State private var artworkLoadTask: Task<Void, Never>?
     /// Whether the pointer is inside the left column, so the transport buttons fade in.
     @State private var isLeftColumnHovered = false
@@ -199,14 +201,17 @@ struct FullscreenNowPlayingView: View {
             self.vocalSeparationService.deactivate()
             let queueIndex = self.playerService.queueHighlightIndex
             if let queueIndex, let previousIndex = self.lastTrackQueueIndex, queueIndex < previousIndex {
-                self.artworkSwapDirection = .backward
+                self.artworkSwap.direction = .backward
             } else {
-                self.artworkSwapDirection = .forward
+                self.artworkSwap.direction = .forward
             }
             self.lastTrackQueueIndex = queueIndex
+            // Anything still waiting was for the track that was just replaced.
+            self.lyricsSheet.pending = nil
             self.scheduleArtworkLoad()
             guard self.playerService.showFullscreenNowPlaying else { return }
             self.startLyricsLoad(for: newVideoId)
+            self.syncDisplayedLyrics()
         }
         .onChange(of: self.playerService.currentTrack?.thumbnailURL) { _, _ in
             self.scheduleArtworkLoad()
@@ -223,6 +228,7 @@ struct FullscreenNowPlayingView: View {
         }
         .onChange(of: self.syncedLyricsService.currentLyrics) { _, newLyrics in
             self.updateLyricsPolling(for: newLyrics)
+            self.syncDisplayedLyrics()
         }
         .onChange(of: self.canvasService.currentCanvasURL) { _, _ in
             self.canvasReady = false
@@ -288,7 +294,7 @@ struct FullscreenNowPlayingView: View {
                 // card's own geometry follows the entrance's scale and offset, so measuring it reported
                 // a shrinking, moving target — the cover then flew toward a frame that ran away from it.
                 ZStack {
-                    self.artworkCard(side: mediaWidth)
+                    self.artworkCard()
                         .frame(minWidth: mediaWidth, idealWidth: mediaWidth, maxWidth: mediaWidth, maxHeight: mediaWidth)
                         // The real card is what flies: it is the image the reader pressed in the bar, so
                         // it is the image that has to travel. Nothing is swapped in at the end.
@@ -307,13 +313,13 @@ struct FullscreenNowPlayingView: View {
                 self.progressScrubber
                     .frame(width: mediaWidth)
                     .padding(.top, 2)
-                    .opacity(self.chromeProgress * self.trackArrivalOpacity)
-                    .offset(x: self.trackArrivalOffset, y: 18 * (1 - self.chromeProgress))
+                    .opacity(self.chromeProgress)
+                    .offset(y: 18 * (1 - self.chromeProgress))
 
                 self.trackMeta
                     .frame(width: mediaWidth)
-                    .opacity(self.chromeProgress * self.trackArrivalOpacity)
-                    .offset(x: self.trackArrivalOffset, y: 18 * (1 - self.chromeProgress))
+                    .opacity(self.chromeProgress)
+                    .offset(y: 18 * (1 - self.chromeProgress))
             }
 
             // The transport row keeps its slot whether or not it is drawn, so revealing it on hover
@@ -329,17 +335,6 @@ struct FullscreenNowPlayingView: View {
         .onHover { hovering in
             self.isLeftColumnHovered = hovering
         }
-    }
-
-    /// How far the scrubber and the track meta still sit off their rest place, in points: they follow
-    /// the new cover in from the same side.
-    private var trackArrivalOffset: CGFloat {
-        self.artworkSwapDirection.sign * (1 - self.artworkSwapProgress) * Self.trackArrivalDistance
-    }
-
-    /// Opacity of the scrubber and the track meta while they arrive behind the new cover.
-    private var trackArrivalOpacity: Double {
-        1 - 0.55 * (1 - self.artworkSwapProgress)
     }
 
     /// The track's artwork as the swap needs it: the id and the URLs the card draws.
@@ -454,8 +449,7 @@ struct FullscreenNowPlayingView: View {
         self.displayedArtwork = snapshot
         guard let image else {
             self.currentArtworkImage = nil
-            self.outgoingArtworkImage = nil
-            self.artworkSwapProgress = 1
+            self.resetArtworkSwap()
             return
         }
 
@@ -464,41 +458,47 @@ struct FullscreenNowPlayingView: View {
            previousSnapshot != nil,
            let previousImage
         {
-            self.outgoingArtworkImage = previousImage
+            self.artworkSwap.outgoingImage = previousImage
             self.currentArtworkImage = image
             self.startArtworkSwap(previous: previousSnapshot?.videoId, next: snapshot.videoId)
         } else {
             self.currentArtworkImage = image
-            self.outgoingArtworkImage = nil
-            self.artworkSwapProgress = 1
+            self.resetArtworkSwap()
         }
     }
 
     /// Runs the two-cover move: the old cover leaves to the left while the new one arrives from the
     /// right. Both images are already decoded and stay opaque, so the move is a slide, not a fade.
+    ///
+    /// The move itself is a Core Animation slide on the cover layers (see ``FullscreenArtworkSlide``).
     @MainActor
     private func startArtworkSwap(previous: String?, next: String) {
-        let directionName = self.artworkSwapDirection == .forward ? "forward" : "backward"
+        let directionName = self.artworkSwap.direction == .forward ? "forward" : "backward"
         let message = "Fullscreen artwork swap started: \(previous ?? "none") -> \(next) (\(directionName))"
         DiagnosticsLogger.ui.notice("\(message, privacy: .public)")
         self.artworkSwapTask?.cancel()
-        // The start position has to be on screen for a frame before the move can leave it.
-        var instant = Transaction()
-        instant.disablesAnimations = true
-        withTransaction(instant) {
-            self.artworkSwapProgress = 0
-        }
+        self.artworkSwap.token += 1
+        self.artworkSwap.isRunning = true
+        let token = self.artworkSwap.token
+        // Core Animation reports when the covers land. This timer only makes sure that a slide which
+        // never runs (a hidden window, no display ticks) cannot leave the lyric sheet waiting.
         self.artworkSwapTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(16))
+            try? await Task.sleep(for: .milliseconds(700))
             guard !Task.isCancelled else { return }
-            withAnimation(AppAnimation.smooth) {
-                self.artworkSwapProgress = 1
-            }
-            // The outgoing cover is done once the move has landed; drop it so it is not kept around.
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled else { return }
-            self.outgoingArtworkImage = nil
+            self.finishArtworkSwap(token: token)
         }
+    }
+
+    /// Ends the slide: the covers have landed, so the previous cover image can go and the lyric
+    /// sheet that waited for the slide swaps in.
+    @MainActor
+    private func finishArtworkSwap(token: Int) {
+        guard self.artworkSwap.isRunning, token == self.artworkSwap.token else { return }
+        self.artworkSwapTask?.cancel()
+        self.artworkSwapTask = nil
+        self.artworkSwap.outgoingImage = nil
+        self.artworkSwap.isRunning = false
+        self.applyPendingLyricsIfPossible()
     }
 
     /// Drops any swap in flight and draws the current cover at rest.
@@ -506,12 +506,10 @@ struct FullscreenNowPlayingView: View {
     private func resetArtworkSwap() {
         self.artworkSwapTask?.cancel()
         self.artworkSwapTask = nil
-        var instant = Transaction()
-        instant.disablesAnimations = true
-        withTransaction(instant) {
-            self.artworkSwapProgress = 1
-            self.outgoingArtworkImage = nil
-        }
+        self.artworkSwap.token += 1
+        self.artworkSwap.outgoingImage = nil
+        self.artworkSwap.isRunning = false
+        self.applyPendingLyricsIfPossible()
     }
 
     /// The cover's opening move, from the player bar's thumbnail to the resting stage (ADR-0072).
@@ -681,12 +679,10 @@ struct FullscreenNowPlayingView: View {
         self.closeResetTask?.cancel()
         self.artworkSwapTask?.cancel()
         self.artworkSwapTask = nil
-        var instantSwap = Transaction()
-        instantSwap.disablesAnimations = true
-        withTransaction(instantSwap) {
-            self.outgoingArtworkImage = nil
-            self.artworkSwapProgress = 1
-        }
+        self.artworkSwap.token += 1
+        self.artworkSwap.outgoingImage = nil
+        self.artworkSwap.isRunning = false
+        self.lyricsSheet.pending = nil
         if self.reduceMotion {
             self.closeResetTask = nil
             self.isVisible = false
@@ -750,9 +746,8 @@ struct FullscreenNowPlayingView: View {
     /// and a bounce would read as a miss.
     private static let exitCurve = Animation.easeInOut(duration: 0.28)
     /// The artwork card: the current cover, the outgoing cover while a track swap is running, and the
-    /// canvas when it is on. `side` is the card's resting side, which the swap travel and the edge
-    /// dissolve are measured against.
-    private func artworkCard(side: CGFloat) -> some View {
+    /// canvas when it is on.
+    private func artworkCard() -> some View {
         ZStack {
             // The clear square the card *is*. Both artwork layers are sized to it and the card's
             // own clip crops them, so art that is not 1:1 — a video thumbnail, a 4:3 upload —
@@ -761,7 +756,7 @@ struct FullscreenNowPlayingView: View {
             // stretch the square itself.
             Rectangle()
                 .fill(.clear)
-                .overlay { self.artworkSwapLayers(side: side) }
+                .overlay { self.artworkSwapLayers }
         }
         .aspectRatio(1, contentMode: .fit)
         // Invisible switch: a click anywhere on the artwork flips between the still cover and the
@@ -782,45 +777,40 @@ struct FullscreenNowPlayingView: View {
     }
 
     /// The old cover sliding out and the new one sliding in, both opaque, clipped to the card. The
-    /// motion is the whole move: no mask and no blur, so a skip stays on the compositor.
-    private func artworkSwapLayers(side: CGFloat) -> some View {
-        let progress = self.artworkSwapProgress
-        let direction = self.artworkSwapDirection
-        return ZStack {
-            if let outgoingImage = self.outgoingArtworkImage {
-                self.artworkLayer(image: outgoingImage)
-                    .offset(x: FullscreenArtworkSwap.outgoingOffset(
-                        progress: progress,
-                        side: side,
-                        direction: direction
-                    ))
-                    .allowsHitTesting(false)
+    /// motion is the whole move: no mask and no blur, and it runs on the compositor (see
+    /// ``FullscreenArtworkSlide``) so a skip does not tick SwiftUI — and the lyric sheet with it — on
+    /// every frame.
+    private var artworkSwapLayers: some View {
+        ZStack {
+            self.currentArtworkLayer
+
+            if self.shouldShowCanvas, let canvasURL = self.canvasService.currentCanvasURL {
+                CanvasVideoView(
+                    url: canvasURL,
+                    onReadyToPlay: { self.canvasReady = true },
+                    onFailure: {
+                        // Keep the still artwork: stop showing and unmount the
+                        // failed player so it is not retried every render.
+                        self.canvasReady = false
+                        self.canvasFailed = true
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(self.canvasReady ? 1 : 0)
+                .animation(self.shouldAnimateCanvas ? .easeInOut(duration: 0.6) : nil, value: self.canvasReady)
             }
 
-            ZStack {
-                self.currentArtworkLayer
-
-                if self.shouldShowCanvas, let canvasURL = self.canvasService.currentCanvasURL {
-                    CanvasVideoView(
-                        url: canvasURL,
-                        onReadyToPlay: { self.canvasReady = true },
-                        onFailure: {
-                            // Keep the still artwork: stop showing and unmount the
-                            // failed player so it is not retried every render.
-                            self.canvasReady = false
-                            self.canvasFailed = true
-                        }
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .opacity(self.canvasReady ? 1 : 0)
-                    .animation(self.shouldAnimateCanvas ? .easeInOut(duration: 0.6) : nil, value: self.canvasReady)
-                }
-            }
-            .offset(x: FullscreenArtworkSwap.incomingOffset(
-                progress: progress,
-                side: side,
-                direction: direction
-            ))
+            // The two sliding covers, drawn over the resting content for the length of the slide.
+            FullscreenArtworkSlide(
+                token: self.artworkSwap.token,
+                outgoingImage: self.artworkSwap.outgoingImage,
+                incomingImage: self.currentArtworkImage,
+                direction: self.artworkSwap.direction,
+                cornerRadius: self.artworkCornerRadius,
+                reduceMotion: self.reduceMotion,
+                onFinished: { token in self.finishArtworkSwap(token: token) }
+            )
+            .allowsHitTesting(false)
         }
     }
 
@@ -1043,6 +1033,10 @@ struct FullscreenNowPlayingView: View {
                 } else {
                     switch self.syncedLyricsService.currentLyrics {
                     case let .synced(synced):
+                        // The sheet the panel draws: this track's own, or the last one held on screen
+                        // while the new track's lyrics load and the artwork slides. A new sheet also
+                        // waits for the artwork slide to land, so the rows are not built mid-slide.
+                        let sheetLyrics = self.lyricsSheet.displayed ?? synced
                         // The clock stream stops at the sheet (`LyricsClockReader`). This overlay is
                         // mounted for the whole session — a blurred backdrop, the artwork card, the
                         // transport controls, this sheet — and it used to mirror the playback
@@ -1050,12 +1044,14 @@ struct FullscreenNowPlayingView: View {
                         // to hand the sheet a number only the sheet uses.
                         LyricsClockReader { currentTimeMs, isPlaying, isFullscreenPresented in
                             FullscreenSyncedLyricsView(
-                                lyrics: synced,
+                                lyrics: sheetLyrics,
                                 currentTimeMs: currentTimeMs,
                                 isPlaying: isPlaying,
                                 // This sheet is covered by *not* being presented: the overlay is
-                                // faded out rather than unmounted between presentations.
-                                isCovered: !isFullscreenPresented,
+                                // faded out rather than unmounted between presentations. A sheet
+                                // held over from the previous track is covered too, so it draws no
+                                // frames while the new song plays.
+                                isCovered: !isFullscreenPresented || !self.isDisplayedLyricsCurrent,
                                 onSeek: { timeMs in Task { await self.playerService.seek(to: Double(timeMs) / 1000.0) } }
                             )
                         }
@@ -1103,12 +1099,68 @@ struct FullscreenNowPlayingView: View {
 
     /// Whether the lyrics panel is waiting for its sheet or has one: a better sheet arriving while
     /// one is already shown leaves this unchanged so only the arrival is animated.
+    ///
+    /// While the next track's lyrics load, a sheet already on screen is held instead of switching
+    /// back to the loading skeleton — a skip between two songs keeps its lyrics column and swaps the
+    /// new sheet in when it arrives.
     private var lyricsPanelPhase: LyricsPanelPhase {
         guard self.playerService.currentTrack != nil else { return .content }
         if !self.hasLyricsForCurrentTrack || self.syncedLyricsService.isLoading || self.isLoadingFallback {
-            return .loading
+            return self.lyricsSheet.displayed == nil ? .loading : .content
         }
         return .content
+    }
+
+    /// Whether the sheet on screen is the current track's own (not one held over from the last).
+    private var isDisplayedLyricsCurrent: Bool {
+        guard let displayed = self.lyricsSheet.displayed else { return true }
+        guard self.hasLyricsForCurrentTrack,
+              case let .synced(current) = self.syncedLyricsService.currentLyrics
+        else { return false }
+        return current == displayed
+    }
+
+    /// The current track's synced lyrics when they are ready to draw, or `nil`.
+    private func readySyncedLyrics() -> SyncedLyrics? {
+        guard self.hasLyricsForCurrentTrack,
+              !self.syncedLyricsService.isLoading,
+              !self.isLoadingFallback,
+              case let .synced(lyrics) = self.syncedLyricsService.currentLyrics
+        else { return nil }
+        return lyrics
+    }
+
+    /// Puts the current track's ready lyrics on screen, or holds the previous sheet while they load.
+    @MainActor
+    private func syncDisplayedLyrics() {
+        guard self.playerService.currentTrack != nil,
+              self.hasLyricsForCurrentTrack,
+              !self.syncedLyricsService.isLoading,
+              !self.isLoadingFallback
+        else { return }
+        guard case let .synced(lyrics) = self.syncedLyricsService.currentLyrics else {
+            // Plain or no lyrics: the panel draws its own state, so a held sheet goes away.
+            self.lyricsSheet.pending = nil
+            self.lyricsSheet.displayed = nil
+            return
+        }
+        if self.lyricsSheet.displayed == lyrics {
+            self.lyricsSheet.pending = nil
+            return
+        }
+        self.lyricsSheet.pending = lyrics
+        self.applyPendingLyricsIfPossible()
+    }
+
+    /// Swaps in the pending sheet once the artwork slide has landed. The sheet is built in one burst
+    /// of main-thread work (row layouts, text rasters, karaoke layers); running that while the two
+    /// covers move was what made a skip drop frames.
+    @MainActor
+    private func applyPendingLyricsIfPossible() {
+        guard let pending = self.lyricsSheet.pending else { return }
+        if self.artworkSwap.isRunning, !self.reduceMotion { return }
+        self.lyricsSheet.pending = nil
+        self.lyricsSheet.displayed = pending
     }
 
     private var lyricsFadeMask: some View { LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: 0.92), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
@@ -1229,8 +1281,12 @@ struct FullscreenNowPlayingView: View {
             self.isVisible = true
             FullscreenCoverMotion.shared.coverTookOverFromBar()
         }
+        self.lyricsSheet.pending = nil
         self.resetArtworkSwap()
         self.displayedArtwork = self.artworkSnapshot()
+        // The player opens on the track's own sheet when it is already in hand; otherwise it starts
+        // on the loading skeleton (there is no previous sheet to hold here).
+        self.lyricsSheet.displayed = self.readySyncedLyrics()
         self.lastTrackQueueIndex = self.playerService.queueHighlightIndex
         self.scheduleArtworkLoad()
         self.beginEntrance()
@@ -1303,6 +1359,7 @@ struct FullscreenNowPlayingView: View {
         self.artworkLoadTask?.cancel()
         self.artworkLoadTask = nil
         self.requestedArtwork = nil
+        self.lyricsSheet.pending = nil
         self.beginExit()
         self.removeKeyMonitor()
         self.removePointerMonitor()
@@ -1754,5 +1811,218 @@ private struct FullscreenSyncedLyricsView: View {
             palette: .fullscreen,
             onSeek: self.onSeek
         )
+    }
+}
+
+// MARK: - FullscreenArtworkSwapModel
+
+/// The state of the two-cover artwork slide: which slide is in flight, which way it travels, and
+/// the previous cover it draws leaving.
+///
+/// The move itself is animated by Core Animation (see ``FullscreenArtworkSlide``); nothing here is
+/// read on every frame, only when a slide starts or ends.
+@MainActor
+@Observable
+final class FullscreenArtworkSwapModel {
+    /// Bumped for every slide and every reset, so the cover layers can tell a new slide from the one
+    /// they are already showing.
+    var token = 0
+    /// Which way the covers travel: with the skip, or against it for a skip back.
+    var direction: FullscreenArtworkSwap.Direction = .forward
+    /// The previous cover's image, drawn sliding out while the new one arrives.
+    var outgoingImage: NSImage?
+    /// Whether the slide is still running. The lyric sheet waits for it to land before it swaps in
+    /// the new track's rows: building a sheet is a burst of main-thread work (row layouts, text
+    /// rasters, karaoke layers), and doing that mid-slide dropped the artwork's frames.
+    var isRunning = false
+}
+
+/// The lyric sheet as a track change moves through it: the sheet on screen (which can be the
+/// previous track's, held while the next one loads) and the sheet waiting for the artwork slide to
+/// land. Separate from the view's stored state so writing the pending sheet does not dirty the whole
+/// player body.
+@MainActor
+@Observable
+final class FullscreenLyricsSheetModel {
+    /// The synced sheet the lyrics panel draws. It stays on the previous track's sheet while the next
+    /// track's lyrics load, so a skip does not flash the loading skeleton between two songs.
+    var displayed: SyncedLyrics?
+    /// The next track's sheet, waiting for the artwork slide to land before it replaces the sheet
+    /// on screen.
+    var pending: SyncedLyrics?
+}
+
+/// The two-cover slide of a track change, drawn by Core Animation on two layers rather than by a
+/// SwiftUI animation.
+///
+/// A SwiftUI animation ticks the whole hosting view's display list on every frame — the lyric sheet
+/// rows included — which made a skip stutter while the sheet was on screen. Core Animation moves
+/// the two cover layers on the render server, so the slide costs the main thread nothing per frame
+/// and the sheet simply stays where it is.
+private struct FullscreenArtworkSlide: NSViewRepresentable {
+    /// Changes for every slide and every reset (see ``FullscreenArtworkSwapModel/token``).
+    let token: Int
+    let outgoingImage: NSImage?
+    let incomingImage: NSImage?
+    let direction: FullscreenArtworkSwap.Direction
+    let cornerRadius: CGFloat
+    let reduceMotion: Bool
+    let onFinished: (Int) -> Void
+
+    func makeNSView(context: Context) -> FullscreenArtworkSlideView {
+        let view = FullscreenArtworkSlideView()
+        view.onFinished = self.onFinished
+        return view
+    }
+
+    func updateNSView(_ view: FullscreenArtworkSlideView, context: Context) {
+        view.onFinished = self.onFinished
+        view.update(
+            token: self.token,
+            outgoingImage: self.outgoingImage,
+            incomingImage: self.incomingImage,
+            direction: self.direction,
+            cornerRadius: self.cornerRadius,
+            reduceMotion: self.reduceMotion
+        )
+    }
+}
+
+/// The layer host of ``FullscreenArtworkSlide``: a clipped container with the outgoing and incoming
+/// cover layers, moved together with one `transform.translation.x` animation each.
+@MainActor
+final class FullscreenArtworkSlideView: NSView {
+    /// One slide's duration, matching the ease-in-out curve the rest of the player moves on.
+    static let duration: CFTimeInterval = 0.35
+
+    private let outgoingLayer = CALayer()
+    private let incomingLayer = CALayer()
+    /// The token last seen, so an unrelated update does not restart or hide a running slide.
+    private var shownToken = 0
+    private var runningToken: Int?
+    private var cornerRadius: CGFloat = 0
+    var onFinished: ((Int) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        self.wantsLayer = true
+        self.layer?.masksToBounds = true
+        self.layer?.cornerCurve = .continuous
+        self.layer?.backgroundColor = NSColor.clear.cgColor
+        for cover in [self.outgoingLayer, self.incomingLayer] {
+            cover.isHidden = true
+            cover.contentsGravity = .resizeAspectFill
+            cover.masksToBounds = true
+            // A cover is placed and hidden by the slide itself; nothing here may animate it.
+            cover.actions = [
+                "contents": NSNull(),
+                "hidden": NSNull(),
+                "frame": NSNull(),
+                "position": NSNull(),
+                "transform": NSNull()
+            ]
+            self.layer?.addSublayer(cover)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("FullscreenArtworkSlideView is created in code only") }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.layer?.cornerRadius = self.cornerRadius
+        for cover in [self.outgoingLayer, self.incomingLayer] {
+            cover.frame = self.bounds
+        }
+        CATransaction.commit()
+    }
+
+    func update(
+        token: Int,
+        outgoingImage: NSImage?,
+        incomingImage: NSImage?,
+        direction: FullscreenArtworkSwap.Direction,
+        cornerRadius: CGFloat,
+        reduceMotion: Bool
+    ) {
+        self.cornerRadius = cornerRadius
+        guard token != self.shownToken else { return }
+        self.shownToken = token
+        // Whatever slide this replaces is dropped at once.
+        self.hideCovers(animatingToken: nil)
+
+        guard token > 0, !reduceMotion,
+              let outgoingImage, let incomingImage,
+              let outgoing = outgoingImage.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let incoming = incomingImage.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              self.bounds.width > 1
+        else { return }
+
+        let scale = self.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let side = self.bounds.width
+        let sign = direction.sign
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.layer?.contentsScale = scale
+        self.layer?.cornerRadius = cornerRadius
+        for (cover, image) in [(self.outgoingLayer, outgoing), (self.incomingLayer, incoming)] {
+            cover.frame = self.bounds
+            cover.contentsScale = scale
+            cover.contents = image
+            cover.isHidden = false
+            cover.transform = CATransform3DIdentity
+        }
+        // Where each cover rests once the slide has landed: the old one has left against the skip,
+        // the new one has arrived at the card.
+        self.outgoingLayer.transform = CATransform3DMakeTranslation(-sign * side, 0, 0)
+        CATransaction.commit()
+
+        let timing = CAMediaTimingFunction(name: .easeInEaseOut)
+        let outgoingAnimation = CABasicAnimation(keyPath: "transform.translation.x")
+        outgoingAnimation.fromValue = 0
+        outgoingAnimation.toValue = -sign * side
+        outgoingAnimation.duration = Self.duration
+        outgoingAnimation.timingFunction = timing
+
+        let incomingAnimation = CABasicAnimation(keyPath: "transform.translation.x")
+        incomingAnimation.fromValue = sign * side
+        incomingAnimation.toValue = 0
+        incomingAnimation.duration = Self.duration
+        incomingAnimation.timingFunction = timing
+
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            Task { @MainActor in
+                self?.finishSlide(token: token)
+            }
+        }
+        self.outgoingLayer.add(outgoingAnimation, forKey: Self.animationKey)
+        self.incomingLayer.add(incomingAnimation, forKey: Self.animationKey)
+        CATransaction.commit()
+        self.runningToken = token
+    }
+
+    private static let animationKey = "slide"
+
+    private func hideCovers(animatingToken: Int?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for cover in [self.outgoingLayer, self.incomingLayer] {
+            cover.removeAnimation(forKey: Self.animationKey)
+            cover.isHidden = true
+            cover.transform = CATransform3DIdentity
+            cover.contents = nil
+        }
+        CATransaction.commit()
+        self.runningToken = animatingToken
+    }
+
+    private func finishSlide(token: Int) {
+        guard self.runningToken == token else { return }
+        self.hideCovers(animatingToken: nil)
+        self.onFinished?(token)
     }
 }

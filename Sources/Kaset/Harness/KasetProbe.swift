@@ -19,6 +19,7 @@ import Foundation
 ///     --probe render <path.png> [width]
 ///     --probe launch <path.png> [width] [height]
 ///     --probe scenario feed|draws
+///     --probe transition <directory> [rounds] [lyricsDelayMs] [noclock]
 @MainActor
 enum KasetProbe {
     nonisolated static var isRequested: Bool {
@@ -130,6 +131,20 @@ enum KasetProbe {
             let report = try harness.artworkSwapReport(into: URL(fileURLWithPath: directory))
             self.emit(report)
 
+        case "transition":
+            // Main-thread frame pacing through a fullscreen track change with lyrics up.
+            guard let directory = rest.first else { return 2 }
+            let rounds = rest.count > 1 ? (Int(rest[1]) ?? 1) : 1
+            let lyricsDelay = rest.count > 2 ? (Double(rest[2]) ?? 120) : 120
+            let stepsClock = rest.count > 3 ? rest[3] != "noclock" : true
+            let report = try harness.transitionReport(
+                into: URL(fileURLWithPath: directory),
+                rounds: rounds,
+                lyricsDelayMs: lyricsDelay,
+                stepsClock: stepsClock
+            )
+            self.emit(report)
+
         case "close":
             // The red button with the player up: the window must stay closed, and the player must still be
             // there when the reader brings the window back.
@@ -191,6 +206,7 @@ enum KasetProbe {
       launch <path.png> [width] [height] [light|dark]  draw the launch screen alone to a PNG offscreen
       player <directory>             open and close the fullscreen player, draw it, report the layout
       swap <directory>              swap the track in the fullscreen player, draw frames of the move
+      transition <directory> [rounds]  frame pacing through a fullscreen track change with lyrics
       lyrics                         offscreen lyric sheet: draw counts and CPU per 2 s of samples
       scenario feed|draws            run a check and exit non-zero when it fails
     """

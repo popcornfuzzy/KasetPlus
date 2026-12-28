@@ -2926,7 +2926,7 @@ final class KaraokeLayerHostView: NSView {
         self.syncEmphasisLayerGeometry()
         let scene = KaraokeLayerScene(
             layout: inputs.layout,
-            textColor: self.resolve(inputs.color, colorScheme: inputs.colorScheme),
+            textColor: Self.resolvedTextColor(inputs.color, colorScheme: inputs.colorScheme),
             width: width,
             lineSpacing: inputs.lineSpacing,
             dimOpacity: inputs.dimOpacity,
@@ -2957,7 +2957,19 @@ final class KaraokeLayerHostView: NSView {
 
     /// Resolves a SwiftUI colour to a concrete sRGB `CGColor` in the row's appearance, because text
     /// is rasterized into a bitmap once and cannot carry a dynamic colour.
-    private func resolve(_ color: Color, colorScheme: ColorScheme) -> CGColor {
+    ///
+    /// `.primary` is the full label colour here — opaque white in dark mode, opaque black in light,
+    /// like the fullscreen sheet's white. `NSColor(Color.primary)` is the *translucent* label colour
+    /// (about 85% alpha), and a baked text raster cannot pick up the vibrancy that makes SwiftUI's
+    /// own `.primary` text opaque on the glass lyric surfaces; the sung line came out grey instead
+    /// of the full white/black it was.
+    static func resolvedTextColor(_ color: Color, colorScheme: ColorScheme) -> CGColor {
+        if color == .primary {
+            let full: NSColor = colorScheme == .dark
+                ? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+                : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+            return full.cgColor
+        }
         let nsColor = NSColor(color)
         let appearanceName: NSAppearance.Name = colorScheme == .dark ? .darkAqua : .aqua
         let appearance = NSAppearance(named: appearanceName)

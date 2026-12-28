@@ -45,6 +45,20 @@ a download) deletes every other folder under `Models`, so the old ~200 MB model 
 disk. An install from the older unversioned layout is adopted only when its weights match the
 pinned checksum; otherwise it is deleted too.
 
+The model is loaded into memory on the first press of the button, from the cached `.mlmodelc`, and
+is never loaded at start-up. After separation stops the service holds it in memory for 10 minutes
+(`VocalSeparationService.modelRetentionSeconds`), so turning the balance back on within that time
+skips the load; a button press during the hold cancels it. The hold ends sooner — at once — when
+macOS reports elevated memory pressure (`kern.memorystatus_vm_pressure_level` is warning or
+critical; checked every 2 s). The hold starts when the balance stops, on cancel or error, on a
+track change during live capture, and on the downloaded-stream path as soon as the whole track is
+separated. No timer runs when the button was never pressed. Measured on
+a 10-core Apple Silicon laptop: a load from the cached `.mlmodelc` takes 0.10–0.11 s (0.05 s warm)
+and adds ~205 MB resident; the first inference adds ~215 MB more and takes ~0.6 s (0.3 s after
+that). Releasing the model frees its object and drops resident memory from ~595 MB to ~310 MB with
+a ~174 MB baseline. Because a load is about a tenth of a second, there is no separate "loading"
+state: the wait the pill already shows is the first segment's inference, which takes about 2 s.
+
 The host-side maths (`HTDemucsDSP`) is a Swift port of what Demucs does around the network —
 `_spec` (reflect-padded, normalized 4096-point STFT, periodic Hann, hop 1024, bins 0..<2048),
 `_ispec` of the frequency branch added to the time branch, and `apply_model`'s overlapping

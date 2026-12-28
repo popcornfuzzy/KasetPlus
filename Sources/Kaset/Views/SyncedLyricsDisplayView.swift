@@ -462,7 +462,7 @@ struct SyncedLyricsDisplayView: View {
             .onChange(of: self.lyrics) { _, newLyrics in
                 // A new track's lyrics start at zero: without this the old clock
                 // position would flash the new first line as already sung.
-                self.changes = KaraokeFillModel.lineChanges(in: newLyrics)
+                self.changes = KaraokeFillModel.lineChanges(in: newLyrics, timing: self.resolvedStyle.karaokeTiming)
                 self.clock.reset()
                 self.armedChangeMs = nil
                 self.receiveClockSample(timeMs: self.currentTimeMs, isPlaying: self.isPlaying)

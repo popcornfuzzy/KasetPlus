@@ -43,9 +43,9 @@ rounded shape behind the card rather than by the card itself: a shadow under mov
 rasterized offscreen again every frame, a static shape is not.
 
 **The swap runs on every track change in fullscreen** (skip, autoplay, station), not only when the
-queue highlight moved. The scrubber and track meta follow the new cover in from the same side,
-driven by the same swap progress and direction. A first song with nothing on screen, and a change
-under Reduce Motion, cuts with no swap.
+queue highlight moved. A first song with nothing on screen, and a change under Reduce Motion, cuts
+with no swap. (ADR-0083 later moved the slide itself to Core Animation layers and dropped the
+scrubber and track meta travel, which was part of the per-frame SwiftUI cost.)
 
 The arithmetic lives in ``FullscreenArtworkSwap`` so it can be tested without a view; the outgoing
 image is dropped once the move has landed so the previous cover is not held in memory. A same-track
