@@ -318,7 +318,7 @@ struct NowPlayingSidebarCommentsPage: View {
 /// A tint of the label colour rather than a glass surface: the page already sits on the column's glass
 /// cards, and a second glass layer over them is a pane of glass on a pane of glass — the wash behind it
 /// stops reading as the artwork.
-private struct CommentSortChip: ViewModifier {
+struct CommentSortChip: ViewModifier {
     let selected: Bool
 
     func body(content: Content) -> some View {

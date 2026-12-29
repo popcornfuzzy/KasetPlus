@@ -12,6 +12,7 @@
 #   Scripts/kaset-probe.sh press playlistDetailView.playButton
 #   Scripts/kaset-probe.sh render /tmp/kaset.png
 #   Scripts/kaset-probe.sh scenario feed          # exits non-zero on failure
+#   Scripts/kaset-probe.sh design-system /tmp/ds.png dark  # design-system gallery offscreen
 #
 set -euo pipefail
 

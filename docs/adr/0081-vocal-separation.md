@@ -211,12 +211,13 @@ glass shows it; the part not filled is clear, so the working pill keeps the same
 background as every other pill. (An overlay over `.glassEffect` sits under the glass and is not
 visible; a non-clear background on the whole pill lights the glass all over.)
 
-The control can be looked at on its own: `swift run Kaset --preview-vocals` (debug builds) opens
-`VocalBalancePreview`, a window with the real `VocalBalanceView` over a blurred backdrop and a
-driver for every phase (off, downloading, paused, preparing, separating, active, error), a “Model
-installed” switch for the inline download notice (its Download button runs a simulated download
-that fills the pill, and Pause and Resume hold and continue it), and a stem-gain readout. It needs no model, stems or network, and its slider
-is the real one (drag, double-click).
+The control can be looked at on its own in the Xcode Canvas: the `#Preview` in
+`Views/SharedViews/VocalBalancePreviewCanvas.swift` shows the real `VocalBalanceView` over a
+blurred backdrop with a driver for every phase (off, downloading, paused, preparing, separating,
+active, error), a “Model installed” switch for the inline download notice (its Download button
+runs a simulated download that fills the pill, and Pause and Resume hold and continue it), and a
+stem-gain readout. It needs no model, stems or network, and its slider is the real one (drag,
+double-click).
 
 ### Cache
 

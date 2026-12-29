@@ -18,6 +18,7 @@ import Foundation
 ///     --probe open home|explore|library|search|radios|moods|newReleases|podcasts|likedMusic
 ///     --probe render <path.png> [width]
 ///     --probe launch <path.png> [width] [height]
+///     --probe design-system <path.png> [light|dark]
 ///     --probe scenario feed|draws
 ///     --probe transition <directory> [rounds] [lyricsDelayMs] [noclock]
 @MainActor
@@ -73,6 +74,25 @@ enum KasetProbe {
             let url = URL(fileURLWithPath: path)
             do {
                 try LaunchScreenProbe.render(to: url, width: width, height: height)
+                self.emit(["path": url.path, "bytes": (try? Data(contentsOf: url).count) ?? 0])
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("probe: \(error)\n".utf8))
+                exit(1)
+            }
+        }
+
+        // The design-system gallery alone: no harness, no services, no app window.
+        if arguments.first == "design-system" {
+            let rest = Array(arguments.dropFirst())
+            guard let path = rest.first else {
+                print(self.help)
+                exit(2)
+            }
+            let appearance = rest.count > 1 ? rest[1] : "light"
+            let url = URL(fileURLWithPath: path)
+            do {
+                try DesignSystemProbe.render(to: url, appearance: appearance)
                 self.emit(["path": url.path, "bytes": (try? Data(contentsOf: url).count) ?? 0])
                 exit(0)
             } catch {
@@ -204,6 +224,7 @@ enum KasetProbe {
       open <route>                   home|explore|library|search|radios|moods|newReleases|podcasts|likedMusic
       render <path.png> [width]      draw the window to a PNG offscreen
       launch <path.png> [width] [height] [light|dark]  draw the launch screen alone to a PNG offscreen
+      design-system <path.png> [light|dark]  draw the design-system gallery alone to a PNG offscreen
       player <directory>             open and close the fullscreen player, draw it, report the layout
       swap <directory>              swap the track in the fullscreen player, draw frames of the move
       transition <directory> [rounds]  frame pacing through a fullscreen track change with lyrics

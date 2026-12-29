@@ -99,7 +99,7 @@ private struct QueueTunerChipButton: View {
 
     private var backgroundStyle: AnyShapeStyle {
         if self.chip.isSelected {
-            return AnyShapeStyle(Color.red.opacity(0.9))
+            return AnyShapeStyle(KasetColor.accent)
         }
         return AnyShapeStyle(Color.primary.opacity(self.isHovering ? 0.14 : 0.07))
     }

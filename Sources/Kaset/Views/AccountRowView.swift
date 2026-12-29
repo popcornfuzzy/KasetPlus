@@ -101,20 +101,7 @@ struct AccountRowView: View {
     // MARK: - Type Badge
 
     private var typeBadge: some View {
-        Text(self.account.typeLabel)
-            .font(.caption2)
-            .fontWeight(.medium)
-            .foregroundStyle(self.account.isPrimary ? .blue : .orange)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background {
-                Capsule()
-                    .fill(self.account.isPrimary ? Color.blue.opacity(0.15) : Color.orange.opacity(0.15))
-                    .overlay {
-                        Capsule()
-                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-                    }
-            }
+        AccountTypeBadge(label: self.account.typeLabel, isPrimary: self.account.isPrimary)
     }
 
     // MARK: - Background
@@ -149,6 +136,33 @@ struct AccountRowView: View {
         }
 
         return label
+    }
+}
+
+// MARK: - AccountTypeBadge
+
+/// The small coloured capsule that names an account type: blue for the primary account, orange for
+/// a brand account. Used by `AccountRowView`.
+@available(macOS 26.0, *)
+struct AccountTypeBadge: View {
+    let label: String
+    let isPrimary: Bool
+
+    var body: some View {
+        Text(self.label)
+            .font(.caption2)
+            .fontWeight(.medium)
+            .foregroundStyle(self.isPrimary ? .blue : .orange)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background {
+                Capsule()
+                    .fill(self.isPrimary ? Color.blue.opacity(0.15) : Color.orange.opacity(0.15))
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                    }
+            }
     }
 }
 

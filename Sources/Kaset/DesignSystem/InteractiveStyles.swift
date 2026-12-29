@@ -55,10 +55,10 @@ struct InteractiveCardStyle: ButtonStyle {
 @available(macOS 26.0, *)
 struct InteractiveRowStyle: ButtonStyle {
     /// Corner radius for the hover background.
-    var cornerRadius: CGFloat = 8
+    var cornerRadius: CGFloat = Radius.m
 
     /// Hover background color.
-    var hoverColor: Color = .primary.opacity(0.06)
+    var hoverColor: Color = KasetColor.hoverFill
 
     /// Whether the hover highlight is active. Lists that scroll rows under a stationary
     /// pointer set this to `false` while scrolling so every row passing beneath the cursor
@@ -173,7 +173,7 @@ extension ButtonStyle where Self == InteractiveRowStyle {
     /// - Parameter drawsBackground: Pass `false` when the row draws its own highlight across the
     ///   full width of the list; the style then only provides press feedback.
     static func interactiveRow(
-        cornerRadius: CGFloat = 8,
+        cornerRadius: CGFloat = Radius.m,
         isHoverEnabled: Bool = true,
         drawsBackground: Bool = true
     ) -> InteractiveRowStyle {
@@ -214,7 +214,7 @@ extension ButtonStyle where Self == ChipButtonStyle {
                 Rectangle()
                     .fill(.blue.gradient)
                     .frame(width: 120, height: 120)
-                    .clipShape(.rect(cornerRadius: 8))
+                    .clipShape(.rect(cornerRadius: Radius.m))
                 Text("Card")
                     .font(.caption)
             }

@@ -35,6 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 
     func applicationDidFinishLaunching(_: Notification) {
+        // Xcode's Canvas runs the real app executable in a preview host. It draws its own view, so
+        // build no window, start no WebView and install no monitors there; the startup work would
+        // also hold the main thread past the preview agent's connection timeout.
+        guard !PreviewEnvironment.isActive else { return }
+
         // Set up notification center delegate to show notifications in foreground
         UNUserNotificationCenter.current().delegate = self
 

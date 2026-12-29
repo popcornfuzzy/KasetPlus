@@ -14,9 +14,12 @@ final class NotificationService {
     /// Internal for testing.
     private(set) var lastNotifiedTrackId: String?
 
-    init(playerService: PlayerService, settingsManager: SettingsManager = .shared) {
+    /// - Parameter startsAutomatically: `false` in Xcode's preview host, which needs no
+    ///   notification permission request and no player observation.
+    init(playerService: PlayerService, settingsManager: SettingsManager = .shared, startsAutomatically: Bool = true) {
         self.playerService = playerService
         self.settingsManager = settingsManager
+        guard startsAutomatically else { return }
         self.requestAuthorization()
         self.observeSetting()
         self.startObserving()

@@ -13,17 +13,8 @@ struct OfflineBanner: View {
     var body: some View {
         Group {
             if !self.networkMonitor.isConnected {
-                HStack(spacing: 8) {
-                    Image(systemName: "wifi.slash")
-                        .font(.system(size: 12, weight: .semibold))
-
-                    Text("You're offline. Showing saved content.")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .glassEffect(.regular, in: .capsule)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                KasetNotice(icon: "wifi.slash", message: String(localized: "You're offline. Showing saved content."))
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(.easeInOut(duration: 0.2), value: self.networkMonitor.isConnected)

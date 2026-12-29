@@ -30,15 +30,16 @@ final class UpdaterService {
     /// Initializes the updater service and starts the Sparkle updater.
     ///
     /// The first check follows from `SUEnableAutomaticChecks` in `Info.plist`, and every check after
-    /// it from `SUScheduledCheckInterval`.
-    init() {
+    /// it from `SUScheduledCheckInterval`. Xcode's preview host passes `false` so a preview starts
+    /// no updater.
+    init(startingUpdater: Bool = true) {
         // Sparkle only accepts its delegate when the controller is created, so the delegate is a
         // small object of its own rather than this service. Sparkle holds its delegate weakly,
         // which is why this service keeps that object alive.
         let updateCycleLogger = UpdateCycleLogger()
         self.updateCycleLogger = updateCycleLogger
         self.updaterController = SPUStandardUpdaterController(
-            startingUpdater: true,
+            startingUpdater: startingUpdater,
             updaterDelegate: updateCycleLogger,
             userDriverDelegate: nil
         )

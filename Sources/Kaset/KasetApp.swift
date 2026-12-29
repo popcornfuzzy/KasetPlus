@@ -68,7 +68,7 @@ struct KasetApp: App {
     let playerService: PlayerService
     let sharedClient: any YTMusicClientProtocol
     let notificationService: NotificationService
-    let updaterService = UpdaterService()
+    let updaterService: UpdaterService
     let likeStatusManager = SongLikeStatusManager.shared
     let accountService: AccountService
     let scrobblingCoordinator: ScrobblingCoordinator
@@ -88,6 +88,11 @@ struct KasetApp: App {
     let ui = AppWindowState()
 
     init() {
+        // The Canvas runs this real app to draw a preview. Skip the blocking startup work — the
+        // Last.fm Keychain read, the main window, background services — or the preview agent's
+        // 3 second connection timeout expires. See `PreviewEnvironment`.
+        let previewing = PreviewEnvironment.isActive
+
         let auth = AuthService()
         let webkit = WebKitManager.shared
         let player = PlayerService()
@@ -113,7 +118,9 @@ struct KasetApp: App {
         // being built rather than from a lifecycle callback: the main window below is created from the
         // restored track (`pendingPlayVideoId`) and its preload starts from the saved position, so both
         // have to see it before the root view exists.
-        player.restoreQueueFromPersistence()
+        if !previewing {
+            player.restoreQueueFromPersistence()
+        }
 
         // Create account service
         let account = AccountService(ytMusicClient: client, authService: auth)
@@ -129,8 +136,12 @@ struct KasetApp: App {
             playerService: player,
             services: [lastFMService]
         )
-        scrobblingCoordinator.restoreAuthState()
-        scrobblingCoordinator.startMonitoring()
+        // Both read the Keychain (Last.fm credentials). In a preview host that read can park the
+        // main thread behind a password prompt for longer than the Canvas waits.
+        if !previewing {
+            scrobblingCoordinator.restoreAuthState()
+            scrobblingCoordinator.startMonitoring()
+        }
 
         // Create the Discord Rich Presence coordinator. It needs no credentials: the card is set on
         // the Discord client running on this Mac, and the coordinator simply polls the player.
@@ -139,13 +150,16 @@ struct KasetApp: App {
             playerService: player,
             presence: discordPresence
         )
-        discordPresenceCoordinator.startMonitoring()
+        if !previewing {
+            discordPresenceCoordinator.startMonitoring()
+        }
 
         self.authService = auth
         self.webKitManager = webkit
         self.playerService = player
         self.sharedClient = client
-        self.notificationService = NotificationService(playerService: player)
+        self.notificationService = NotificationService(playerService: player, startsAutomatically: !previewing)
+        self.updaterService = UpdaterService(startingUpdater: !previewing)
         self.accountService = account
         self.scrobblingCoordinator = scrobblingCoordinator
         self.discordPresenceService = discordPresence
@@ -167,8 +181,10 @@ struct KasetApp: App {
         self.appDelegate.authService = auth
         // The main window is AppKit's (`AppDelegate.installMainWindow`), so what the `Window` scene used
         // to host is built here and handed over. Everything it needs is a plain stored property by now,
-        // so nothing here is a `@State` read.
-        self.appDelegate.rootView = AnyView(self.makeRootView())
+        // so nothing here is a `@State` read. A preview host draws its own view and needs no window.
+        if !previewing {
+            self.appDelegate.rootView = AnyView(self.makeRootView())
+        }
 
         if UITestConfig.isUITestMode {
             // Leaves a trace the UI test script checks, since the log's info-level entries are not
