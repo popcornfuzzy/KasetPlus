@@ -8,8 +8,6 @@
 
 "A native YouTube Music experience for macOS" = "macOS için yerel bir YouTube Music deneyimi";
 
-"AI responses follow your system language settings." = "Yapay zeka yanıtları sistem dil ayarlarınıza uyar.";
-
 "About" = "Hakkında";
 
 "Access your playlists and liked songs" = "Çalma listelerinize ve beğendiğiniz şarkılara erişin";
@@ -74,15 +72,7 @@
 
 "Apple Intelligence" = "Apple Intelligence";
 
-"Apple Intelligence & Siri Settings" = "Apple Intelligence ve Siri Ayarları";
-
-"Apple Intelligence is currently unavailable." = "Apple Intelligence şu anda kullanılamıyor.";
-
-"Apple Intelligence is downloading. This may take a few minutes." = "Apple Intelligence indiriliyor. Bu işlem birkaç dakika sürebilir.";
-
 "Apple Intelligence is not available" = "Apple Intelligence kullanılamıyor";
-
-"Apple Intelligence is ready to use" = "Apple Intelligence kullanıma hazır";
 
 "Apply Changes" = "Değişiklikleri Uygula";
 
@@ -108,8 +98,6 @@
 
 "Cancel" = "İptal";
 
-"Change your system language to English or another supported language." = "Sistem dilinizi İngilizceye veya desteklenen başka bir dile değiştirin.";
-
 "Radios" = "Radyolar";
 
 "Mixed for you" = "Sizin için karışımlar";
@@ -131,8 +119,6 @@
 "Clear search" = "Aramayı temizle";
 
 "Clearing..." = "Temizleniyor...";
-
-"Clears the AI session state. Use this if responses seem off or stuck." = "Yapay zeka oturum durumunu temizler. Yanıtlar garip görünüyorsa veya takılı kaldıysa bunu kullanın.";
 
 "Close" = "Kapat";
 
@@ -189,8 +175,6 @@
 "Edit" = "Düzenle";
 
 "Enable AI Features" = "Yapay Zeka Özelliklerini Etkinleştir";
-
-"Enable Apple Intelligence in System Settings to use AI features." = "Yapay zeka özelliklerini kullanmak için Sistem Ayarları'nda Apple Intelligence'ı etkinleştirin.";
 
 "Episodes" = "Bölümler";
 
@@ -364,8 +348,6 @@
 "One" = "Bir";
 
 
-"Open the command bar to control music with natural language. Try saying \"play something chill\" or \"add jazz to queue\"." = "Müziği doğal dille kontrol etmek için komut çubuğunu açın. \"Rahat bir şey çal\" veya \"sıraya caz ekle\" demeyi deneyin.";
-
 "Pause" = "Duraklat";
 
 "Play" = "Çal";
@@ -404,8 +386,6 @@
 
 "Processing..." = "İşleniyor...";
 
-"Provide tactile feedback for actions on Force Touch trackpads" = "Force Touch izleme dörtgenlerindeki eylemler için dokunsal geri bildirim sağlar";
-
 "Queue" = "Sıra";
 
 "Quick Access" = "Hızlı Erişim";
@@ -440,8 +420,6 @@
 "Save playlists and subscribe to podcasts on YouTube Music to see them here." = "Burada görmek için YouTube Music'te çalma listeleri kaydedin ve podcastlere abone olun.";
 
 "Save playlists, follow artists, and subscribe to podcasts on YouTube Music to see them here." = "Burada görmek için YouTube Music'te çalma listeleri kaydedin, sanatçıları takip edin ve podcastlere abone olun.";
-
-"Save shuffle and repeat settings across app restarts" = "Uygulama yeniden başlatıldığında karıştırma ve tekrar ayarlarını koru";
 
 "Scrobbling" = "Scrobbling";
 
@@ -510,8 +488,6 @@
 
 "There aren't any lyrics available for this song." = "Bu şarkı için kullanılabilir şarkı sözü yok.";
 
-"This Mac doesn't support Apple Intelligence. An Apple Silicon Mac is required." = "Bu Mac Apple Intelligence'ı desteklemiyor. Apple Silicon özellikli bir Mac gerekiyor.";
-
 "Top songs" = "En Popüler Şarkılar";
 
 "Try Again" = "Tekrar Dene";
@@ -572,8 +548,71 @@
 
 "What's New in Kaset" = "Kaset'teki Yenilikler";
 
-"When enabled, you can use natural language commands, AI-powered playlist refinement, and lyrics explanations." = "Etkinleştirildiğinde doğal dil komutlarını, yapay zeka destekli çalma listesi iyileştirmeyi ve şarkı sözü açıklamalarını kullanabilirsiniz.";
-
 "Your Library" = "Kitaplığınız";
 
 "Your library is empty" = "Kitaplığınız boş";
+
+/* Sidebar lyric size and shortened settings text */
+
+"Crisp sweep, word pop, and a letter wave." = "Net bir süpürme, kelime pop'u ve harf dalgası.";
+
+"Soft sweep with a glow." = "Işıltılı yumuşak süpürme.";
+
+"Crisp sweep, word lift, letter wave, glow on long words." = "Net süpürme, kelime yükselmesi, harf dalgası, uzun kelimelerde ışıltı.";
+
+"Captures the page audio. Mix trails by about 12 s." = "Sayfa sesini yakalar. Mix yaklaşık 12 sn geride kalır.";
+
+"Downloads the track audio. No delay; stems are cached." = "Parcanın sesini indirir. Gecikme yok; stem'ler önbelleğe alınır.";
+
+"Read for version %@" = "Sürüm %@ için okundu";
+
+"Unread for version %@" = "Sürüm %@ için okunmadı";
+
+"Reset" = "Sıfırla";
+
+"Show my listening on Discord" = "Dinlediğimi Discord'da göster";
+
+"Shows the track you play on your Discord profile while Discord is open." = "Discord açıkken çaldığınız parçayı Discord profilinizde gösterir.";
+
+"Open Discord to start sharing." = "Paylaşmaya başlamak için Discord'u açın.";
+
+"Reinstall Kaset to restore the Discord helper." = "Discord yardımcısını geri yüklemek için Kaset'i yeniden yükleyin.";
+
+"Play a song to share it." = "Paylaşmak için bir şarkı çalın.";
+
+"Disable if playback becomes unstable." = "Oynatma kararsız hale gelirse devre dışı bırakın.";
+
+"Prefer Audio Versions" = "Ses Sürümlerini Tercih Et";
+
+"Play the song version of a music video." = "Bir müzik videosunun şarkı sürümünü çalar.";
+
+"Show artist logos from Apple Music." = "Apple Music'ten sanatçı logolarını göster.";
+
+"One sidebar with canvas, lyrics and next song." = "Tuval, şarkı sözleri ve sonraki şarkıyla tek kenar çubuğu.";
+
+"Choose the buttons in the Control Center widget." = "Denetim Merkezi widget'ındaki düğmeleri seçin.";
+
+"Open System Settings" = "Sistem Ayarları'nı Aç";
+
+"Ready" = "Hazır";
+
+"An Apple Silicon Mac is required." = "Apple Silicon özellikli bir Mac gerekiyor.";
+
+"Downloading. This may take a few minutes." = "İndiriliyor. Bu işlem birkaç dakika sürebilir.";
+
+"Enable Apple Intelligence in System Settings." = "Sistem Ayarları'nda Apple Intelligence'ı etkinleştirin.";
+
+"Use a supported system language." = "Desteklenen bir sistem dili kullanın.";
+
+"Currently unavailable." = "Şu anda kullanılamıyor.";
+
+"Sidebar Lyrics Size" = "Kenar Çubuğu Şarkı Sözü Boyutu";
+
+"%lld pt" = "%lld pt";
+
+"Reset to default (%lld pt)" = "Varsayılana sıfırla (%lld pt)";
+
+"Reset sidebar lyrics size to default" = "Kenar çubuğu şarkı sözü boyutunu varsayılana sıfırla";
+
+"Default: %lld pt." = "Varsayılan: %lld pt.";
+

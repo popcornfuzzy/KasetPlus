@@ -8,6 +8,18 @@ import Observation
 final class SettingsManager {
     static let shared = SettingsManager()
 
+    /// Default line size of the lyrics on the Now Playing sidebar's opened lyric page.
+    nonisolated static let nowPlayingSidebarLyricsFontSizeDefault: Double = 20
+
+    /// Limits the sidebar lyric-page size is clamped to.
+    nonisolated static let nowPlayingSidebarLyricsFontSizeRange: ClosedRange<Double> = 14 ... 32
+
+    /// Clamps a sidebar lyric-page size to its range. A non-finite value falls back to the default.
+    nonisolated static func clampedNowPlayingSidebarLyricsFontSize(_ size: Double) -> Double {
+        guard size.isFinite else { return self.nowPlayingSidebarLyricsFontSizeDefault }
+        return min(max(size, self.nowPlayingSidebarLyricsFontSizeRange.lowerBound), self.nowPlayingSidebarLyricsFontSizeRange.upperBound)
+    }
+
     /// Where the settings are written. Production uses the app's own defaults; a test passes a
     /// suite of its own, so two tests can hold different settings at the same time instead of
     /// rewriting the process's.
@@ -28,7 +40,9 @@ final class SettingsManager {
         static let mediaControlStyle = "settings.mediaControlStyle"
         static let syncedLyricsEnabled = "settings.syncedLyricsEnabled"
         static let lyricsAnimationStyle = "settings.lyricsAnimationStyle"
+        static let lyricsAnimationStyleBraccatoMigration = "settings.lyricsAnimationStyleBraccatoMigration"
         static let lyricsWordSlideEnabled = "settings.lyricsWordSlideEnabled"
+        static let nowPlayingSidebarLyricsFontSize = "settings.nowPlayingSidebarLyricsFontSize"
         /// Legacy single-choice preset, kept only to migrate into the per-provider model.
         static let lyricsProvider = "settings.lyricsProvider"
         static let lyricsProviderOrder = "settings.lyricsProviderOrder"
@@ -139,8 +153,8 @@ final class SettingsManager {
 
         var detail: String {
             switch self {
-            case .liveCapture: String(localized: "Captures the page's own sound. No download; the mix trails the song by about 12 seconds.")
-            case .download: String(localized: "Fetches and downloads the track's audio. No delay; the separated stems are cached for later.")
+            case .liveCapture: String(localized: "Captures the page audio. Mix trails by about 12 s.")
+            case .download: String(localized: "Downloads the track audio. No delay; stems are cached.")
             }
         }
     }
@@ -461,6 +475,21 @@ final class SettingsManager {
         }
     }
 
+    /// Backing store for the sidebar lyric-page size. Always clamped to the setting's range.
+    private var sidebarLyricsFontSize: Double
+
+    /// Line size of the lyrics on the Now Playing sidebar's opened lyric page. Clamped to
+    /// `nowPlayingSidebarLyricsFontSizeRange` on read and write.
+    var nowPlayingSidebarLyricsFontSize: Double {
+        get { self.sidebarLyricsFontSize }
+        set {
+            let clamped = Self.clampedNowPlayingSidebarLyricsFontSize(newValue)
+            guard clamped != self.sidebarLyricsFontSize else { return }
+            self.sidebarLyricsFontSize = clamped
+            self.defaults.set(clamped, forKey: Keys.nowPlayingSidebarLyricsFontSize)
+        }
+    }
+
     /// Whether music videos are played as their song-only versions (album art) with the video
     /// kept for the sidebar video.
     var preferAudioVersionsEnabled: Bool {
@@ -536,6 +565,10 @@ final class SettingsManager {
         self.nowPlayingSidebarEnabled = self.defaults.object(forKey: Keys.nowPlayingSidebarEnabled) as? Bool ?? true
 
         self.nowPlayingSidebarWidth = self.defaults.object(forKey: Keys.nowPlayingSidebarWidth) as? Double ?? 380
+        let storedLyricsFontSize = self.defaults.object(forKey: Keys.nowPlayingSidebarLyricsFontSize) as? Double
+        self.sidebarLyricsFontSize = Self.clampedNowPlayingSidebarLyricsFontSize(
+            storedLyricsFontSize ?? Self.nowPlayingSidebarLyricsFontSizeDefault
+        )
         self.preferAudioVersionsEnabled = self.defaults.object(forKey: Keys.preferAudioVersionsEnabled) as? Bool ?? true
         self.appearance = self.defaults.string(forKey: Keys.appearance)
             .flatMap(AppAppearance.init(rawValue:)) ?? .system
@@ -558,12 +591,27 @@ final class SettingsManager {
             self.defaultLaunchPage = .home
         }
 
+        // A stored size outside the range is written back clamped, so the saved value matches the
+        // size the page and the slider show.
+        if let storedLyricsFontSize, storedLyricsFontSize != self.sidebarLyricsFontSize {
+            self.defaults.set(self.sidebarLyricsFontSize, forKey: Keys.nowPlayingSidebarLyricsFontSize)
+        }
+
         // Persist migration from legacy lastFMEnabled key (must run after all properties initialized)
         if self.defaults.object(forKey: Keys.enabledServices) == nil,
            self.defaults.object(forKey: Keys.lastFMEnabled) != nil
         {
             self.defaults.set(self.enabledServices, forKey: Keys.enabledServices)
             self.defaults.removeObject(forKey: Keys.lastFMEnabled)
+        }
+
+        // One-time move to the Braccato default: a saved Better Lyrics or Apple Music choice becomes
+        // Braccato, and every other setting is left alone. Later choices are kept.
+        if !self.defaults.bool(forKey: Keys.lyricsAnimationStyleBraccatoMigration) {
+            if self.lyricsAnimationStyle != .braccato {
+                self.lyricsAnimationStyle = .braccato
+            }
+            self.defaults.set(true, forKey: Keys.lyricsAnimationStyleBraccatoMigration)
         }
     }
 

@@ -241,6 +241,7 @@ struct NowPlayingSidebarView: View {
     @Environment(CommentsService.self) private var commentsService
     @Environment(LibraryViewModel.self) private var libraryViewModel: LibraryViewModel?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var settings = SettingsManager.shared
 
     /// Width of the column this view is drawn in, supplied by the window.
     ///
@@ -1098,6 +1099,11 @@ struct NowPlayingSidebarView: View {
 
     // MARK: - Expanded Pages
 
+    /// Line size of the opened lyric page, from the reader's setting.
+    private var lyricsPageLineFontSize: CGFloat {
+        CGFloat(self.settings.nowPlayingSidebarLyricsFontSize)
+    }
+
     @ViewBuilder
     private var lyricsPage: some View {
         // No header of its own: the back control and this page's name are the window toolbar's, in the
@@ -1116,7 +1122,7 @@ struct NowPlayingSidebarView: View {
             case .loading:
                 LyricsSkeletonView(
                     palette: .lyricsPage,
-                    lineFontSize: NowPlayingSidebarLayout.lyricsPageLineFontSize,
+                    lineFontSize: self.lyricsPageLineFontSize,
                     statusTitle: String(localized: "Loading lyrics...", comment: "Lyrics panel loading state"),
                     statusMessage: self.loadingProviderText
                 )
@@ -1139,7 +1145,7 @@ struct NowPlayingSidebarView: View {
                             // The page below insets this sheet itself (`lyricsPagePadding`), which
                             // is why its palette carries no inset of its own: the lines run to the
                             // page's edges and wrap later.
-                            lineFontSize: NowPlayingSidebarLayout.lyricsPageLineFontSize,
+                            lineFontSize: self.lyricsPageLineFontSize,
                             palette: .lyricsPage,
                             onSeek: { timeMs in
                                 Task { await self.playerService.seek(to: Double(timeMs) / 1000.0) }

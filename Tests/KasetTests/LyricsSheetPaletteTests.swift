@@ -157,8 +157,12 @@ struct LyricsSheetPaletteTests {
 struct LyricsSurfaceSizeTests {
     @Test("the column's lyric page keeps its own larger size")
     func lyricsPageDrawsLarger() {
-        #expect(NowPlayingSidebarLayout.lyricsPageLineFontSize == 18)
-        #expect(NowPlayingSidebarLayout.lyricsPageLineFontSize > SyncedLyricsDisplayView.defaultLineFontSize)
+        #expect(SettingsManager.nowPlayingSidebarLyricsFontSizeDefault == 20)
+        #expect(SettingsManager.clampedNowPlayingSidebarLyricsFontSize(20) == 20)
+        #expect(SettingsManager.clampedNowPlayingSidebarLyricsFontSize(999) == 32)
+        #expect(SettingsManager.clampedNowPlayingSidebarLyricsFontSize(1) == 14)
+        #expect(SettingsManager.clampedNowPlayingSidebarLyricsFontSize(.nan) == 20)
+        #expect(SettingsManager.nowPlayingSidebarLyricsFontSizeDefault > Double(SyncedLyricsDisplayView.defaultLineFontSize))
         // The page still uses the panel's look; only the size is its own.
         #expect(SyncedLyricsDisplayView.defaultLineFontSize == LyricsSheetPalette.panel.lineFontSize)
     }

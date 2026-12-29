@@ -35,7 +35,7 @@ enum LyricsAnimationStyle: String, CaseIterable, Identifiable, Codable, Sendable
     case braccato
 
     /// The style a reader gets before choosing one.
-    static let standard: LyricsAnimationStyle = .betterLyrics
+    static let standard: LyricsAnimationStyle = .braccato
 
     var id: String {
         self.rawValue
@@ -59,11 +59,11 @@ enum LyricsAnimationStyle: String, CaseIterable, Identifiable, Codable, Sendable
     var detail: String {
         switch self {
         case .betterLyrics:
-            String(localized: "A crisp highlight that sweeps each word, a small pop, and a wave through its letters that swells on a word held a long time.")
+            String(localized: "Crisp sweep, word pop, and a letter wave.")
         case .appleMusic:
-            String(localized: "A soft sweep with a glow, and one slow rise per word.")
+            String(localized: "Soft sweep with a glow.")
         case .braccato:
-            String(localized: "A crisp sweep, a small upward lift on each word, a letter wave, and a glow on a word held past 1.5 s.")
+            String(localized: "Crisp sweep, word lift, letter wave, glow on long words.")
         }
     }
 }

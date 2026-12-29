@@ -42,8 +42,8 @@ struct AboutSettingsView: View {
                         Text("What's New")
                         Text(
                             self.isCurrentVersionWhatsNewMarkedRead
-                                ? "Marked as read for version \(self.currentWhatsNewVersion.description)"
-                                : "Not marked as read for version \(self.currentWhatsNewVersion.description)"
+                                ? "Read for version \(self.currentWhatsNewVersion.description)"
+                                : "Unread for version \(self.currentWhatsNewVersion.description)"
                         )
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -52,7 +52,7 @@ struct AboutSettingsView: View {
                     Button(
                         self.isResettingWhatsNew
                             ? String(localized: "Resetting...")
-                            : String(localized: "Reset Current Version")
+                            : String(localized: "Reset")
                     ) {
                         self.resetWhatsNewForCurrentVersion()
                     }

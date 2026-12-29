@@ -94,11 +94,14 @@ struct SettingsManagerTests {
         #expect(reloaded.vocalSeparationAudioSource == .download)
     }
 
-    @Test("Word animation defaults to Better Lyrics and is stored by its raw value")
+    @Test("Word animation defaults to Braccato and is stored by its raw value")
     func lyricsAnimationStyleDefaultsAndPersists() {
+        let suiteName = "SettingsManagerTests.lyricsStyle.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        #expect(SettingsManager(defaults: defaults).lyricsAnimationStyle == .braccato)
+        #expect(LyricsAnimationStyle.standard == .braccato)
         let manager = SettingsManager.shared
-        #expect(manager.lyricsAnimationStyle == .betterLyrics)
-        #expect(LyricsAnimationStyle.standard == .betterLyrics)
 
         let previous = manager.lyricsAnimationStyle
         defer { manager.lyricsAnimationStyle = previous }
@@ -115,6 +118,34 @@ struct SettingsManagerTests {
         #expect(UserDefaults.standard.string(forKey: "settings.lyricsAnimationStyle") == "braccato")
         #expect(manager.lyricsAnimationStyle == .braccato)
         #expect(manager.lyricsAnimationStyle.karaokeTiming == .braccato)
+    }
+
+    @Test("Word animation migrates saved styles to Braccato once and keeps other settings")
+    func lyricsAnimationStyleMigratesToBraccato() {
+        let suiteName = "SettingsManagerTests.lyricsStyleMigration.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        defaults.set("betterLyrics", forKey: "settings.lyricsAnimationStyle")
+        defaults.set(false, forKey: "settings.lyricsWordSlideEnabled")
+        defaults.set(25.0, forKey: "settings.nowPlayingSidebarLyricsFontSize")
+
+        let migrated = SettingsManager(defaults: defaults)
+        #expect(migrated.lyricsAnimationStyle == .braccato)
+        #expect(defaults.string(forKey: "settings.lyricsAnimationStyle") == "braccato")
+        #expect(migrated.lyricsWordSlideEnabled == false)
+        #expect(migrated.nowPlayingSidebarLyricsFontSize == 25.0)
+
+        // A later choice is kept on the next launch.
+        migrated.lyricsAnimationStyle = .appleMusic
+        let reloaded = SettingsManager(defaults: defaults)
+        #expect(reloaded.lyricsAnimationStyle == .appleMusic)
+
+        let appleSuite = "SettingsManagerTests.lyricsStyleApple.\(UUID().uuidString)"
+        let appleDefaults = UserDefaults(suiteName: appleSuite) ?? .standard
+        defer { appleDefaults.removePersistentDomain(forName: appleSuite) }
+        appleDefaults.set("appleMusic", forKey: "settings.lyricsAnimationStyle")
+        #expect(SettingsManager(defaults: appleDefaults).lyricsAnimationStyle == .braccato)
     }
 
     @Test("Word slide is off by default and is stored when switched on")
@@ -178,6 +209,34 @@ struct SettingsManagerTests {
         #expect(UserDefaults.standard.bool(forKey: "settings.nowPlayingSidebarEnabled") == false)
 
         manager.nowPlayingSidebarEnabled = original
+    }
+
+    @Test("nowPlayingSidebarLyricsFontSize defaults to 20 and persists to UserDefaults")
+    func nowPlayingSidebarLyricsFontSizePersists() {
+        let suiteName = "SettingsManagerTests.sidebarLyricsSize.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let manager = SettingsManager(defaults: defaults)
+        #expect(manager.nowPlayingSidebarLyricsFontSize == 20)
+
+        manager.nowPlayingSidebarLyricsFontSize = 24
+        #expect(defaults.double(forKey: "settings.nowPlayingSidebarLyricsFontSize") == 24)
+
+        let reloaded = SettingsManager(defaults: defaults)
+        #expect(reloaded.nowPlayingSidebarLyricsFontSize == 24)
+
+        // Out-of-range writes and saved values are clamped and stored clamped.
+        reloaded.nowPlayingSidebarLyricsFontSize = 999
+        #expect(reloaded.nowPlayingSidebarLyricsFontSize == 32)
+        #expect(defaults.double(forKey: "settings.nowPlayingSidebarLyricsFontSize") == 32)
+        reloaded.nowPlayingSidebarLyricsFontSize = 1
+        #expect(reloaded.nowPlayingSidebarLyricsFontSize == 14)
+
+        defaults.set(999.0, forKey: "settings.nowPlayingSidebarLyricsFontSize")
+        let repaired = SettingsManager(defaults: defaults)
+        #expect(repaired.nowPlayingSidebarLyricsFontSize == 32)
+        #expect(defaults.double(forKey: "settings.nowPlayingSidebarLyricsFontSize") == 32)
     }
 
     @Test("nowPlayingSidebarWidth persists to UserDefaults")

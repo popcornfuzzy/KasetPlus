@@ -14,6 +14,12 @@ enum HapticService {
         case sliderBoundary
         /// A slider snapping to a detent.
         case sliderSnap
+        /// A slider step at the low end of its range.
+        case sliderStepLow
+        /// A slider step in the middle of its range.
+        case sliderStepMid
+        /// A slider step at the high end of its range.
+        case sliderStepHigh
         /// Navigation selection in sidebar.
         case navigation
         /// Successful action completion (add to library).
@@ -32,6 +38,12 @@ enum HapticService {
                 .levelChange
             case .sliderSnap:
                 .alignment
+            case .sliderStepLow:
+                .alignment
+            case .sliderStepMid:
+                .generic
+            case .sliderStepHigh:
+                .levelChange
             case .navigation:
                 .alignment
             case .success:
@@ -92,6 +104,22 @@ enum HapticService {
     /// Performs haptic feedback when a slider snaps to a detent.
     static func sliderSnap() {
         self.perform(.sliderSnap)
+    }
+
+    /// The feedback a slider step gets at a strength from 0 (lowest) to 1 (highest). The pattern gets
+    /// firmer as the strength rises.
+    nonisolated static func sliderStepFeedback(for strength: Double) -> FeedbackType {
+        let clamped = strength.isFinite ? min(max(strength, 0), 1) : 0
+        switch clamped {
+        case ..<0.33: return .sliderStepLow
+        case ..<0.66: return .sliderStepMid
+        default: return .sliderStepHigh
+        }
+    }
+
+    /// Performs haptic feedback for one slider step, stronger as `strength` rises from 0 to 1.
+    static func sliderStep(strength: Double) {
+        self.perform(Self.sliderStepFeedback(for: strength))
     }
 
     /// Performs haptic feedback for navigation selection.

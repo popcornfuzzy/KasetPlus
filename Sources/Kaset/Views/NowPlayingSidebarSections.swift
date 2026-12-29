@@ -17,10 +17,6 @@ enum NowPlayingSidebarLayout {
     /// be, at 30pt a side).
     static let lyricsPagePadding: CGFloat = 18
 
-    /// Size of a lyric line on the column's lyric page: the sheet's own 16, a step up for a page the
-    /// reader has opened on purpose.
-    static let lyricsPageLineFontSize: CGFloat = 18
-
     /// How tall the artwork may be. It is a square until a short window makes it shrink.
     static let artworkMinHeight: CGFloat = 150
     static let artworkMaxHeight: CGFloat = 520

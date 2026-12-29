@@ -24,7 +24,7 @@ struct GeneralSettingsView: View {
                         Text(appearance.displayName).tag(appearance)
                     }
                 }
-                .help("Use the system appearance, or force light or dark mode")
+
 
                 // Account status
                 HStack {
@@ -48,19 +48,17 @@ struct GeneralSettingsView: View {
 
                 // Haptic Feedback
                 Toggle("Haptic Feedback", isOn: self.$settings.hapticFeedbackEnabled)
-                    .help("Provide tactile feedback for actions on Force Touch trackpads")
 
                 // Safe Ad Blocking
                 Toggle("Enable Ad Blocking", isOn: self.$settings.safeAdBlockingEnabled)
-                    .help("Uses conservative player-level ad suppression hooks. Disable if playback becomes unstable.")
+                    .help("Disable if playback becomes unstable.")
 
                 // Remember Playback Settings
                 Toggle("Remember Shuffle & Repeat", isOn: self.$settings.rememberPlaybackSettings)
-                    .help("Save shuffle and repeat settings across app restarts")
 
                 // Prefer Audio Versions
-                Toggle("Prefer Audio (Song) Versions", isOn: self.$settings.preferAudioVersionsEnabled)
-                    .help("Play the song-only version of a music video so it shows album art. The music video stays available in the Now Playing sidebar.")
+                Toggle("Prefer Audio Versions", isOn: self.$settings.preferAudioVersionsEnabled)
+                    .help("Play the song version of a music video.")
 
                 // Default Launch Page
                 Picker("Default Page on Launch", selection: self.$settings.defaultLaunchPage) {
@@ -94,7 +92,6 @@ struct GeneralSettingsView: View {
 
             Section {
                 Toggle("Enable Animated Canvas", isOn: self.$settings.animatedCanvasEnabled)
-                    .help("Play looping album canvas videos in fullscreen now playing when available")
 
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -120,7 +117,7 @@ struct GeneralSettingsView: View {
 
             Section {
                 Toggle("Artist Logos", isOn: self.$settings.artistLogosEnabled)
-                    .help("Show an artist's wordmark logo on their page when Apple Music has one. Lookups use Apple's public iTunes API and the artist's Apple Music page.")
+                    .help("Show artist logos from Apple Music.")
             } header: {
                 Text("Artist Artwork")
             }
@@ -129,11 +126,7 @@ struct GeneralSettingsView: View {
 
             Section {
                 Toggle("Use Now Playing Sidebar", isOn: self.$settings.nowPlayingSidebarEnabled)
-                    .help("Replace the Lyrics and Queue side panels with one artwork sidebar: animated canvas, a live three-line lyric preview and the next song, each expanding to the full experience")
-
-                Text("This is the default. When off, the Lyrics and Queue buttons keep opening their own panels.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .help("One sidebar with canvas, lyrics and next song.")
             } header: {
                 Text("Now Playing Sidebar")
             }
@@ -148,7 +141,7 @@ struct GeneralSettingsView: View {
                         Text(style.displayName).tag(style)
                     }
                 }
-                .help("Choose which buttons appear in the Now Playing widget in Control Center")
+                .help("Choose the buttons in the Control Center widget.")
             } header: {
                 Text("Now Playing")
             }

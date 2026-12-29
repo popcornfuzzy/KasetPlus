@@ -20,7 +20,7 @@ struct DiscordSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Show what I'm listening to on Discord", isOn: self.enabledBinding)
+                Toggle("Show my listening on Discord", isOn: self.enabledBinding)
 
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -48,7 +48,7 @@ struct DiscordSettingsView: View {
                 .padding(.vertical, 4)
                 .animation(.easeInOut(duration: 0.2), value: self.presence.status)
             } footer: {
-                Text("Your profile shows the track you're playing, its artists and artwork while the Discord app is running on this Mac. No Discord account is needed, and nothing is sent anywhere else.")
+                Text("Shows the track you play on your Discord profile while Discord is open.")
             }
         }
         .formStyle(.grouped)
@@ -101,13 +101,13 @@ struct DiscordSettingsView: View {
     private var statusHint: String? {
         switch self.presence.status {
         case .off:
-            String(localized: "Turn this on to show what you're playing on your Discord profile.")
+            nil
         case .waitingForDiscord:
-            String(localized: "Open the Discord app on this Mac to start sharing.")
+            String(localized: "Open Discord to start sharing.")
         case .bridgeUnavailable:
-            String(localized: "This copy of Kaset is missing the helper that reaches Discord. Reinstalling Kaset restores it.")
+            String(localized: "Reinstall Kaset to restore the Discord helper.")
         case .connected where self.presence.activity == nil:
-            String(localized: "Play a song and your Discord profile will show it.")
+            String(localized: "Play a song to share it.")
         case .connecting, .connected, .failed:
             nil
         }

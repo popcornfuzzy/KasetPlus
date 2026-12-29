@@ -43,12 +43,25 @@ struct HapticServiceTests {
         #expect(feedbackType == .error)
     }
 
+    @Test("Slider steps get firmer feedback as the strength rises")
+    func sliderStepStrengthMapsUp() {
+        #expect(HapticService.sliderStepFeedback(for: 0) == .sliderStepLow)
+        #expect(HapticService.sliderStepFeedback(for: 0.4) == .sliderStepMid)
+        #expect(HapticService.sliderStepFeedback(for: 1) == .sliderStepHigh)
+        #expect(HapticService.sliderStepFeedback(for: -1) == .sliderStepLow)
+        #expect(HapticService.sliderStepFeedback(for: 2) == .sliderStepHigh)
+        #expect(HapticService.sliderStepFeedback(for: .nan) == .sliderStepLow)
+    }
+
     // MARK: - All FeedbackType Cases
 
     @Test("All feedback types are defined", arguments: [
         HapticService.FeedbackType.playbackAction,
         HapticService.FeedbackType.toggle,
         HapticService.FeedbackType.sliderBoundary,
+        HapticService.FeedbackType.sliderStepLow,
+        HapticService.FeedbackType.sliderStepMid,
+        HapticService.FeedbackType.sliderStepHigh,
         HapticService.FeedbackType.navigation,
         HapticService.FeedbackType.success,
         HapticService.FeedbackType.error,

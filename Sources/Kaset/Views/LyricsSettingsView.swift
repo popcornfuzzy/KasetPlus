@@ -21,6 +21,8 @@ struct LyricsSettingsView: View {
     @State private var pendingReload: Task<Void, Never>?
     /// Whether a provider change has been made since the lyrics service last read the settings.
     @State private var hasPendingProviderChange = false
+    /// Whether the pointer is over the sidebar size reset button.
+    @State private var isResetButtonHovered = false
 
     var body: some View {
         Form {
@@ -28,11 +30,54 @@ struct LyricsSettingsView: View {
 
             Section {
                 Toggle("Enable Synced Lyrics", isOn: self.$settings.syncedLyricsEnabled)
-                    .help("Fetch and display real-time synced lyrics when available")
             } header: {
                 Text("Lyrics")
+            }
+
+            // MARK: - Now Playing Sidebar
+
+            Section {
+                HStack(spacing: 12) {
+                    Text("Sidebar Lyrics Size")
+                    Slider(
+                        value: self.$settings.nowPlayingSidebarLyricsFontSize,
+                        in: SettingsManager.nowPlayingSidebarLyricsFontSizeRange,
+                        step: 1
+                    )
+                    .labelsHidden()
+                    .onChange(of: self.settings.nowPlayingSidebarLyricsFontSize) { _, newValue in
+                        let range = SettingsManager.nowPlayingSidebarLyricsFontSizeRange
+                        let strength = (newValue - range.lowerBound) / (range.upperBound - range.lowerBound)
+                        HapticService.sliderStep(strength: strength)
+                    }
+                    Text("\(Int(self.settings.nowPlayingSidebarLyricsFontSize)) pt")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, alignment: .trailing)
+                    Button {
+                        self.settings.nowPlayingSidebarLyricsFontSize = SettingsManager.nowPlayingSidebarLyricsFontSizeDefault
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(self.isAtDefaultLyricsFontSize ? Color.secondary.opacity(0.4) : Color.secondary)
+                            .frame(width: 24, height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(self.isResetButtonHovered && !self.isAtDefaultLyricsFontSize ? Color.primary.opacity(0.08) : .clear)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(self.isAtDefaultLyricsFontSize)
+                    .onHover { self.isResetButtonHovered = $0 }
+                    .animation(AppAnimation.quick, value: self.isResetButtonHovered)
+                    .help("Reset to default (\(Int(SettingsManager.nowPlayingSidebarLyricsFontSizeDefault)) pt)")
+                    .accessibilityLabel("Reset sidebar lyrics size to default")
+                }
+            } header: {
+                Text("Now Playing Sidebar")
             } footer: {
-                Text("Synced lyrics highlight each line as the song plays. Higher-fidelity providers also light up words individually.")
+                Text("Default: \(Int(SettingsManager.nowPlayingSidebarLyricsFontSizeDefault)) pt.")
             }
 
             // MARK: - Word animation
@@ -66,13 +111,7 @@ struct LyricsSettingsView: View {
             } header: {
                 Text("Animation")
             } footer: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(self.settings.lyricsAnimationStyle.detail)
-                    if self.settings.lyricsAnimationStyle == .betterLyrics {
-                        Text("Word Slide adds Better Lyrics' sideways drift to each word, at its original amount. It is off by default because that movement reads as jitter through a line.")
-                    }
-                    Text("Applies where a provider times lyrics word by word; line-synced lyrics fade in.")
-                }
+                Text(self.settings.lyricsAnimationStyle.detail)
             }
 
             // MARK: - Vocal balance
@@ -141,7 +180,7 @@ struct LyricsSettingsView: View {
             } header: {
                 Text("Providers")
             } footer: {
-                Text("Drag to reorder. All enabled providers are searched at once; the highest-fidelity result wins, and ties favor the higher position.")
+                Text("Drag to reorder. All enabled providers are searched; the best result wins.")
             }
 
             // MARK: - Cache
@@ -150,9 +189,6 @@ struct LyricsSettingsView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Lyrics Cache")
-                        Text("Clears cached lyrics for previously played songs.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button(self.isClearingLyricsCache ? String(localized: "Clearing...") : String(localized: "Clear Cache")) {
@@ -195,9 +231,7 @@ struct LyricsSettingsView: View {
                 }
             } footer: {
                 if self.showStatusCard {
-                    Text("Reachability check for each provider's server — green means the host responded.")
-                } else {
-                    Text("Hidden diagnostics. Click to check whether each provider's server is reachable.")
+                    Text("Green means the server responded.")
                 }
             }
         }
@@ -211,6 +245,11 @@ struct LyricsSettingsView: View {
     }
 
     // MARK: - Bindings
+
+    /// Whether the sidebar lyric size is at its default.
+    private var isAtDefaultLyricsFontSize: Bool {
+        self.settings.nowPlayingSidebarLyricsFontSize == SettingsManager.nowPlayingSidebarLyricsFontSizeDefault
+    }
 
     private func enabledBinding(for provider: SettingsManager.LyricsProviderID) -> Binding<Bool> {
         Binding(

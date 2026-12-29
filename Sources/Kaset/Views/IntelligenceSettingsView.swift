@@ -33,10 +33,6 @@ struct IntelligenceSettingsView: View {
                     set: { self.aiService.isDisabledByUser = !$0 }
                 ))
                 .disabled(!self.isSystemAvailable)
-
-                Text("When enabled, you can use natural language commands, AI-powered playlist refinement, and lyrics explanations.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
 
             // AI Features section with keyboard shortcut info
@@ -54,10 +50,6 @@ struct IntelligenceSettingsView: View {
                         .background(.quaternary)
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                 }
-
-                Text("Open the command bar to control music with natural language. Try saying \"play something chill\" or \"add jazz to queue\".")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             } header: {
                 Text("Quick Access")
             }
@@ -67,25 +59,17 @@ struct IntelligenceSettingsView: View {
                     self.aiService.clearContext()
                 }
                 .disabled(!self.aiService.isAvailable)
-
-                Text("Clears the AI session state. Use this if responses seem off or stuck.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
 
             Section {
                 Link(destination: URL(string: "x-apple.systempreferences:com.apple.preference.AppleIntelligence")!) {
                     HStack {
-                        Text("Apple Intelligence & Siri Settings")
+                        Text("Open System Settings")
                         Spacer()
                         Image(systemName: "arrow.up.forward.square")
                             .foregroundStyle(.secondary)
                     }
                 }
-            } footer: {
-                Text("AI responses follow your system language settings.")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
             }
         }
         .formStyle(.grouped)
@@ -131,7 +115,7 @@ struct IntelligenceSettingsView: View {
     private var availabilityDescription: String {
         switch self.aiService.availability {
         case .available:
-            String(localized: "Apple Intelligence is ready to use")
+            String(localized: "Ready")
         case let .unavailable(reason):
             self.descriptionForUnavailableReason(reason)
         @unknown default:
@@ -177,15 +161,15 @@ struct IntelligenceSettingsView: View {
     private func descriptionForUnavailableReason(_ reason: some Any) -> String {
         let reasonString = String(describing: reason)
         if reasonString.contains("deviceNotSupported") {
-            return String(localized: "This Mac doesn't support Apple Intelligence. An Apple Silicon Mac is required.")
+            return String(localized: "An Apple Silicon Mac is required.")
         } else if reasonString.contains("modelNotReady") {
-            return String(localized: "Apple Intelligence is downloading. This may take a few minutes.")
+            return String(localized: "Downloading. This may take a few minutes.")
         } else if reasonString.contains("appleIntelligenceNotEnabled") {
-            return String(localized: "Enable Apple Intelligence in System Settings to use AI features.")
+            return String(localized: "Enable Apple Intelligence in System Settings.")
         } else if reasonString.contains("languageNotSupported") {
-            return String(localized: "Change your system language to English or another supported language.")
+            return String(localized: "Use a supported system language.")
         } else {
-            return String(localized: "Apple Intelligence is currently unavailable.")
+            return String(localized: "Currently unavailable.")
         }
     }
 }

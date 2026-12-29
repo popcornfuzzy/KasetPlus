@@ -13,13 +13,7 @@
 /* Now Playing sidebar: songs still to play */
 "%lld left" = "%lld left";
 
-"A crisp highlight that sweeps each word, a small pop, and a wave through its letters that swells on a word held a long time." = "A crisp highlight that sweeps each word, a small pop, and a wave through its letters that swells on a word held a long time.";
-
 "A native YouTube Music experience for macOS" = "A native YouTube Music experience for macOS";
-
-"A soft sweep with a glow, and one slow rise per word." = "A soft sweep with a glow, and one slow rise per word.";
-
-"AI responses follow your system language settings." = "AI responses follow your system language settings.";
 
 "About" = "About";
 
@@ -64,17 +58,9 @@
 
 "Fullscreen Podcast" = "Fullscreen Podcast";
 
-"Your profile shows the track you're playing, its artists and artwork while the Discord app is running on this Mac. No Discord account is needed, and nothing is sent anywhere else." = "Your profile shows the track you're playing, its artists and artwork while the Discord app is running on this Mac. No Discord account is needed, and nothing is sent anywhere else.";
-
 "Waiting for Discord" = "Waiting for Discord";
 
 "Presence helper missing" = "Presence helper missing";
-
-"Open the Discord app on this Mac to start sharing." = "Open the Discord app on this Mac to start sharing.";
-
-"This copy of Kaset is missing the helper that reaches Discord. Reinstalling Kaset restores it." = "This copy of Kaset is missing the helper that reaches Discord. Reinstalling Kaset restores it.";
-
-"Play a song and your Discord profile will show it." = "Play a song and your Discord profile will show it.";
 
 "Sharing “%@”" = "Sharing “%@”";
 
@@ -83,8 +69,6 @@
 "Get Discord" = "Get Discord";
 
 "Turn Off" = "Turn Off";
-
-"Turn this on to show what you're playing on your Discord profile." = "Turn this on to show what you're playing on your Discord profile.";
 
 "Listen on YouTube Music" = "Listen on YouTube Music";
 
@@ -99,8 +83,6 @@
 "Episode Options" = "Episode Options";
 
 "No transcript is available for this episode." = "No transcript is available for this episode.";
-
-"Show what I'm listening to on Discord" = "Show what I'm listening to on Discord";
 
 "Sleep Timer" = "Sleep Timer";
 
@@ -168,19 +150,11 @@
 
 "Apple Intelligence" = "Apple Intelligence";
 
-"Apple Intelligence & Siri Settings" = "Apple Intelligence & Siri Settings";
-
-"Apple Intelligence is currently unavailable." = "Apple Intelligence is currently unavailable.";
-
 "Artist Artwork" = "Artist Artwork";
 
 "Artist Logos" = "Artist Logos";
 
-"Apple Intelligence is downloading. This may take a few minutes." = "Apple Intelligence is downloading. This may take a few minutes.";
-
 "Apple Intelligence is not available" = "Apple Intelligence is not available";
-
-"Apple Intelligence is ready to use" = "Apple Intelligence is ready to use";
 
 "Apple Music" = "Apple Music";
 
@@ -210,15 +184,11 @@
 
 "Braccato" = "Braccato";
 
-"A crisp sweep, a small upward lift on each word, a letter wave, and a glow on a word held past 1.5 s." = "A crisp sweep, a small upward lift on each word, a letter wave, and a glow on a word held past 1.5 s.";
-
 "Built with SwiftUI for a true macOS experience" = "Built with SwiftUI for a true macOS experience";
 
 "Calculating..." = "Calculating...";
 
 "Cancel" = "Cancel";
-
-"Change your system language to English or another supported language." = "Change your system language to English or another supported language.";
 
 "Radios" = "Radios";
 
@@ -244,8 +214,6 @@
 "Clear search" = "Clear search";
 
 "Clearing..." = "Clearing...";
-
-"Clears the AI session state. Use this if responses seem off or stuck." = "Clears the AI session state. Use this if responses seem off or stuck.";
 
 "Close" = "Close";
 
@@ -302,8 +270,6 @@
 "Edit" = "Edit";
 
 "Enable AI Features" = "Enable AI Features";
-
-"Enable Apple Intelligence in System Settings to use AI features." = "Enable Apple Intelligence in System Settings to use AI features.";
 
 "Episodes" = "Episodes";
 
@@ -590,8 +556,6 @@
 "One" = "One";
 
 
-"Open the command bar to control music with natural language. Try saying \"play something chill\" or \"add jazz to queue\"." = "Open the command bar to control music with natural language. Try saying \"play something chill\" or \"add jazz to queue\".";
-
 /* Now Playing sidebar: what its two sections open into */
 "Open the full lyrics" = "Open the full lyrics";
 
@@ -635,8 +599,6 @@
 
 "Processing..." = "Processing...";
 
-"Provide tactile feedback for actions on Force Touch trackpads" = "Provide tactile feedback for actions on Force Touch trackpads";
-
 "Queue" = "Queue";
 
 "Quick Access" = "Quick Access";
@@ -678,8 +640,6 @@
 
 "Save playlists, follow artists, and subscribe to podcasts on YouTube Music to see them here." = "Save playlists, follow artists, and subscribe to podcasts on YouTube Music to see them here.";
 
-"Save shuffle and repeat settings across app restarts" = "Save shuffle and repeat settings across app restarts";
-
 "Scrobbling" = "Scrobbling";
 
 "Search" = "Search";
@@ -716,8 +676,6 @@
 "Sign Out" = "Sign Out";
 
 "This episode has no captions on YouTube, so there is no transcript to show." = "This episode has no captions on YouTube, so there is no transcript to show.";
-
-"This is the default. When off, the Lyrics and Queue buttons keep opening their own panels." = "This is the default. When off, the Lyrics and Queue buttons keep opening their own panels.";
 
 "Sign in to YouTube Music" = "Sign in to YouTube Music";
 
@@ -765,8 +723,6 @@
 "These lyrics aren't synced" = "These lyrics aren't synced";
 
 "Open them to read the whole song." = "Open them to read the whole song.";
-
-"This Mac doesn't support Apple Intelligence. An Apple Silicon Mac is required." = "This Mac doesn't support Apple Intelligence. An Apple Silicon Mac is required.";
 
 "Volume" = "Volume";
 
@@ -835,8 +791,6 @@
 
 "What's New in Kaset" = "What's New in Kaset";
 
-"When enabled, you can use natural language commands, AI-powered playlist refinement, and lyrics explanations." = "When enabled, you can use natural language commands, AI-powered playlist refinement, and lyrics explanations.";
-
 "Your Library" = "Your Library";
 
 "Your library is empty" = "Your library is empty";
@@ -894,3 +848,68 @@
 "Stop the model download" = "Stop the model download";
 "Separate the vocals and music of this song" = "Separate the vocals and music of this song";
 "Download the model to separate vocals and music" = "Download the model to separate vocals and music";
+
+/* Sidebar lyric size and shortened settings text */
+
+"Crisp sweep, word pop, and a letter wave." = "Crisp sweep, word pop, and a letter wave.";
+
+"Soft sweep with a glow." = "Soft sweep with a glow.";
+
+"Crisp sweep, word lift, letter wave, glow on long words." = "Crisp sweep, word lift, letter wave, glow on long words.";
+
+"Captures the page audio. Mix trails by about 12 s." = "Captures the page audio. Mix trails by about 12 s.";
+
+"Downloads the track audio. No delay; stems are cached." = "Downloads the track audio. No delay; stems are cached.";
+
+"Read for version %@" = "Read for version %@";
+
+"Unread for version %@" = "Unread for version %@";
+
+"Reset" = "Reset";
+
+"Show my listening on Discord" = "Show my listening on Discord";
+
+"Shows the track you play on your Discord profile while Discord is open." = "Shows the track you play on your Discord profile while Discord is open.";
+
+"Open Discord to start sharing." = "Open Discord to start sharing.";
+
+"Reinstall Kaset to restore the Discord helper." = "Reinstall Kaset to restore the Discord helper.";
+
+"Play a song to share it." = "Play a song to share it.";
+
+"Disable if playback becomes unstable." = "Disable if playback becomes unstable.";
+
+"Prefer Audio Versions" = "Prefer Audio Versions";
+
+"Play the song version of a music video." = "Play the song version of a music video.";
+
+"Show artist logos from Apple Music." = "Show artist logos from Apple Music.";
+
+"One sidebar with canvas, lyrics and next song." = "One sidebar with canvas, lyrics and next song.";
+
+"Choose the buttons in the Control Center widget." = "Choose the buttons in the Control Center widget.";
+
+"Open System Settings" = "Open System Settings";
+
+"Ready" = "Ready";
+
+"An Apple Silicon Mac is required." = "An Apple Silicon Mac is required.";
+
+"Downloading. This may take a few minutes." = "Downloading. This may take a few minutes.";
+
+"Enable Apple Intelligence in System Settings." = "Enable Apple Intelligence in System Settings.";
+
+"Use a supported system language." = "Use a supported system language.";
+
+"Currently unavailable." = "Currently unavailable.";
+
+"Sidebar Lyrics Size" = "Sidebar Lyrics Size";
+
+"%lld pt" = "%lld pt";
+
+"Reset to default (%lld pt)" = "Reset to default (%lld pt)";
+
+"Reset sidebar lyrics size to default" = "Reset sidebar lyrics size to default";
+
+"Default: %lld pt." = "Default: %lld pt.";
+

@@ -8,8 +8,6 @@
 
 "A native YouTube Music experience for macOS" = "macOS를 위한 네이티브 YouTube Music 환경";
 
-"AI responses follow your system language settings." = "AI 응답은 시스템 언어 설정을 따릅니다.";
-
 "About" = "정보";
 
 "Access your playlists and liked songs" = "재생목록과 좋아요 표시한 노래에 액세스하세요";
@@ -74,15 +72,7 @@
 
 "Apple Intelligence" = "Apple Intelligence";
 
-"Apple Intelligence & Siri Settings" = "Apple Intelligence 및 Siri 설정";
-
-"Apple Intelligence is currently unavailable." = "Apple Intelligence를 현재 사용할 수 없습니다.";
-
-"Apple Intelligence is downloading. This may take a few minutes." = "Apple Intelligence를 다운로드하는 중입니다. 몇 분 정도 걸릴 수 있습니다.";
-
 "Apple Intelligence is not available" = "Apple Intelligence를 사용할 수 없음";
-
-"Apple Intelligence is ready to use" = "Apple Intelligence를 사용할 준비가 되었습니다";
 
 "Apply Changes" = "변경사항 적용";
 
@@ -108,8 +98,6 @@
 
 "Cancel" = "취소";
 
-"Change your system language to English or another supported language." = "시스템 언어를 영어 또는 다른 지원 언어로 변경하세요.";
-
 "Radios" = "라디오";
 
 "Mixed for you" = "내 믹스";
@@ -122,7 +110,6 @@
 
 "Choose the language for the app interface" = "앱 인터페이스 언어를 선택하세요";
 
-"Choose which buttons appear in the Now Playing widget in Control Center" = "제어 센터의 지금 재생 중 위젯에 표시할 버튼을 선택하세요";
 "Clear" = "지우기";
 
 "Clear AI Context" = "AI 컨텍스트 지우기";
@@ -134,8 +121,6 @@
 "Clear search" = "검색 지우기";
 
 "Clearing..." = "지우는 중...";
-
-"Clears the AI session state. Use this if responses seem off or stuck." = "AI 세션 상태를 지웁니다. 응답이 이상하거나 멈춘 것 같으면 사용하세요.";
 
 "Close" = "닫기";
 
@@ -197,8 +182,6 @@
 
 "Enable AI Features" = "AI 기능 활성화";
 
-"Enable Apple Intelligence in System Settings to use AI features." = "AI 기능을 사용하려면 시스템 설정에서 Apple Intelligence를 활성화하세요.";
-
 "Enable Synced Lyrics" = "실시간 가사 활성화";
 "Episodes" = "에피소드";
 
@@ -218,7 +201,6 @@
 
 "Featured playlists" = "추천 재생목록";
 
-"Fetch and display real-time synced lyrics when available" = "사용 가능한 경우 실시간 동기화 가사를 가져와 표시합니다";
 "Find songs, albums, artists, and playlists" = "노래, 앨범, 아티스트, 재생목록 찾기";
 
 "Follow artists on YouTube Music to see them here." = "여기에서 보려면 YouTube Music에서 아티스트를 구독하세요.";
@@ -375,8 +357,6 @@
 "One" = "한 곡";
 
 
-"Open the command bar to control music with natural language. Try saying \"play something chill\" or \"add jazz to queue\"." = "자연어로 음악을 제어하려면 명령 막대를 여세요. \"편안한 음악 재생\" 또는 \"재즈를 대기열에 추가\"라고 말해 보세요.";
-
 "Pause" = "일시중지";
 
 "Play" = "재생";
@@ -415,8 +395,6 @@
 
 "Processing..." = "처리 중...";
 
-"Provide tactile feedback for actions on Force Touch trackpads" = "Force Touch 트랙패드에서 동작에 대한 햅틱 피드백 제공";
-
 "Queue" = "대기열";
 
 "Quick Access" = "빠른 액세스";
@@ -453,8 +431,6 @@
 "Save playlists and subscribe to podcasts on YouTube Music to see them here." = "여기에서 보려면 YouTube Music에서 재생목록을 저장하고 팟캐스트를 구독하세요.";
 
 "Save playlists, follow artists, and subscribe to podcasts on YouTube Music to see them here." = "여기에서 보려면 YouTube Music에서 재생목록을 저장하고, 아티스트를 구독하고, 팟캐스트를 구독하세요.";
-
-"Save shuffle and repeat settings across app restarts" = "앱을 다시 시작해도 셔플 및 반복 설정 유지";
 
 "Scrobbling" = "스크로블링";
 
@@ -526,8 +502,6 @@
 
 "There aren't any lyrics available for this song." = "이 노래에 사용할 수 있는 가사가 없습니다.";
 
-"This Mac doesn't support Apple Intelligence. An Apple Silicon Mac is required." = "이 Mac은 Apple Intelligence를 지원하지 않습니다. Apple Silicon Mac이 필요합니다.";
-
 "Top songs" = "인기곡";
 
 "Try Again" = "다시 시도";
@@ -588,8 +562,71 @@
 
 "What's New in Kaset" = "Kaset의 새로운 기능";
 
-"When enabled, you can use natural language commands, AI-powered playlist refinement, and lyrics explanations." = "활성화하면 자연어 명령, AI 기반 재생목록 다듬기, 가사 설명을 사용할 수 있습니다.";
-
 "Your Library" = "내 보관함";
 
 "Your library is empty" = "보관함이 비어 있습니다";
+
+/* Sidebar lyric size and shortened settings text */
+
+"Crisp sweep, word pop, and a letter wave." = "선명한 스윕, 단어 팝, 글자 물결.";
+
+"Soft sweep with a glow." = "부드러운 스윕과 발광 효과.";
+
+"Crisp sweep, word lift, letter wave, glow on long words." = "선명한 스윕, 단어 상승, 글자 물결, 긴 단어 발광.";
+
+"Captures the page audio. Mix trails by about 12 s." = "페이지 오디오를 캡처합니다. 믹스가 약 12초 지연됩니다.";
+
+"Downloads the track audio. No delay; stems are cached." = "트랙 오디오를 다운로드합니다. 지연 없음, 스템은 캐시됩니다.";
+
+"Read for version %@" = "버전 %@ 읽음";
+
+"Unread for version %@" = "버전 %@ 읽지 않음";
+
+"Reset" = "재설정";
+
+"Show my listening on Discord" = "Discord에 내 듣기 표시";
+
+"Shows the track you play on your Discord profile while Discord is open." = "Discord가 열려 있는 동안 재생 중인 트랙을 Discord 프로필에 표시합니다.";
+
+"Open Discord to start sharing." = "공유를 시작하려면 Discord를 여세요.";
+
+"Reinstall Kaset to restore the Discord helper." = "Discord 도우미를 복원하려면 Kaset을 다시 설치하세요.";
+
+"Play a song to share it." = "노래를 재생하면 공유됩니다.";
+
+"Disable if playback becomes unstable." = "재생이 불안정해지면 비활성화하세요.";
+
+"Prefer Audio Versions" = "오디오 버전 우선";
+
+"Play the song version of a music video." = "뮤직비디오의 노래 버전을 재생합니다.";
+
+"Show artist logos from Apple Music." = "Apple Music에서 아티스트 로고를 표시합니다.";
+
+"One sidebar with canvas, lyrics and next song." = "캔버스, 가사, 다음 노래가 있는 하나의 사이드바.";
+
+"Choose the buttons in the Control Center widget." = "제어 센터 위젯의 버튼을 선택하세요.";
+
+"Open System Settings" = "시스템 설정 열기";
+
+"Ready" = "준비됨";
+
+"An Apple Silicon Mac is required." = "Apple Silicon Mac이 필요합니다.";
+
+"Downloading. This may take a few minutes." = "다운로드 중입니다. 몇 분 정도 걸릴 수 있습니다.";
+
+"Enable Apple Intelligence in System Settings." = "시스템 설정에서 Apple Intelligence를 활성화하세요.";
+
+"Use a supported system language." = "지원되는 시스템 언어를 사용하세요.";
+
+"Currently unavailable." = "현재 사용할 수 없습니다.";
+
+"Sidebar Lyrics Size" = "사이드바 가사 크기";
+
+"%lld pt" = "%lld pt";
+
+"Reset to default (%lld pt)" = "기본값으로 재설정(%lld pt)";
+
+"Reset sidebar lyrics size to default" = "사이드바 가사 크기를 기본값으로 재설정";
+
+"Default: %lld pt." = "기본값: %lld pt.";
+

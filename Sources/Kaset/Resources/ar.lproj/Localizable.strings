@@ -8,8 +8,6 @@
 
 "A native YouTube Music experience for macOS" = "تجربة YouTube Music أصلية لنظام macOS";
 
-"AI responses follow your system language settings." = "تتبع استجابات الذكاء الاصطناعي إعدادات لغة النظام.";
-
 "About" = "حول";
 
 "Access your playlists and liked songs" = "الوصول إلى قوائم التشغيل والأغاني المفضلة";
@@ -74,15 +72,7 @@
 
 "Apple Intelligence" = "ذكاء Apple";
 
-"Apple Intelligence & Siri Settings" = "إعدادات ذكاء Apple و Siri";
-
-"Apple Intelligence is currently unavailable." = "ذكاء Apple غير متاح حاليًا.";
-
-"Apple Intelligence is downloading. This may take a few minutes." = "جارٍ تنزيل ذكاء Apple. قد يستغرق هذا بضع دقائق.";
-
 "Apple Intelligence is not available" = "ذكاء Apple غير متاح";
-
-"Apple Intelligence is ready to use" = "ذكاء Apple جاهز للاستخدام";
 
 "Apply Changes" = "تطبيق التغييرات";
 
@@ -108,8 +98,6 @@
 
 "Cancel" = "إلغاء";
 
-"Change your system language to English or another supported language." = "غيّر لغة النظام إلى الإنجليزية أو لغة مدعومة أخرى.";
-
 "Radios" = "الراديو";
 
 "Mixed for you" = "مزيج مخصص لك";
@@ -131,8 +119,6 @@
 "Clear search" = "مسح البحث";
 
 "Clearing..." = "جارٍ المسح...";
-
-"Clears the AI session state. Use this if responses seem off or stuck." = "يمسح حالة جلسة الذكاء الاصطناعي. استخدمه إذا بدت الاستجابات غير صحيحة أو متوقفة.";
 
 "Close" = "إغلاق";
 
@@ -189,8 +175,6 @@
 "Edit" = "تعديل";
 
 "Enable AI Features" = "تفعيل ميزات الذكاء الاصطناعي";
-
-"Enable Apple Intelligence in System Settings to use AI features." = "فعّل ذكاء Apple في إعدادات النظام لاستخدام ميزات الذكاء الاصطناعي.";
 
 "Episodes" = "الحلقات";
 
@@ -364,8 +348,6 @@
 "One" = "واحد";
 
 
-"Open the command bar to control music with natural language. Try saying \"play something chill\" or \"add jazz to queue\"." = "افتح شريط الأوامر للتحكم بالموسيقى بلغة طبيعية. جرّب قول \"شغّل شيء هادئ\" أو \"أضف جاز إلى قائمة الانتظار\".";
-
 "Pause" = "إيقاف مؤقت";
 
 "Play" = "تشغيل";
@@ -404,8 +386,6 @@
 
 "Processing..." = "جارٍ المعالجة...";
 
-"Provide tactile feedback for actions on Force Touch trackpads" = "تقديم استجابة لمسية للإجراءات على لوحات التتبع Force Touch";
-
 "Queue" = "قائمة الانتظار";
 
 "Quick Access" = "وصول سريع";
@@ -440,8 +420,6 @@
 "Save playlists and subscribe to podcasts on YouTube Music to see them here." = "احفظ قوائم التشغيل واشترك في البودكاست على YouTube Music لتراها هنا.";
 
 "Save playlists, follow artists, and subscribe to podcasts on YouTube Music to see them here." = "احفظ قوائم التشغيل، وتابع الفنانين، واشترك في البودكاست على YouTube Music لتراها هنا.";
-
-"Save shuffle and repeat settings across app restarts" = "حفظ إعدادات الخلط والتكرار عند إعادة تشغيل التطبيق";
 
 "Scrobbling" = "سكروبلينج";
 
@@ -510,8 +488,6 @@
 
 "There aren't any lyrics available for this song." = "لا تتوفر كلمات لهذه الأغنية.";
 
-"This Mac doesn't support Apple Intelligence. An Apple Silicon Mac is required." = "هذا الـ Mac لا يدعم ذكاء Apple. يتطلب Mac بمعالج Apple Silicon.";
-
 "Top songs" = "أفضل الأغاني";
 
 "Try Again" = "حاول مرة أخرى";
@@ -572,8 +548,71 @@
 
 "What's New in Kaset" = "الجديد في Kaset";
 
-"When enabled, you can use natural language commands, AI-powered playlist refinement, and lyrics explanations." = "عند التفعيل، يمكنك استخدام الأوامر بلغة طبيعية، وتحسين قوائم التشغيل بالذكاء الاصطناعي، وشرح كلمات الأغاني.";
-
 "Your Library" = "مكتبتك";
 
 "Your library is empty" = "مكتبتك فارغة";
+
+/* Sidebar lyric size and shortened settings text */
+
+"Crisp sweep, word pop, and a letter wave." = "مسح واضح، ونبضة للكلمة، وموجة للحروف.";
+
+"Soft sweep with a glow." = "مسح ناعم مع توهج.";
+
+"Crisp sweep, word lift, letter wave, glow on long words." = "مسح واضح، وارتفاع للكلمة، وموجة للحروف، وتوهج للكلمات الطويلة.";
+
+"Captures the page audio. Mix trails by about 12 s." = "يلتقط صوت الصفحة. يتأخر المزيج بنحو 12 ث.";
+
+"Downloads the track audio. No delay; stems are cached." = "ينزّل صوت المقطع. بدون تأخير؛ تُخزن المسارات مؤقتًا.";
+
+"Read for version %@" = "تمت القراءة للإصدار %@";
+
+"Unread for version %@" = "غير مقروء للإصدار %@";
+
+"Reset" = "إعادة تعيين";
+
+"Show my listening on Discord" = "إظهار ما أستمع إليه على Discord";
+
+"Shows the track you play on your Discord profile while Discord is open." = "يعرض المقطع الذي تشغله في ملفك الشخصي على Discord أثناء فتح Discord.";
+
+"Open Discord to start sharing." = "افتح Discord لبدء المشاركة.";
+
+"Reinstall Kaset to restore the Discord helper." = "أعد تثبيت Kaset لاستعادة مساعد Discord.";
+
+"Play a song to share it." = "شغّل أغنية لمشاركتها.";
+
+"Disable if playback becomes unstable." = "عطّله إذا أصبح التشغيل غير مستقر.";
+
+"Prefer Audio Versions" = "تفضيل نسخ الصوت";
+
+"Play the song version of a music video." = "تشغيل نسخة الأغنية من فيديو الموسيقى.";
+
+"Show artist logos from Apple Music." = "إظهار شعارات الفنانين من Apple Music.";
+
+"One sidebar with canvas, lyrics and next song." = "شريط جانبي واحد مع الخلفية المتحركة والكلمات والأغنية التالية.";
+
+"Choose the buttons in the Control Center widget." = "اختر الأزرار في أداة مركز التحكم.";
+
+"Open System Settings" = "فتح إعدادات النظام";
+
+"Ready" = "جاهز";
+
+"An Apple Silicon Mac is required." = "يتطلب Mac بمعالج Apple Silicon.";
+
+"Downloading. This may take a few minutes." = "جارٍ التنزيل. قد يستغرق هذا بضع دقائق.";
+
+"Enable Apple Intelligence in System Settings." = "فعّل ذكاء Apple في إعدادات النظام.";
+
+"Use a supported system language." = "استخدم لغة نظام مدعومة.";
+
+"Currently unavailable." = "غير متاح حاليًا.";
+
+"Sidebar Lyrics Size" = "حجم كلمات الشريط الجانبي";
+
+"%lld pt" = "%lld pt";
+
+"Reset to default (%lld pt)" = "إعادة التعيين إلى الافتراضي (%lld pt)";
+
+"Reset sidebar lyrics size to default" = "إعادة تعيين حجم كلمات الشريط الجانبي إلى الافتراضي";
+
+"Default: %lld pt." = "الافتراضي: %lld pt.";
+

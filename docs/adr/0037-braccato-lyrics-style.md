@@ -18,7 +18,7 @@ line starts.
 ## Decision
 
 Add `.braccato` to `LyricsAnimationStyle` (the picker lists it as **Braccato**). It is a separate
-style; `.betterLyrics` and `.appleMusic` are unchanged, and the default stays `.betterLyrics`.
+style; `.betterLyrics` and `.appleMusic` keep their looks, and the default is now `.braccato`.
 
 What `.braccato` copies is the look of the demo on <https://braccato.boidu.dev>, which runs
 `@braccato/core` 1.22.0 with the demo page's own CSS overrides. The demo page is important: its

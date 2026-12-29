@@ -23,7 +23,7 @@ struct LyricsSheetPalette: Equatable {
 
     /// The size a line is drawn at, when the surface does not override it. The panel draws at reading
     /// size and the player at twice that; the Now Playing column's lyric page passes its own
-    /// (`NowPlayingSidebarLayout.lyricsPageLineFontSize`), which is a size rather than a look.
+    /// (`SettingsManager.nowPlayingSidebarLyricsFontSize`), which is a size rather than a look.
     var lineFontSize: CGFloat = SyncedLyricsDisplayView.defaultLineFontSize
     /// The size the backing vocal is drawn at, from its line's own size: the panel keeps a fixed
     /// couple of points under it (`scale` 1, `inset` -2), the player draws it at a fraction so a large

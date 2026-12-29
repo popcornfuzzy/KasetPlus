@@ -39,8 +39,8 @@ A reader asked for that look instead, and for the two to be selectable rather th
 
 ## Decision
 
-Add a persisted `LyricsAnimationStyle` setting (`SettingsManager.lyricsAnimationStyle`, default
-`.betterLyrics`) with a picker in Lyrics settings, and keep the ADR-0018 animation as
+Add a persisted `LyricsAnimationStyle` setting (`SettingsManager.lyricsAnimationStyle`, now default
+`.braccato`; originally `.betterLyrics`) with a picker in Lyrics settings, and keep the ADR-0018 animation as
 `.appleMusic`. Both styles are driven by the same words, the same fill windows and the same
 measured layout; only the envelopes and the layers differ.
 
