@@ -1,104 +1,16 @@
-#if DEBUG
-import AppKit
 import SwiftUI
 
-// MARK: - VocalBalancePreview
+// MARK: - VocalBalancePreviewCanvas
 
-/// The vocal balance control, on screen, without a song.
+/// The vocal balance control over a blurred stand-in for the player backdrop, with a driver for
+/// its states — off, download progress, separating progress, active, error — and a live readout of
+/// the stem gains.
 ///
-/// The fullscreen player's right-edge pill and slider only show up once a track is playing and its
-/// stems are ready, which makes the control awkward to look at while it is being designed.
-/// `swift run Kaset --preview-vocals` opens a small window of the app's own `VocalBalanceView` over
-/// a blurred stand-in for the player backdrop, with a driver for its states — off, download
-/// progress, separating progress, active, error — and a live readout of the stem gains. The slider
-/// is the real one: drag it, or double-click it to snap back to the original mix. Clicking the mic
-/// button turns the balance on and off; clicking the exit button closes the window.
-///
-/// It needs no model, no stems and no network, and exits before `KasetApp.main()` builds any
-/// service. Debug builds only, like `--probe`: `main.swift` compiles the branch out of a release app.
-@MainActor
-enum VocalBalancePreview {
-    nonisolated static var isRequested: Bool {
-        CommandLine.arguments.contains("--preview-vocals")
-    }
-
-    static func run() -> Never {
-        let application = NSApplication.shared
-        application.setActivationPolicy(.regular)
-        let delegate = VocalBalancePreviewDelegate()
-        self.delegate = delegate
-        application.delegate = delegate
-        application.run()
-        exit(0)
-    }
-
-    /// `NSApplication.delegate` is weak, so the delegate is kept here.
-    private static var delegate: VocalBalancePreviewDelegate?
-}
-
-// MARK: - VocalBalancePreviewDelegate
-
-@MainActor
-private final class VocalBalancePreviewDelegate: NSObject, NSApplicationDelegate {
-    private var window: NSWindow?
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 980, height: 640),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "Vocal balance"
-        window.contentMinSize = NSSize(width: 760, height: 540)
-        window.contentView = NSHostingView(rootView: VocalBalancePreviewContent())
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        self.window = window
-    }
-
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
-    }
-}
-
-// MARK: - VocalBalancePreviewContent
-
-/// The states the control can be in, as the preview driver lists them.
-private enum VocalBalancePreviewState: String, CaseIterable, Identifiable {
-    case idle
-    case downloading
-    case paused
-    case preparing
-    case separating
-    case holding
-    case active
-    case error
-
-    var id: String { self.rawValue }
-
-    var title: String {
-        switch self {
-        case .idle: "Off"
-        case .downloading: "Downloading"
-        case .paused: "Paused"
-        case .preparing: "Preparing"
-        case .separating: "Separating"
-        case .holding: "Starting"
-        case .active: "Active"
-        case .error: "Error"
-        }
-    }
-
-    /// Whether the state shows a progress number, so the driver offers a progress slider.
-    var showsProgress: Bool {
-        self == .downloading || self == .paused || self == .separating
-    }
-}
-
-@MainActor
-private struct VocalBalancePreviewContent: View {
+/// Xcode Canvas only: see the `#Preview` at the bottom of this file. It needs no model, no stems
+/// and no network. The fullscreen player's right-edge pill and slider only show up once a track is
+/// playing and its stems are ready, so this canvas is the place to look at the control.
+@available(macOS 26.0, *)
+struct VocalBalancePreviewCanvas: View {
     @State private var state: VocalBalancePreviewState = .active
     @State private var balance = VocalBalanceGains.original
     @State private var progress = 0.42
@@ -134,7 +46,10 @@ private struct VocalBalancePreviewContent: View {
                 onResumeDownload: {
                     withAnimation(.smooth(duration: 0.3)) { self.state = .downloading }
                 },
-                onClose: { NSApplication.shared.terminate(nil) }
+                // In the Canvas the close button turns the control off rather than quitting the app.
+                onClose: {
+                    withAnimation(.smooth(duration: 0.3)) { self.state = .idle }
+                }
             )
             .padding(.trailing, 18)
         }
@@ -293,7 +208,7 @@ private struct VocalBalancePreviewContent: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 340, alignment: .leading)
 
-            Text("In the app the pill hides after three still seconds. In this window it always stays.")
+            Text("In the app the pill hides after three still seconds. In this canvas it always stays.")
                 .font(.system(size: 11))
                 .foregroundStyle(.white.opacity(0.55))
                 .fixedSize(horizontal: false, vertical: true)
@@ -334,4 +249,45 @@ private struct VocalBalancePreviewContent: View {
         .ignoresSafeArea()
     }
 }
-#endif
+
+// MARK: - VocalBalancePreviewState
+
+/// The states the control can be in, as the canvas driver lists them.
+private enum VocalBalancePreviewState: String, CaseIterable, Identifiable {
+    case idle
+    case downloading
+    case paused
+    case preparing
+    case separating
+    case holding
+    case active
+    case error
+
+    var id: String { self.rawValue }
+
+    var title: String {
+        switch self {
+        case .idle: "Off"
+        case .downloading: "Downloading"
+        case .paused: "Paused"
+        case .preparing: "Preparing"
+        case .separating: "Separating"
+        case .holding: "Starting"
+        case .active: "Active"
+        case .error: "Error"
+        }
+    }
+
+    /// Whether the state shows a progress number, so the driver offers a progress slider.
+    var showsProgress: Bool {
+        self == .downloading || self == .paused || self == .separating
+    }
+}
+
+// MARK: - Preview
+
+@available(macOS 26.0, *)
+#Preview("Vocal balance") {
+    VocalBalancePreviewCanvas()
+        .frame(width: 980, height: 640)
+}

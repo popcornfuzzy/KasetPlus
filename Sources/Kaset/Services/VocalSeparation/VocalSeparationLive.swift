@@ -6,19 +6,30 @@ import os
 
 /// Converts the tap's audio (often 48 kHz) to the model's 44.1 kHz one chunk at a time.
 ///
-/// The tap delivers short buffers back to back, so the fractional read position and the last
-/// sample carry over from one buffer to the next; the output has no seams at buffer edges.
+/// A band-limited windowed-sinc (Blackman) interpolator: plain linear interpolation aliases the
+/// high frequencies that fold back when 48 kHz is downsampled to 44.1 kHz. The kernel cutoff
+/// sits a little below the lower Nyquist frequency, so the content above it is filtered out
+/// before it can fold back. Output trails the input by a fixed half-kernel of input samples
+/// (less than a millisecond); the pending input carries over from one tap buffer to the next,
+/// so the output has no seams at buffer edges.
 struct VocalLiveResampler {
+    /// Taps on each side of an output sample: a 65-tap Blackman-windowed sinc.
+    static let halfTaps = 32
+
     private let step: Double
     private let passthrough: Bool
+    private let cutoff: Double
     private var position: Double = 0
-    private var previousLeft: Float = 0
-    private var previousRight: Float = 0
-    private var hasPrevious = false
+    private var pendingLeft: [Float] = []
+    private var pendingRight: [Float] = []
+    private var kernels: [Int: (weights: [Float], sum: Float)] = [:]
 
     init(inputRate: Double, outputRate: Double) {
         self.passthrough = abs(inputRate - outputRate) < 0.5
         self.step = inputRate / max(1, outputRate)
+        let ratio = max(1, outputRate) / max(1, inputRate)
+        // Leave a small guard band under the lower Nyquist frequency for the transition.
+        self.cutoff = min(1, ratio) * 0.97
     }
 
     /// Resamples `left` and `right` (the same length) and returns the new output frames.
@@ -28,36 +39,121 @@ struct VocalLiveResampler {
         if self.passthrough {
             return (Array(left[0 ..< count]), Array(right[0 ..< count]))
         }
-
+        self.pendingLeft.append(contentsOf: left[0 ..< count])
+        self.pendingRight.append(contentsOf: right[0 ..< count])
+        let total = self.pendingLeft.count
         var outLeft = [Float]()
         var outRight = [Float]()
-        outLeft.reserveCapacity(Int(Double(count) / self.step) + 2)
-        outRight.reserveCapacity(Int(Double(count) / self.step) + 2)
-
-        while self.position < Double(count - 1) {
-            let index = Int(self.position.rounded(.down))
-            let fraction = Float(self.position - Double(index))
-            let aLeft: Float
-            let aRight: Float
-            if index < 0 {
-                aLeft = self.hasPrevious ? self.previousLeft : left[0]
-                aRight = self.hasPrevious ? self.previousRight : right[0]
-            } else {
-                aLeft = left[index]
-                aRight = right[index]
+        outLeft.reserveCapacity(Int(Double(total) / self.step) + 2)
+        outRight.reserveCapacity(Int(Double(total) / self.step) + 2)
+        let half = Self.halfTaps
+        while true {
+            let base = Int(self.position.rounded(.down))
+            // An output sample needs the whole kernel, including taps past its position.
+            guard base + half < total else { break }
+            let fraction = self.position - Double(base)
+            let (weights, sum) = self.kernel(fraction: fraction)
+            var leftValue: Float = 0
+            var rightValue: Float = 0
+            for (tap, weight) in weights.enumerated() {
+                let index = min(max(base + tap - half, 0), total - 1)
+                leftValue += weight * self.pendingLeft[index]
+                rightValue += weight * self.pendingRight[index]
             }
-            let bLeft = left[index + 1]
-            let bRight = right[index + 1]
-            outLeft.append(aLeft + (bLeft - aLeft) * fraction)
-            outRight.append(aRight + (bRight - aRight) * fraction)
+            if sum > 0 {
+                outLeft.append(leftValue / sum)
+                outRight.append(rightValue / sum)
+            } else {
+                outLeft.append(0)
+                outRight.append(0)
+            }
             self.position += self.step
         }
-
-        self.position -= Double(count)
-        self.previousLeft = left[count - 1]
-        self.previousRight = right[count - 1]
-        self.hasPrevious = true
+        // Drop input that no later output sample needs.
+        let base = Int(self.position.rounded(.down))
+        let drop = min(max(base - half, 0), total)
+        if drop > 0 {
+            self.pendingLeft.removeFirst(drop)
+            self.pendingRight.removeFirst(drop)
+            self.position -= Double(drop)
+        }
         return (outLeft, outRight)
+    }
+
+    /// Weights for an output sample whose fractional input position is `fraction`, one per tap
+    /// from `-halfTaps` to `+halfTaps`. Cached per phase: the fractional positions repeat.
+    private mutating func kernel(fraction: Double) -> (weights: [Float], sum: Float) {
+        let key = Int((fraction * 4096).rounded())
+        if let cached = self.kernels[key] { return cached }
+        let half = Double(Self.halfTaps)
+        var weights = [Float]()
+        weights.reserveCapacity(2 * Self.halfTaps + 1)
+        var sum = 0.0
+        for tap in -Self.halfTaps ... Self.halfTaps {
+            let x = fraction - Double(tap)
+            let window = abs(x) < half
+                ? 0.42 + 0.5 * cos(.pi * x / half) + 0.08 * cos(2 * .pi * x / half)
+                : 0
+            let argument = self.cutoff * x
+            let sinc = abs(argument) < 1e-9 ? 1 : sin(.pi * argument) / (.pi * argument)
+            let weight = self.cutoff * sinc * window
+            weights.append(Float(weight))
+            sum += weight
+        }
+        let entry = (weights: weights, sum: Float(sum))
+        self.kernels[key] = entry
+        return entry
+    }
+}
+
+// MARK: - VocalLiveStemCacheWriter
+
+/// Writes a live capture's finished stems to the track's cache once per capture, so the next
+/// play of the track starts without the live fill delay. The work runs off the main actor.
+final class VocalLiveStemCacheWriter: @unchecked Sendable {
+    private let saved = OSAllocatedUnfairLock(initialState: false)
+
+    /// Schedules one save when the capture began at the start of the track and has separated
+    /// (nearly) all of it. Returns `nil` when there is nothing worth saving.
+    @discardableResult
+    func saveIfPossible(
+        stream: VocalStemStream,
+        originSeconds: Double,
+        trackDurationSeconds: Double,
+        videoId: String,
+        cache: VocalSeparationStemCache
+    ) -> Task<Void, Never>? {
+        // A capture that began mid-song has no stems for the earlier part.
+        guard originSeconds == 0 else { return nil }
+        let rate = Double(HTDemucsDSP.sampleRate)
+        let trackSamples = trackDurationSeconds > 0 ? Int((trackDurationSeconds * rate).rounded()) : 0
+        let available = stream.availableSamples
+        let count = trackSamples > 0 ? min(available, trackSamples) : available
+        // A partial separation is not cached: the next play would lose the balance past its
+        // end instead of separating the whole song.
+        if trackSamples > 0, count < trackSamples - HTDemucsDSP.segmentSamples { return nil }
+        guard count >= HTDemucsDSP.segmentSamples else { return nil }
+        let claimed = self.saved.withLock { done -> Bool in
+            if done { return false }
+            done = true
+            return true
+        }
+        guard claimed else { return nil }
+        return Task.detached(priority: .utility) {
+            guard let snapshot = stream.snapshot(count: count) else { return }
+            do {
+                try cache.save(
+                    vocals: snapshot.vocals,
+                    instrumental: snapshot.instrumental,
+                    videoId: videoId
+                )
+                DiagnosticsLogger.vocalSeparation.info("Saved live separated stems to the cache")
+            } catch {
+                DiagnosticsLogger.vocalSeparation.error(
+                    "Saving live separated stems failed: \(error.localizedDescription, privacy: .public)"
+                )
+            }
+        }
     }
 }
 
@@ -140,6 +236,10 @@ final class VocalLiveCaptureSession {
 
     private let gain: VocalLiveCaptureGain
     private let tap: AudioProcessTap
+    private let videoId: String
+    private let trackDurationSeconds: Double
+    private let stemCache: VocalSeparationStemCache
+    private let cacheWriter = VocalLiveStemCacheWriter()
     private var captureTask: Task<Void, Never>?
     private var separatorTask: Task<Void, Never>?
     private let logger = DiagnosticsLogger.vocalSeparation
@@ -147,8 +247,11 @@ final class VocalLiveCaptureSession {
     init(
         model: HTDemucsModel,
         originSeconds: Double,
+        trackDurationSeconds: Double,
+        videoId: String,
         totalSamples: Int,
         initialGain: Float,
+        stemCache: VocalSeparationStemCache,
         progress: @escaping @Sendable (Double) -> Void
     ) throws {
         let inputs = CastAudioProcesses.current(includesWebKitHelpers: true)
@@ -177,6 +280,9 @@ final class VocalLiveCaptureSession {
         self.tap = tap
         self.stream = stream
         self.originSeconds = originSeconds
+        self.trackDurationSeconds = trackDurationSeconds
+        self.videoId = videoId
+        self.stemCache = stemCache
         self.gain = gain
 
         let audioStream = tap.start()
@@ -196,6 +302,10 @@ final class VocalLiveCaptureSession {
                 buffer.append(left: output.left, right: output.right)
             }
         }
+        let cacheWriter = self.cacheWriter
+        let trackDurationSeconds = self.trackDurationSeconds
+        let videoId = self.videoId
+        let stemCache = self.stemCache
         self.separatorTask = Task.detached(priority: .userInitiated) {
             await Self.separate(
                 model: model,
@@ -203,6 +313,16 @@ final class VocalLiveCaptureSession {
                 stream: stream,
                 progress: progress
             )
+            // The whole track was separated: keep the stems for the next play.
+            if !Task.isCancelled {
+                cacheWriter.saveIfPossible(
+                    stream: stream,
+                    originSeconds: originSeconds,
+                    trackDurationSeconds: trackDurationSeconds,
+                    videoId: videoId,
+                    cache: stemCache
+                )
+            }
         }
         self.logger.info(
             "Live vocal capture started at \\(originSeconds, format: .fixed(precision: 2)) s: \\(webKitProcessIDs.count) WebKit process(es), \\(Int(inputRate)) Hz"
@@ -214,8 +334,16 @@ final class VocalLiveCaptureSession {
         self.gain.set(value)
     }
 
-    /// Stops the tap and both tasks.
+    /// Stops the tap and both tasks, keeping the finished stems when the capture covered the
+    /// whole track from its start.
     func stop() {
+        self.cacheWriter.saveIfPossible(
+            stream: self.stream,
+            originSeconds: self.originSeconds,
+            trackDurationSeconds: self.trackDurationSeconds,
+            videoId: self.videoId,
+            cache: self.stemCache
+        )
         self.captureTask?.cancel()
         self.captureTask = nil
         self.separatorTask?.cancel()

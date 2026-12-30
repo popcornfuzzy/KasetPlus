@@ -5,7 +5,8 @@ import Foundation
 ///
 /// Each stem is written as 44.1 kHz stereo Apple Lossless (`.caf`): lossless, so the mix is the song
 /// itself, and about half the size of raw float samples. Stems live under
-/// `Application Support/Kaset/VocalSeparation/Stems/<videoId>/`.
+/// `Application Support/Kaset/VocalSeparation/Stems/<modelVersion>/<videoId>/`, keyed by the
+/// model version so stems made by another model are never played as this model's output.
 struct VocalSeparationStemCache: Sendable {
     /// The two stem files of one track.
     struct Stems: Sendable {
@@ -14,18 +15,40 @@ struct VocalSeparationStemCache: Sendable {
     }
 
     let directory: URL
+    /// The model version the stems belong to (``VocalSeparationModelStore.versionName`` by default).
+    let modelVersion: String
 
-    init(directory: URL? = nil) {
+    init(directory: URL? = nil, modelVersion: String = VocalSeparationModelStore.versionName) {
         self.directory = directory
             ?? AppDirectories.applicationSupport.appendingPathComponent(
                 "VocalSeparation/Stems",
                 isDirectory: true
             )
+        self.modelVersion = modelVersion
+    }
+
+    /// Folder holding the stems of the current model version.
+    var versionDirectory: URL {
+        self.directory.appendingPathComponent(self.modelVersion.sanitizedFileName, isDirectory: true)
     }
 
     /// Folder holding one track's stems.
     func folder(for videoId: String) -> URL {
-        self.directory.appendingPathComponent(videoId.sanitizedFileName, isDirectory: true)
+        self.versionDirectory.appendingPathComponent(videoId.sanitizedFileName, isDirectory: true)
+    }
+
+    /// Deletes every stem folder under `Stems` that does not belong to the current model version,
+    /// including a cache from the layout before versioned folders, so old stems do not stay on
+    /// disk beside the current ones.
+    func removeOutdated() {
+        let fileManager = FileManager.default
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: self.directory,
+            includingPropertiesForKeys: nil
+        ) else { return }
+        for entry in entries where entry.lastPathComponent != self.modelVersion.sanitizedFileName {
+            try? fileManager.removeItem(at: entry)
+        }
     }
 
     /// The stems of `videoId`, when they have been made.

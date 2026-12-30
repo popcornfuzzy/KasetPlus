@@ -69,8 +69,11 @@ struct HomeView: View {
             playerService: self.playerService,
             likeStatusManager: self.likeStatusManager,
             libraryViewModel: self.libraryViewModel,
-            onSelect: { item in self.playItem(item) }
+            onSelect: { item in self.playItem(item) },
+            onOpenPlaylist: { self.navigationPath.append($0) },
+            onOpenArtist: { self.navigationPath.append($0) }
         )
+        .ignoresSafeArea(.container, edges: [.top, .bottom])
     }
 
     // MARK: - Actions
@@ -81,137 +84,6 @@ struct HomeView: View {
             openPlaylist: { self.navigationPath.append($0) },
             openArtist: { self.navigationPath.append($0) }
         )
-    }
-}
-
-// MARK: - HomeCardMenuContent
-
-/// The card's context menu, as its own view.
-///
-/// Dedicated for the same reason as `PlaylistTrackMenuContent`: the like lookup happens inside *this*
-/// view's body, which SwiftUI evaluates when the menu opens. Evaluating it in `HomeView`'s body
-/// subscribed the whole page to `SongLikeStatusManager`, so rating a song anywhere rebuilt every
-/// visible card.
-@available(macOS 26.0, *)
-struct HomeCardMenuContent: View {
-    let item: HomeSectionItem
-    let client: any YTMusicClientProtocol
-    let likeStatusManager: SongLikeStatusManager
-    let playerService: PlayerService
-    let libraryViewModel: LibraryViewModel?
-    let shareAnchor: ShareAnchor?
-
-    var body: some View {
-        switch self.item {
-        case let .song(song):
-            Button {
-                Task { await self.playerService.play(song: song) }
-            } label: {
-                Label("Play", systemImage: "play.fill")
-            }
-
-            Divider()
-
-            LikeDislikeContextMenu(song: song, likeStatusManager: self.likeStatusManager)
-
-            Divider()
-
-            StartRadioContextMenu.menuItem(for: song, playerService: self.playerService)
-
-            Divider()
-
-            ShareContextMenu.menuItem(for: song, anchor: self.shareAnchor)
-
-            Divider()
-
-            AddToQueueContextMenu(song: song, playerService: self.playerService)
-
-            Divider()
-
-            AddToPlaylistContextMenu(
-                song: song,
-                client: self.client,
-                libraryViewModel: self.libraryViewModel
-            )
-
-            Divider()
-
-            if let artist = song.artists.first(where: { $0.hasNavigableId }) {
-                NavigationLink(value: artist) {
-                    Label("Go to Artist", systemImage: "person")
-                }
-            }
-
-            if let album = song.album, album.hasNavigableId {
-                NavigationLink(value: Self.playlist(for: album, thumbnailURL: album.thumbnailURL ?? song.thumbnailURL)) {
-                    Label("Go to Album", systemImage: "square.stack")
-                }
-            }
-
-        case let .album(album):
-            NavigationLink(value: Self.playlist(for: album, thumbnailURL: album.thumbnailURL)) {
-                Label("View Album", systemImage: "square.stack")
-            }
-
-            Divider()
-
-            // Play / Play Next / Add to Queue for albums
-            Button {
-                SongActionsHelper.playAlbum(
-                    album,
-                    client: self.client,
-                    playerService: self.playerService
-                )
-            } label: {
-                Label("Play", systemImage: "play.fill")
-            }
-
-            Button {
-                SongActionsHelper.addAlbumToQueueNext(
-                    album,
-                    client: self.client,
-                    playerService: self.playerService
-                )
-            } label: {
-                Label("Play Next", systemImage: "text.insert")
-            }
-
-            Button {
-                SongActionsHelper.addAlbumToQueueLast(
-                    album,
-                    client: self.client,
-                    playerService: self.playerService
-                )
-            } label: {
-                Label("Add to Queue", systemImage: "text.append")
-            }
-
-            Divider()
-
-            ShareContextMenu.menuItem(for: album, anchor: self.shareAnchor)
-
-        case let .playlist(playlist):
-            NavigationLink(value: playlist) {
-                Label("View Playlist", systemImage: "music.note.list")
-            }
-
-            Divider()
-
-            ShareContextMenu.menuItem(for: playlist, anchor: self.shareAnchor)
-
-        case let .artist(artist):
-            NavigationLink(value: artist) {
-                Label("View Artist", systemImage: "person")
-            }
-
-            Divider()
-
-            ShareContextMenu.menuItem(for: artist, anchor: self.shareAnchor)
-        }
-    }
-
-    private static func playlist(for album: Album, thumbnailURL: URL?) -> Playlist {
-        Playlist(album: album, thumbnailFallback: thumbnailURL)
     }
 }
 

@@ -46,33 +46,13 @@ struct LyricsStateView: View {
     var compact = false
 
     var body: some View {
-        VStack(spacing: self.compact ? 8 : 12) {
-            if self.isLoading {
-                // Pure SwiftUI spinner: the AppKit-backed `ProgressView` (`NSProgressIndicator`)
-                // crashes when its `setFont:` invalidates intrinsic content size from inside
-                // a layout pass re-entered by a mid-layout height change (crash 20:23 17.10).
-                // This draws no AppKit view, so it cannot re-enter constraint resolution.
-                SidebarSpinner(side: self.compact ? 16 : 20)
-            } else if let icon {
-                Image(systemName: icon)
-                    .font(.system(size: self.compact ? 26 : 40))
-                    .foregroundStyle(.tertiary)
-            }
-
-            Text(self.title)
-                .font(self.compact ? .subheadline : .headline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-
-            if let message {
-                Text(message)
-                    .font(self.compact ? .caption : .subheadline)
-                    .foregroundStyle(.tertiary)
-                    .multilineTextAlignment(.center)
-            }
-        }
-        .padding(.horizontal, self.compact ? 12 : 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        KasetStateView(
+            icon: self.icon,
+            title: self.title,
+            message: self.message,
+            isLoading: self.isLoading,
+            compact: self.compact
+        )
     }
 }
 

@@ -1170,9 +1170,10 @@ Reusable components used across the app:
 | `SkeletonView` | Shimmer placeholder for loading content |
 | `EqualizerView` | Animated bars for "now playing" indicator |
 | `HomeSectionItemCard` | Card component for carousel items |
-| `HomeFeedCollectionView` | Home's feed as one `NSCollectionView` with orthogonal shelf sections (see [ADR-0046](adr/0046-home-native-shelf-feed.md)) |
+| `HomeFeedCollectionView` | Home's feed as one `NSCollectionView` with orthogonal shelf sections and pure AppKit cards (see [ADR-0084](adr/0084-home-appkit-card-grid.md)) |
+| `HomeCardView` | A Home card as one layer-backed `NSView`, one recycled item per card (see [ADR-0084](adr/0084-home-appkit-card-grid.md)) |
 | `PodcastFeedCollectionView` | The podcasts page's shelves in the same shape, with a mixed-width shelf group (see [ADR-0050](adr/0050-podcast-shelf-feed.md)) |
-| `ShelfFeedCollectionView` | The `NSCollectionView` both feeds use: document sizing, page-wide edge fade, shelf scroll appearance |
+| `ShelfFeedCollectionView` | The `NSCollectionView` both feeds use: document sizing and shelf scroll appearance; `ShelfFeedScrollView` carries the page-edge fade as an overlay, not a mask |
 | `InteractiveCardStyle` | Hover/press effects for cards |
 | `NavigationDestinationsModifier` | Centralized navigation destination handling |
 | `ShareContextMenu` | Context menu for sharing content, aligned to the row or card's `ShareAnchor` (see [ADR-0080](adr/0080-share-popover-anchors.md)) |

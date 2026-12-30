@@ -79,7 +79,7 @@ What becomes easier or more difficult because of this change?
 | [0043](0043-playlist-page-cache.md) | A Stored Page per Playlist, Shown Before the Network Answers | Accepted |
 | [0044](0044-unison-voting.md) | Voting on Unison Lyrics | Accepted |
 | [0045](0045-horizontal-row-edge-fade.md) | Softened Horizontal Row Edges (Masked Edge Fade) | Accepted |
-| [0046](0046-home-native-shelf-feed.md) | Native Shelf Feed (NSCollectionView) | Accepted |
+| [0046](0046-home-native-shelf-feed.md) | Native Shelf Feed (NSCollectionView) | Card layout superseded by ADR-0084 |
 | [0047](0047-apple-artist-logos.md) | Artist Wordmark Logos from Apple Music | Accepted |
 | [0048](0048-search-result-ranking.md) | Search Results Follow YouTube Music's Order | Accepted |
 | [0049](0049-window-content-sizing.md) | The Window and Its Panes Never Size Themselves from Content | Accepted |
@@ -112,3 +112,5 @@ What becomes easier or more difficult because of this change?
 | [0080](0080-share-popover-anchors.md) | Share Popovers Align to Their Row or Card | Accepted |
 | [0081](0081-vocal-separation.md) | Vocal Separation for the Fullscreen Lyrics | Accepted |
 | [0082](0082-fullscreen-track-artwork-swap.md) | The Fullscreen Artwork Swap Is One Two-Cover Sequence | Accepted |
+| [0084](0084-home-appkit-card-grid.md) | Home Cards as Pure AppKit Collection-View Items | Accepted |
+| [0085](0085-sidebar-update-banner.md) | Sidebar Update Card | Accepted |

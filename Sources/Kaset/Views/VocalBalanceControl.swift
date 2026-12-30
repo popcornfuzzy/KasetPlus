@@ -36,8 +36,9 @@ struct VocalBalanceControl: View {
 
 /// The pill and its slider, drawn from plain values.
 ///
-/// `VocalBalanceControl` feeds them from the separation service; the `--preview-vocals` window and
-/// the tests feed them from their own state, so every phase can be looked at without a song.
+/// `VocalBalanceControl` feeds them from the separation service; the canvas preview
+/// (`VocalBalancePreviewCanvas`) and the tests feed them from their own state, so every phase can
+/// be looked at without a song.
 @available(macOS 26.0, *)
 struct VocalBalanceView: View {
     let phase: VocalSeparationService.Phase

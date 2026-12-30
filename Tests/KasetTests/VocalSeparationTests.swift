@@ -23,10 +23,58 @@ struct VocalSeparationTests {
             right += output.right
             remaining -= count
         }
-        #expect(abs(left.count - 44_100) <= 2)
+        // The band-limited resampler holds back half a kernel of input samples (about 29
+        // output frames here) so the last taps have input to work with.
+        let expected = 44_100 - VocalLiveResampler.halfTaps * 44_100 / 48_000
+        #expect(abs(left.count - expected) <= 2)
         #expect(right.count == left.count)
         #expect(left.allSatisfy { abs($0 - 0.5) < 0.001 })
         #expect(right.allSatisfy { abs($0 + 0.25) < 0.001 })
+    }
+
+    @Test("Live resampler keeps mid-range tones and filters out content above the output Nyquist")
+    func liveResamplerBandLimit() {
+        func resample(_ input: [Float]) -> [Float] {
+            var resampler = VocalLiveResampler(inputRate: 48_000, outputRate: 44_100)
+            var output = [Float]()
+            var offset = 0
+            while offset < input.count {
+                let count = min(512, input.count - offset)
+                let chunk = Array(input[offset ..< offset + count])
+                output += resampler.process(left: chunk, right: chunk).left
+                offset += count
+            }
+            return output
+        }
+        func amplitude(of signal: [Float], at frequency: Double, sampleRate: Double) -> Double {
+            let start = 500
+            let end = signal.count - 500
+            var real = 0.0
+            var imaginary = 0.0
+            for i in start ..< end {
+                let phase = 2 * Double.pi * frequency * Double(i) / sampleRate
+                real += Double(signal[i]) * cos(phase)
+                imaginary += Double(signal[i]) * sin(phase)
+            }
+            return 2 * (real * real + imaginary * imaginary).squareRoot() / Double(end - start)
+        }
+
+        let frames = 48_000
+        func tone(_ frequency: Double) -> [Float] {
+            (0 ..< frames).map { i in
+                Float(0.5 * sin(2 * .pi * frequency * Double(i) / 48_000))
+            }
+        }
+
+        // A 1 kHz tone passes at its original level.
+        let passband = resample(tone(1_000))
+        #expect(abs(amplitude(of: passband, at: 1_000, sampleRate: 44_100) - 0.5) < 0.01)
+
+        // 23.5 kHz is under the 24 kHz input Nyquist frequency but above the 22.05 kHz output
+        // one: linear interpolation folds it back to 20.6 kHz; the band-limited filter removes it.
+        let stopband = resample(tone(23_500))
+        let alias = amplitude(of: stopband, at: 20_600, sampleRate: 44_100)
+        #expect(alias < 0.02)
     }
 
     @Test("Live resampler is a straight copy when the tap already runs at 44.1 kHz")
@@ -213,6 +261,25 @@ struct VocalSeparationTests {
         #expect(channels[0][0] == 11)
         #expect(channels[1][3] == 44)
         #expect(stream.currentSample == 4)
+    }
+
+    @Test("Stem stream snapshot copies only the finished prefix")
+    func stemStreamSnapshot() throws {
+        let stream = VocalStemStream(totalSamples: 8)
+        #expect(stream.snapshot(count: 4) == nil)
+        stream.append(
+            range: 0 ..< 3,
+            vocals: [[1, 2, 3], [4, 5, 6]],
+            instrumental: [[10, 20, 30], [40, 50, 60]]
+        )
+        let full = try #require(stream.snapshot(count: 5))
+        #expect(full.vocals[0] == [1, 2, 3])
+        #expect(full.vocals[1] == [4, 5, 6])
+        #expect(full.instrumental[0] == [10, 20, 30])
+        #expect(full.instrumental[1] == [40, 50, 60])
+        let shorter = try #require(stream.snapshot(count: 2))
+        #expect(shorter.vocals[0] == [1, 2])
+        #expect(shorter.instrumental[1] == [40, 50])
     }
 
     @Test("Stem stream built from cached stems is available from the start")
@@ -494,6 +561,97 @@ struct VocalSeparationTests {
     }
 
     // MARK: - Stem cache
+
+    @Test("Live stem cache writer saves a complete capture once and skips partial or mid-song ones")
+    func liveStemCacheWriter() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kaset-vocal-live-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = VocalSeparationStemCache(directory: directory)
+        let segment = HTDemucsDSP.segmentSamples
+        let length = segment * 2
+        let vocals: [[Float]] = [[Float](repeating: 0.25, count: length), [Float](repeating: 0.25, count: length)]
+        let instrumental: [[Float]] = [[Float](repeating: -0.25, count: length), [Float](repeating: -0.25, count: length)]
+        let stream = VocalStemStream(totalSamples: length)
+        stream.append(range: 0 ..< length, vocals: vocals, instrumental: instrumental)
+        let duration = Double(length) / Double(HTDemucsDSP.sampleRate)
+        let writer = VocalLiveStemCacheWriter()
+
+        // A capture that began mid-song has no stems for the earlier part.
+        #expect(writer.saveIfPossible(
+            stream: stream,
+            originSeconds: 3,
+            trackDurationSeconds: duration,
+            videoId: "mid-song",
+            cache: cache
+        ) == nil)
+        #expect(cache.stems(for: "mid-song") == nil)
+
+        // A capture that covered only part of the track is not cached.
+        #expect(writer.saveIfPossible(
+            stream: stream,
+            originSeconds: 0,
+            trackDurationSeconds: duration * 2,
+            videoId: "partial",
+            cache: cache
+        ) == nil)
+        #expect(cache.stems(for: "partial") == nil)
+
+        // A complete capture from the start of the track is written once.
+        let task = try #require(writer.saveIfPossible(
+            stream: stream,
+            originSeconds: 0,
+            trackDurationSeconds: duration,
+            videoId: "song",
+            cache: cache
+        ))
+        await task.value
+        let saved = try #require(cache.stems(for: "song"))
+        let readVocals = try VocalSeparationStemCache.readStereo(from: saved.vocalsURL)
+        let readInstrumental = try VocalSeparationStemCache.readStereo(from: saved.instrumentalURL)
+        #expect(readVocals[0].count == length)
+        #expect(readInstrumental[1].count == length)
+        #expect(abs(readVocals[0][0] - 0.25) < 0.001)
+        #expect(abs(readInstrumental[1][0] + 0.25) < 0.001)
+
+        // The same capture does not save again.
+        #expect(writer.saveIfPossible(
+            stream: stream,
+            originSeconds: 0,
+            trackDurationSeconds: duration,
+            videoId: "song",
+            cache: cache
+        ) == nil)
+    }
+
+    @Test("Stem cache is keyed by the model version and drops other versions")
+    func stemCacheModelVersion() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kaset-vocal-version-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let oldCache = VocalSeparationStemCache(directory: directory, modelVersion: "old-model")
+        let newCache = VocalSeparationStemCache(directory: directory, modelVersion: "new-model")
+        let vocals: [[Float]] = [[1, 2], [3, 4]]
+        let instrumental: [[Float]] = [[5, 6], [7, 8]]
+
+        // Stems of another model version are not found by this version.
+        _ = try oldCache.save(vocals: vocals, instrumental: instrumental, videoId: "song")
+        #expect(oldCache.stems(for: "song") != nil)
+        #expect(newCache.stems(for: "song") == nil)
+        #expect(newCache.folder(for: "song").path.contains("new-model"))
+
+        // The unversioned layout had stems directly under Stems/<videoId>.
+        let legacy = directory.appendingPathComponent("song")
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+
+        // Outdated stem folders (another version and the unversioned layout) are deleted; the
+        // current version's stems stay.
+        _ = try newCache.save(vocals: vocals, instrumental: instrumental, videoId: "song")
+        newCache.removeOutdated()
+        #expect(oldCache.stems(for: "song") == nil)
+        #expect(!FileManager.default.fileExists(atPath: legacy.path))
+        #expect(newCache.stems(for: "song") != nil)
+    }
 
     @Test("Stem cache writes lossless CAF stems and finds them again")
     func stemCacheRoundTrip() throws {

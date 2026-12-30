@@ -13,7 +13,8 @@ import Observation
 /// which fetches the track's audio through the player endpoint and caches the stems.
 /// Segments are handed to the mix as they finish, so the balance turns on after the first few
 /// segments instead of after the whole track; the rest separates while the song plays. Stems are
-/// cached per track when separation completes (download path only).
+/// cached per track when separation completes, on both paths: a live capture that began at the
+/// start of the track writes its finished stems to the cache when it stops.
 /// While vocal balance is on, the mix plays through `AVAudioEngine` and the hidden WebView is kept
 /// inaudible at a tiny volume but keeps playing, so its clock, queue and lyrics stay the authority.
 /// The WebView cannot be muted or set to zero: WebKit pauses silent media when the app is inactive.
@@ -149,8 +150,10 @@ final class VocalSeparationService {
         self.client = client
         self.modelStore = modelStore
         self.stemCache = stemCache
-        // A model of an older app version is deleted here, before anything reads the store.
+        // A model of an older app version is deleted here, before anything reads the store; so are
+        // the stems it made, which are keyed by model version and can never be read again.
         modelStore.removeOutdated()
+        stemCache.removeOutdated()
         self.isModelInstalled = modelStore.isInstalled()
         self.balance = VocalBalanceGains.original
     }
@@ -440,7 +443,7 @@ final class VocalSeparationService {
 
         let originMs = self.playerService.currentTimeMs + self.playerService.webViewClockOffsetMs
         var holdOriginMs = originMs
-        guard var session = try self.makeLiveSession(model: model, origin: Double(originMs) / 1000) else {
+        guard var session = try self.makeLiveSession(model: model, origin: Double(originMs) / 1000, videoId: videoId) else {
             self.restoreWebViewVolume()
             return false
         }
@@ -484,7 +487,7 @@ final class VocalSeparationService {
                     self.playerService.webViewClockOffsetMs = 0
                     self.playerService.currentTimeMs = rawMs
                     let restartedOrigin = newSeconds
-                    guard let restarted = try self.makeLiveSession(model: model, origin: restartedOrigin) else {
+                    guard let restarted = try self.makeLiveSession(model: model, origin: restartedOrigin, videoId: videoId) else {
                         self.liveSession = nil
                         self.stream = nil
                         self.streamOriginSeconds = 0
@@ -539,9 +542,11 @@ final class VocalSeparationService {
 
     private func makeLiveSession(
         model: HTDemucsModel,
-        origin: Double
+        origin: Double,
+        videoId: String
     ) throws -> VocalLiveCaptureSession? {
-        let duration = self.playerService.duration > 0 ? self.playerService.duration : 600
+        let trackDuration = self.playerService.duration
+        let duration = trackDuration > 0 ? trackDuration : 600
         let remaining = max(1, duration - origin) + 2
         let totalSamples = Int(remaining * Double(HTDemucsDSP.sampleRate))
         // The page is already inaudible when the session starts, so the tap's samples are scaled
@@ -551,8 +556,11 @@ final class VocalSeparationService {
             return try VocalLiveCaptureSession(
                 model: model,
                 originSeconds: origin,
+                trackDurationSeconds: trackDuration,
+                videoId: videoId,
                 totalSamples: totalSamples,
                 initialGain: initialGain,
+                stemCache: self.stemCache,
                 progress: { [weak self] progress in
                     Task { @MainActor [weak self] in
                         guard let self, case .separating = self.phase else { return }

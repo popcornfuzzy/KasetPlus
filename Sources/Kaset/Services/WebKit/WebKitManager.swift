@@ -126,9 +126,10 @@ enum KeychainCookieStorage {
     /// Saves an already-serialized cookie archive to the Keychain.
     @discardableResult
     static func saveArchiveData(_ data: Data, cookieCount: Int) -> Bool {
-        // UI tests must not touch the real Keychain. A freshly built app is signed differently from
-        // the item's owner, so macOS asks the user to allow access on every launch.
-        guard !UITestConfig.isUITestMode else { return false }
+        // UI tests and Xcode's preview host must not touch the real Keychain. A freshly built app is
+        // signed differently from the item's owner, so macOS asks the user to allow access on every
+        // launch.
+        guard !UITestConfig.isUITestMode, !PreviewEnvironment.isActive else { return false }
 
         guard self.writeCoordinator.beginSaveIfNeeded(data) else {
             self.logger.debug("Skipping Keychain cookie save because archive is already saved or a write is in progress")
@@ -171,7 +172,7 @@ enum KeychainCookieStorage {
 
     /// Returns `true` if a Keychain item exists for our cookie storage.
     static func hasCookieItem() -> Bool {
-        guard !UITestConfig.isUITestMode else { return false }
+        guard !UITestConfig.isUITestMode, !PreviewEnvironment.isActive else { return false }
 
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -187,7 +188,7 @@ enum KeychainCookieStorage {
 
     /// Loads the raw serialized cookie archive data from Keychain.
     static func loadArchiveData() -> Data? {
-        guard !UITestConfig.isUITestMode else { return nil }
+        guard !UITestConfig.isUITestMode, !PreviewEnvironment.isActive else { return nil }
 
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -262,7 +263,7 @@ enum KeychainCookieStorage {
 
     /// Deletes cookies from the Keychain.
     static func deleteCookies() {
-        guard !UITestConfig.isUITestMode else { return }
+        guard !UITestConfig.isUITestMode, !PreviewEnvironment.isActive else { return }
 
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -312,8 +313,8 @@ enum LegacyCookieMigration {
     /// Returns true if migration occurred, false if no migration was needed.
     @discardableResult
     static func migrateIfNeeded() -> Bool {
-        // Nothing to migrate to in UI test mode, where the Keychain is left alone entirely.
-        guard !UITestConfig.isUITestMode else { return false }
+        // Nothing to migrate to in UI test mode or the preview host, where the Keychain is left alone.
+        guard !UITestConfig.isUITestMode, !PreviewEnvironment.isActive else { return false }
 
         // One-time, and one time only: from here on the Keychain is the source of truth.
         guard !UserDefaults.standard.bool(forKey: Self.completedKey) else { return false }
@@ -460,8 +461,9 @@ enum LegacyCookieMigration {
 @MainActor
 @Observable
 final class WebKitManager: NSObject, WebKitManagerProtocol {
-    /// Shared singleton instance.
-    static let shared = WebKitManager()
+    /// Shared singleton instance. Xcode's preview host gets the isolated manager: previews draw
+    /// their own view and must not read or prompt for the reader's Keychain cookies.
+    static let shared = WebKitManager(restoresSavedSession: !PreviewEnvironment.isActive)
 
     /// A manager that never restores the saved session: no Keychain read, no archived cookies.
     ///

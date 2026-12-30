@@ -4,7 +4,7 @@ import SwiftUI
 // MARK: - ErrorView
 
 /// Reusable error view with title, message, and the action that can actually resolve it.
-/// Uses native `ContentUnavailableView` for platform-consistent styling.
+/// Draws through `KasetStateView`, the same state layout the lyrics surfaces use.
 @available(macOS 14.0, *)
 struct ErrorView: View {
     @Environment(AuthService.self) private var authService: AuthService?
@@ -46,11 +46,11 @@ struct ErrorView: View {
     }
 
     var body: some View {
-        ContentUnavailableView {
-            Label(self.title, systemImage: self.isAuthExpired ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle")
-        } description: {
-            Text(self.message)
-        } actions: {
+        KasetStateView(
+            icon: self.isAuthExpired ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle",
+            title: self.title,
+            message: self.message
+        ) {
             if self.isAuthExpired {
                 Button(String(localized: "Sign In Again")) {
                     self.authService?.startLogin()

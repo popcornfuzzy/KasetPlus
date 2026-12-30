@@ -6,6 +6,7 @@ struct Sidebar: View {
     @Binding var selection: SidebarSelection?
     @Environment(LibraryViewModel.self) private var libraryViewModel: LibraryViewModel?
     @Environment(AuthService.self) private var authService
+    @Environment(UpdaterService.self) private var updaterService: UpdaterService?
     @Environment(\.colorScheme) private var colorScheme
     @State private var isPlaylistsExpanded = false
     /// Whether this sidebar's window is the key window, as its backing coordinator reads it.
@@ -129,6 +130,18 @@ struct Sidebar: View {
                 .clipShape(Rectangle())
                 .animation(nil, value: self.selection)
                 .accessibilityIdentifier(AccessibilityID.Sidebar.container)
+                // Extra scroll space so the last rows can scroll clear of the floating card.
+                .contentMargins(
+                    .bottom,
+                    self.updaterService?.availableUpdate == nil
+                        ? 0
+                        : SidebarUpdateBanner.reservedContentHeight,
+                    for: .scrollContent
+                )
+                // Floats over the full-height list so the rows stay behind its glass.
+                .overlay(alignment: .bottom) {
+                    SidebarUpdateBanner()
+                }
             }
 
             Divider()

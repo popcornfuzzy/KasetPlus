@@ -105,6 +105,7 @@ These are project-specific rules that differ from standard Swift/SwiftUI convent
 - Throw `YTMusicError.authExpired` on HTTP 401/403
 - Use `.task` instead of `.onAppear { Task { } }`
 - See `docs/common-bug-patterns.md` for concurrency anti-patterns and pre-submit checklists
+- Use the design system's existing styles and native controls for every control, surface, spacing, radius and colour: see `docs/design-system.md` and `Sources/Kaset/DesignSystem/`. Do not invent a new look, a wrapper component or a literal spacing/radius when a token or style exists
 
 ## Task Planning
 

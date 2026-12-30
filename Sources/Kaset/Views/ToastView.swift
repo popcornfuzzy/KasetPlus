@@ -7,8 +7,8 @@ import SwiftUI
 
 // MARK: - ToastView
 
-/// A transient confirmation, deliberately understated: a capsule of regular material, one grey glyph,
-/// one line of grey text, and — when the action can be taken back — a small grey pill for undo.
+/// A transient confirmation, deliberately understated: a glass capsule notice (`KasetNotice`), one grey
+/// glyph, one line of grey text, and — when the action can be taken back — a small grey pill for undo.
 @available(macOS 26.0, *)
 struct ToastView: View {
     // MARK: - Properties
@@ -31,17 +31,10 @@ struct ToastView: View {
     // MARK: - Body
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: self.isError ? "exclamationmark.triangle" : "checkmark.circle")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-
-            Text(self.message)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-
+        KasetNotice(
+            icon: self.isError ? "exclamationmark.triangle" : "checkmark.circle",
+            message: self.message
+        ) {
             if let undoTitle, let undo = self.onUndo {
                 ToastUndoButton(title: undoTitle, action: undo)
             }
@@ -58,17 +51,6 @@ struct ToastView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Dismiss"))
             }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background {
-            Capsule()
-                .fill(.regularMaterial)
-                .overlay {
-                    Capsule()
-                        .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
-                }
-                .shadow(color: .black.opacity(0.10), radius: 10, y: 3)
         }
         .glassEffectTransition(.materialize)
         .accessibilityIdentifier(AccessibilityID.Toast.container)

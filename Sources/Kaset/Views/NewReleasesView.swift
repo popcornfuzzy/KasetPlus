@@ -69,8 +69,11 @@ struct NewReleasesView: View {
             playerService: self.playerService,
             likeStatusManager: self.likeStatusManager,
             libraryViewModel: self.libraryViewModel,
-            onSelect: { item in self.playItem(item) }
+            onSelect: { item in self.playItem(item) },
+            onOpenPlaylist: { self.navigationPath.append($0) },
+            onOpenArtist: { self.navigationPath.append($0) }
         )
+        .ignoresSafeArea(.container, edges: [.top, .bottom])
     }
 
     // MARK: - Actions

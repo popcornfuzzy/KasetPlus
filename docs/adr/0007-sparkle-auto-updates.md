@@ -108,7 +108,11 @@ apply on the next launch, and offer a relaunch if they never quit.
   `max(SUScheduledCheckInterval, SUScheduledImpatientCheckInterval)`, and that check presents the
   staged update in Sparkle's own ready-to-install window. Both keys are a day (`86400`), so an update
   a reader never quit for is offered at the next daily check.
-- **The offer is Sparkle's window, not Kaset's.** An earlier draft put up its own "Update Ready"
+- **The offer is the sidebar card** (see [ADR-0085](0085-sidebar-update-banner.md)): a small card in
+  the navigation sidebar shows when an update is found and offers a restart once it is staged. The
+  app keeps Sparkle's immediate-installation handler for that button and pauses Sparkle's delayed
+  offer.
+- **The earlier offer was Sparkle's window, not Kaset's.** An earlier draft put up its own "Update Ready"
   alert ten minutes after the download, taking control through
   `updater(_:willInstallUpdateOnQuit:immediateInstallationBlock:)`. It was cut. The prompt is
   Sparkle's to give; the custom one needed a `@State` mirror to dismiss, a wait for its sheet to

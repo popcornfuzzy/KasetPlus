@@ -102,6 +102,46 @@ final class VocalStemStream: @unchecked Sendable {
         self.state.withLock { $0.available }
     }
 
+    /// Copies the first `count` samples of both stems (at most the finished prefix), for saving
+    /// the stems to the track's cache.
+    ///
+    /// The copy runs in short chunks under the state lock: the audio thread takes that same lock
+    /// for every rendered buffer, so one lock over a whole song's copy would cause a dropout.
+    /// Only the finished prefix is read, and finished samples never change again.
+    func snapshot(count: Int) -> (vocals: [[Float]], instrumental: [[Float]])? {
+        let limit = min(count, self.availableSamples, self.totalSamples)
+        guard limit > 0 else { return nil }
+        var vocals = [[Float]](repeating: [], count: 2)
+        var instrumental = [[Float]](repeating: [], count: 2)
+        for channel in 0 ..< 2 {
+            vocals[channel].reserveCapacity(limit)
+            instrumental[channel].reserveCapacity(limit)
+        }
+        let chunk = 16_384
+        var offset = 0
+        while offset < limit {
+            let size = min(chunk, limit - offset)
+            let range = offset ..< (offset + size)
+            let part = self.state.withLock { state -> (vocals: [[Float]], instrumental: [[Float]])? in
+                guard range.upperBound <= state.available else { return nil }
+                return (
+                    vocals: [Array(state.vocals[0][range]), Array(state.vocals[1][range])],
+                    instrumental: [
+                        Array(state.instrumental[0][range]),
+                        Array(state.instrumental[1][range]),
+                    ]
+                )
+            }
+            guard let part else { return nil }
+            for channel in 0 ..< 2 {
+                vocals[channel] += part.vocals[channel]
+                instrumental[channel] += part.instrumental[channel]
+            }
+            offset += size
+        }
+        return (vocals, instrumental)
+    }
+
     /// Current playback sample.
     var currentSample: Int {
         self.state.withLock { $0.position }

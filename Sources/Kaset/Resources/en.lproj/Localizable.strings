@@ -913,3 +913,22 @@
 
 "Default: %lld pt." = "Default: %lld pt.";
 
+/* Sidebar update card */
+"Update available" = "Update available";
+
+"Downloading update" = "Downloading update";
+
+"Preparing update" = "Preparing update";
+
+"Update ready" = "Update ready";
+
+"Downloading…" = "Downloading…";
+
+"Preparing update…" = "Preparing update…";
+
+"Version %@" = "Version %@";
+
+"Update" = "Update";
+
+"Restart" = "Restart";
+
