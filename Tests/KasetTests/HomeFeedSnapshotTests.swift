@@ -6,15 +6,15 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct HomeFeedSnapshotTests {
-    @Test("A shelf becomes a title section and a row section")
+    @Test("A shelf becomes a title section and a row of card items")
     func shelfBecomesTwoSections() {
         let section = TestFixtures.makeHomeSection(title: "Quick picks", itemCount: 4)
         let snapshot = HomeFeedSnapshot.make(sections: [section])
 
         #expect(snapshot.numberOfSections == 2)
         #expect(snapshot.itemIdentifiers(inSection: .header(section.id)).count == 1)
-        // The whole shelf is one row item, hosted by one view and scrolled sideways inside it.
-        #expect(snapshot.itemIdentifiers(inSection: .items(section.id)).count == 1)
+        // Every card is its own recycled item in the shelf's orthogonal section.
+        #expect(snapshot.itemIdentifiers(inSection: .items(section.id)).count == 4)
     }
 
     @Test("The same item in two shelves keeps unique identifiers")
@@ -25,20 +25,25 @@ struct HomeFeedSnapshotTests {
 
         let identifiers = snapshot.itemIdentifiers
         #expect(Set(identifiers).count == identifiers.count)
-        #expect(identifiers.count == 2 + 2)
+        // Two titles and three cards per shelf, with no identifier colliding across shelves.
+        #expect(identifiers.count == 1 + 3 + 1 + 3)
     }
 
-    @Test("Only a chart shelf carries its ranking flag")
+    @Test("Only a chart shelf ranks its cards")
     func chartsCarryRankingFlag() {
         let chart = TestFixtures.makeHomeSection(title: "Top songs", itemCount: 3, isChart: true)
         let plain = TestFixtures.makeHomeSection(title: "New releases", itemCount: 3)
         let snapshot = HomeFeedSnapshot.make(sections: [chart, plain])
 
-        let shelves = snapshot.itemIdentifiers.compactMap { item -> Bool? in
-            guard case let .shelf(_, items, isChart) = item else { return nil }
-            #expect(items.count == 3)
-            return isChart
+        let chartRanks = snapshot.itemIdentifiers(inSection: .items(chart.id)).compactMap { item -> Int? in
+            guard case let .card(_, _, rank) = item else { return nil }
+            return rank
         }
-        #expect(shelves == [true, false])
+        let plainRanks = snapshot.itemIdentifiers(inSection: .items(plain.id)).compactMap { item -> Int? in
+            guard case let .card(_, _, rank) = item else { return nil }
+            return rank
+        }
+        #expect(chartRanks == [1, 2, 3])
+        #expect(plainRanks.isEmpty)
     }
 }

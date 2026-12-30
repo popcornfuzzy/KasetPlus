@@ -96,7 +96,8 @@ Core ML is one chunk at a time (about 0.4 s per segment on an Apple Silicon Mac 
 The default source is now a prototype that takes the audio from the WebView itself, with no
 network request: `VocalSeparationLive` starts a `AudioProcessTap` over WebKit's helper processes
 (the same tap the Cast feature uses, without muting them), resamples the tap's 48 kHz stereo float
-buffers to 44.1 kHz with a linear chunk resampler (`VocalLiveResampler`), and streams overlapping
+buffers to 44.1 kHz with a band-limited windowed-sinc chunk resampler (`VocalLiveResampler`),
+and streams overlapping
 HTDemucs segments from `VocalLivePCMBuffer` into the track's `VocalStemStream` as soon as the page
 has played the audio each segment needs. Page Web Audio capture was tried first and gives only
 zeros in WKWebView (`createMediaElementSource` on the MSE video), so the process tap is the
@@ -117,7 +118,10 @@ clock offset that grows from zero to `liveDelaySeconds` (no run ahead and no jum
 working pill says so ("Starting vocal balance…" — the song is paused and starts again in about 12
 seconds). When the first segment and the delay are ready the offset is the full delay, capture gain
 is the 0.001 level and the engine starts at capture frame 0 from the stop position, so the song
-continues where it stopped. Live separation does not write the stem cache. A tap that cannot start
+continues where it stopped. Live separation writes the stem cache when a capture that began at the
+start of the track stops, once it has separated (nearly) the whole track: a capture that ended
+early or began mid-song is not saved, so the cache never holds a partial song. The next play of
+that track then takes the cached-stems path and starts without the 12-second fill. A tap that cannot start
 falls back to the download path; a seek at any time, while live capture waits or while the mix
 plays, stops the current capture, clears the clock offset to the new page position and starts a
 new capture from there; the page stays inaudible and the clock holds at the seek position until
@@ -222,9 +226,13 @@ double-click).
 ### Cache
 
 When separation completes, the stems are written once per track to
-`Application Support/Kaset/VocalSeparation/Stems/<videoId>/` as stereo 44.1 kHz Apple Lossless
-(`vocals.caf`, `instrumental.caf`), so revisiting a track turns the balance on at once (the files
-are read back into a stem stream whose samples are all available).
+`Application Support/Kaset/VocalSeparation/Stems/<modelVersion>/<videoId>/` as stereo 44.1 kHz
+Apple Lossless (`vocals.caf`, `instrumental.caf`), so revisiting a track turns the balance on at
+once (the files are read back into a stem stream whose samples are all available). The folder is
+keyed by `VocalSeparationModelStore.versionName`, so a changed model never plays the old model's
+stems; at start-up `VocalSeparationStemCache.removeOutdated()` deletes stem folders of other model
+versions (and the unversioned layout from before) the same way the model store deletes outdated
+models.
 
 ## Consequences
 

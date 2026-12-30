@@ -149,7 +149,7 @@ final class PodcastFeedCollectionViewController: NSViewController {
     }
 
     override func loadView() {
-        let scrollView = NSScrollView()
+        let scrollView = ShelfFeedScrollView()
         scrollView.drawsBackground = false
         scrollView.contentView.drawsBackground = false
         scrollView.hasVerticalScroller = true

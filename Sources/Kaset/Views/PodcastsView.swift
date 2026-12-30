@@ -73,6 +73,7 @@ struct PodcastsView: View {
             onSelectShow: { show in self.navigationPath.append(show) },
             onPlayEpisode: { episode in self.playEpisode(episode) }
         )
+        .ignoresSafeArea(.container, edges: [.top, .bottom])
     }
 
     // MARK: - Actions
