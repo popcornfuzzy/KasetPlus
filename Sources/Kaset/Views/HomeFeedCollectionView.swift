@@ -291,8 +291,14 @@ final class ShelfFeedCollectionView: NSCollectionView {
 
     /// Grows the document to the layout's content height (AppKit never does this for a representable's
     /// document view).
+    ///
+    /// The floor is the visible height *inside* the scroll view's content insets, not the whole clip:
+    /// a document as tall as the clip still gives the scroll view the insets' worth of travel, so a
+    /// short feed (two shelves in a tall pane) scrolls into empty space and drags its content around.
+    /// Sizing the document to the visible height leaves a short feed with no scroll range at all.
     func fitDocumentToLayout() {
-        guard let clip = self.enclosingScrollView?.contentView else { return }
+        guard let scrollView = self.enclosingScrollView else { return }
+        let clip = scrollView.contentView
 
         // The width the layout measures against must be the visible width first: the header sections
         // are fractional, so the content size depends on it.
@@ -305,7 +311,9 @@ final class ShelfFeedCollectionView: NSCollectionView {
         }
 
         let measured = self.collectionViewLayout?.collectionViewContentSize.height ?? 0
-        let height = max(measured, self.declaredContentHeight, clip.bounds.height)
+        let insets = scrollView.contentInsets
+        let visibleHeight = max(0, clip.bounds.height - insets.top - insets.bottom)
+        let height = max(measured, self.declaredContentHeight, visibleHeight)
         guard abs(self.frame.height - height) > 0.5 else { return }
 
         var frame = self.frame

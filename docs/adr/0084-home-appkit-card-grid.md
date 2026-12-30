@@ -67,7 +67,11 @@ grid:
   fills the page (measured in the app window: the feed view moved from y=64/h=704 to y=0/h=820 in
   the 820 pt page). `ShelfFeedScrollView` adds `PlayerBar.bandHeight` as `additionalSafeAreaInsets`
   bottom, which `NSScrollView` turns into a 64 pt content inset: content scrolls under the bar and
-  the last shelf still clears it (measured: the bottom card row lands at y=64).
+  the last shelf still clears it (measured: the bottom card row lands at y=64). The collection view's
+  document is floored at the visible height inside those insets, not the full clip height: a document
+  as tall as the clip leaves the insets' worth of empty scroll range, so a short feed (Radios' two
+  shelves) scrolled into blank space and dragged its content; floored at the visible height, it has no
+  scroll range at all.
 - **No page mask.** The page-edge fade is two fixed gradient `CALayer`s in a hit-test-transparent
   overlay above the scroll view's content and below its scrollers. The collection view is never
   masked. The podcasts feed uses the same `ShelfFeedScrollView` overlay.

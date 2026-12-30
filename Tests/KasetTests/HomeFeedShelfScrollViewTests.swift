@@ -160,6 +160,81 @@ struct HomeFeedShelfScrollViewTests {
         #expect(scrollView.contentInsets.bottom == PlayerBar.bandHeight)
     }
 
+    @Test("A feed shorter than the page has no scroll range into empty space")
+    func shortFeedDoesNotScroll() throws {
+        struct PageProbe: View {
+            let sections: [HomeSection]
+            let client: any YTMusicClientProtocol
+            let playerService: PlayerService
+
+            var body: some View {
+                HomeFeedCollectionView(
+                    sections: self.sections,
+                    client: self.client,
+                    playerService: self.playerService,
+                    likeStatusManager: SongLikeStatusManager.shared,
+                    libraryViewModel: nil,
+                    onSelect: { _ in },
+                    onOpenPlaylist: { _ in },
+                    onOpenArtist: { _ in }
+                )
+                .ignoresSafeArea(.container, edges: [.top, .bottom])
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    PlayerBar.reservedBand
+                }
+            }
+        }
+        let client = MockUITestYTMusicClient()
+        // Two shelves: shorter than the 820 pt page, as the Radios page is.
+        let sections: [HomeSection] = (0 ..< 2).map { sectionIndex in
+            HomeSection(
+                id: "section-\(sectionIndex)",
+                title: "Shelf \(sectionIndex)",
+                items: (0 ..< 6).map { itemIndex in
+                    .song(Song(
+                        id: "song-\(sectionIndex)-\(itemIndex)",
+                        title: "Song \(sectionIndex)-\(itemIndex)",
+                        artists: [Artist(id: "artist", name: "Artist")],
+                        videoId: "video-\(sectionIndex)-\(itemIndex)"
+                    ))
+                }
+            )
+        }
+        let hosting = NSHostingView(
+            rootView: PageProbe(sections: sections, client: client, playerService: PlayerService())
+        )
+        hosting.frame = NSRect(x: 0, y: 0, width: 800, height: 820)
+        let window = NSWindow(
+            contentRect: hosting.frame,
+            styleMask: [.titled, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        window.setFrameOrigin(NSPoint(x: -40_000, y: -40_000))
+        window.alphaValue = 0
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+
+        window.layoutIfNeeded()
+        let settle = Date().addingTimeInterval(0.4)
+        while Date() < settle {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+
+        let scrollView = try #require(self.findShelfScrollView(in: hosting))
+        let clip = scrollView.contentView
+        let document = try #require(scrollView.documentView)
+        let insets = scrollView.contentInsets
+        let visibleHeight = clip.bounds.height - insets.top - insets.bottom
+        // The document is only as tall as the visible feed area, so there is nothing to scroll to.
+        #expect(document.frame.height == visibleHeight)
+        let minOrigin = clip.bounds.origin.y
+        let maxOrigin = document.frame.height + insets.bottom - clip.bounds.height
+        #expect(abs(maxOrigin - minOrigin) < 0.5)
+    }
+
     private func findShelfScrollView(in view: NSView) -> ShelfFeedScrollView? {
         if let scrollView = view as? ShelfFeedScrollView { return scrollView }
         for subview in view.subviews {

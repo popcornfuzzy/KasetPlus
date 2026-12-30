@@ -25,6 +25,12 @@ enum TestAccessibilityID {
         }
 
         static let historyItem = "sidebar.history"
+
+        /// The update card above the profile row, its install button and its close button.
+        static let updateBanner = "sidebar.updateBanner"
+        static let updateBannerAction = "sidebar.updateBanner.action"
+        static let updateBannerDismiss = "sidebar.updateBanner.dismiss"
+        static let updateBannerProgress = "sidebar.updateBanner.progress"
     }
 
     // MARK: - PlayerBar

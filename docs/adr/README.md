@@ -113,3 +113,4 @@ What becomes easier or more difficult because of this change?
 | [0081](0081-vocal-separation.md) | Vocal Separation for the Fullscreen Lyrics | Accepted |
 | [0082](0082-fullscreen-track-artwork-swap.md) | The Fullscreen Artwork Swap Is One Two-Cover Sequence | Accepted |
 | [0084](0084-home-appkit-card-grid.md) | Home Cards as Pure AppKit Collection-View Items | Accepted |
+| [0085](0085-sidebar-update-banner.md) | Sidebar Update Card | Accepted |
