@@ -114,9 +114,15 @@ clock and progress are moved back by that delay while the live mix plays: `Playe
 all describe the delayed audio. The page has to keep playing for the tap to capture it, so it is
 made inaudible the moment live capture starts: the listener hears nothing while the first delayed
 segment fills, and the visible clock, lyrics and progress are held at the stop position with a
-clock offset that grows from zero to `liveDelaySeconds` (no run ahead and no jump back). The
-working pill says so ("Starting vocal balance…" — the song is paused and starts again in about 12
-seconds). When the first segment and the delay are ready the offset is the full delay, capture gain
+clock offset that grows from zero to `liveDelaySeconds` (no run ahead and no jump back). The working pill says so ("Starting vocal balance…" — the song is paused and starts again in about 12
+seconds). The fill never holds the song silent on a capture that cannot produce audio: a paused page is
+not captured at all, and a capture that delivers no frames for `liveCaptureStallSeconds` (2.5 s) or only
+digital silence for `liveSilenceWindowSeconds` (3 s, the signature of a tap without the system audio
+recording permission) or still has no usable stems after `liveFillTimeoutSeconds` (30 s) is stopped, the
+page gets its own sound and clock back, and the downloaded-stream path takes over. The fill follows the
+page through the lyric poll, which a surface with no synced lyrics stops, so the fill starts the poll
+again whenever reports stop for 500 ms; and only a fresh report can count as a seek, because a stopped
+poll repeats the last position while the song plays. When the first segment and the delay are ready the offset is the full delay, capture gain
 is the 0.001 level and the engine starts at capture frame 0 from the stop position, so the song
 continues where it stopped. Live separation writes the stem cache when a capture that began at the
 start of the track stops, once it has separated (nearly) the whole track: a capture that ended

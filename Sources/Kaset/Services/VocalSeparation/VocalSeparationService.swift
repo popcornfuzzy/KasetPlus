@@ -55,6 +55,62 @@ final class VocalSeparationService {
     /// margin. The page's clock and progress are moved back by this much while it plays.
     nonisolated static let liveDelaySeconds: Double = 12.0
 
+    /// How long live capture may take to fill its first delayed segment before the page gets its
+    /// own sound back and the downloaded stream takes over.
+    nonisolated static let liveFillTimeoutSeconds: Double = 30.0
+
+    /// How long a playing page may leave the tap without audio before the capture is given up.
+    nonisolated static let liveCaptureStallSeconds: Double = 2.5
+
+    /// How much captured audio that carries only silence means the tap is not carrying the
+    /// page's sound (the system audio recording permission is missing).
+    nonisolated static let liveSilenceWindowSeconds: Double = 3.0
+
+    /// Why a live capture could not fill its first delayed segment.
+    enum LiveFillFailure: String, Equatable {
+        /// The tap delivered only digital silence, so it does not carry the page's sound.
+        case silentCapture = "the audio tap delivered only silence"
+        /// The tap stopped delivering audio while the page played.
+        case stalledCapture = "the audio tap stopped delivering audio"
+        /// No usable stems arrived before ``liveFillTimeoutSeconds`` (a page that stayed paused).
+        case timedOut = "no separated audio arrived in time"
+
+        var description: String { self.rawValue }
+    }
+
+    /// Whether a live capture's fill can still start the mix, or why it cannot.
+    nonisolated static func liveFillFailure(
+        elapsedSeconds: Double,
+        capturedSeconds: Double,
+        hasSignal: Bool,
+        stalledSeconds: Double,
+        isPlaying: Bool
+    ) -> LiveFillFailure? {
+        if elapsedSeconds > self.liveFillTimeoutSeconds { return .timedOut }
+        // A paused page captures nothing; that is not a broken tap. The timeout ends a page that
+        // never plays again.
+        guard isPlaying else { return nil }
+        if stalledSeconds > self.liveCaptureStallSeconds { return .stalledCapture }
+        if capturedSeconds > self.liveSilenceWindowSeconds, !hasSignal { return .silentCapture }
+        return nil
+    }
+
+    /// Whether a page position report shows a seek: only a fresh report can, because a stopped
+    /// lyrics poll repeats the last position while the song keeps playing.
+    nonisolated static func isLiveSeek(rawMs: Int, previousRawMs: Int?, expectedSeconds: Double) -> Bool {
+        guard let previousRawMs, rawMs != previousRawMs else { return false }
+        return abs(Double(rawMs) / 1000 - expectedSeconds) > 0.8
+    }
+
+    /// Seconds between two continuous clock readings.
+    nonisolated static func elapsedSeconds(
+        from start: ContinuousClock.Instant,
+        to end: ContinuousClock.Instant
+    ) -> Double {
+        let duration = end - start
+        return Double(duration.components.seconds) + Double(duration.components.attoseconds) * 1e-18
+    }
+
     /// How long the loaded model stays in memory after separation stops, so a quick restart does
     /// not load it again. High memory pressure releases it sooner.
     nonisolated static let modelRetentionSeconds: Double = 600
@@ -416,17 +472,20 @@ final class VocalSeparationService {
     // MARK: - Live capture
 
     /// Starts live capture from the page's current position and turns the balance on once the
-    /// delayed stems cover the clock. Returns `false` when the tap cannot start, so the caller can
-    /// use the downloaded stream instead.
-    /// Starts live capture from the page's current position and turns the balance on once the
-    /// delayed stems cover the clock. Returns `false` when the tap cannot start, so the caller can
-    /// use the downloaded stream instead.
+    /// delayed stems cover the clock. Returns `false` when the tap cannot start or the capture
+    /// cannot fill its first delayed segment, so the caller can use the downloaded stream instead.
     ///
     /// The page must keep playing for the tap to capture it, so it is made inaudible at once and
     /// the visible clock, lyrics and progress are held where the song stopped until the first
     /// delayed segment is ready. The listener hears silence for about ``liveDelaySeconds`` instead
     /// of the raw song followed by a jump back.
     private func startLiveSeparation(videoId: String) async throws -> Bool {
+        // A paused page has no audio to capture: the page keeps its own sound and the downloaded
+        // stream is used instead.
+        guard self.playerService.isPlaying else {
+            self.logger.info("Live vocal capture skipped: the page is paused")
+            return false
+        }
         self.phase = .separating(progress: 0)
         let model = try await self.model()
         try Task.checkCancellation()
@@ -455,6 +514,12 @@ final class VocalSeparationService {
         let margin = Int((0.15 * rate).rounded())
         var waitClock = VocalPlaybackClock()
         var clockStarted = false
+        let fillStart = ContinuousClock.now
+        var fillStartedAt = fillStart
+        var capturedFramesAtGrowth = 0
+        var captureGrewAt = fillStart
+        var lastReportMs: Int?
+        var lastReportAt = fillStart
 
         while true {
             try Task.checkCancellation()
@@ -473,37 +538,49 @@ final class VocalSeparationService {
                 self.phase = .idle
                 return true
             }
+            let now = ContinuousClock.now
             // The page's own position: the visible time plus the offset that holds it in place.
             let rawMs = self.playerService.currentTimeMs + self.playerService.webViewClockOffsetMs
-            let now = ContinuousClock.now
             let newSeconds = Double(rawMs) / 1000
+            let previousReportMs = lastReportMs
+            if previousReportMs != rawMs {
+                lastReportMs = rawMs
+                lastReportAt = now
+            }
+            // The fill's clock is the lyrics poll, which a surface without synced lyrics stops;
+            // without reports the clock would freeze and the position look like a seek.
+            if self.playerService.isPlaying, now - lastReportAt > .milliseconds(500) {
+                SingletonPlayerWebView.shared.startLyricsPoll()
+                lastReportAt = now
+            }
 
-            if clockStarted {
-                let expected = waitClock.position(at: now)
-                if abs(newSeconds - expected) > 0.8 {
-                    // The page seeked while the capture was still filling its first segment.
-                    self.logger.info("Live vocal capture restarts after a seek")
-                    session.stop()
-                    self.playerService.webViewClockOffsetMs = 0
-                    self.playerService.currentTimeMs = rawMs
-                    let restartedOrigin = newSeconds
-                    guard let restarted = try self.makeLiveSession(model: model, origin: restartedOrigin, videoId: videoId) else {
-                        self.liveSession = nil
-                        self.stream = nil
-                        self.streamOriginSeconds = 0
-                        self.scheduleModelRelease()
-                        self.isHoldingPlayback = false
-                        self.restoreWebViewVolume()
-                        self.resetClock()
-                        return false
-                    }
-                    session = restarted
-                    holdOriginMs = rawMs
-                    self.beginLiveSession(session, origin: restartedOrigin)
-                    waitClock = VocalPlaybackClock()
-                    clockStarted = false
-                    continue
+            if clockStarted,
+               Self.isLiveSeek(rawMs: rawMs, previousRawMs: previousReportMs, expectedSeconds: waitClock.position(at: now)) {
+                // The page seeked while the capture was still filling its first segment.
+                self.logger.info("Live vocal capture restarts after a seek")
+                session.stop()
+                self.playerService.webViewClockOffsetMs = 0
+                self.playerService.currentTimeMs = rawMs
+                let restartedOrigin = newSeconds
+                guard let restarted = try self.makeLiveSession(model: model, origin: restartedOrigin, videoId: videoId) else {
+                    self.liveSession = nil
+                    self.stream = nil
+                    self.streamOriginSeconds = 0
+                    self.scheduleModelRelease()
+                    self.isHoldingPlayback = false
+                    self.restoreWebViewVolume()
+                    self.resetClock()
+                    return false
                 }
+                session = restarted
+                holdOriginMs = rawMs
+                self.beginLiveSession(session, origin: restartedOrigin)
+                waitClock = VocalPlaybackClock()
+                clockStarted = false
+                fillStartedAt = now
+                capturedFramesAtGrowth = 0
+                captureGrewAt = now
+                continue
             }
             _ = waitClock.update(
                 timeMs: rawMs,
@@ -511,6 +588,41 @@ final class VocalSeparationService {
                 at: now
             )
             clockStarted = true
+
+            // A tap that delivers nothing, or only silence, can never fill the first segment: the
+            // page would stay inaudible while the song ran on. Give the page its sound back so
+            // the downloaded stream can take over.
+            let capturedFrames = session.capturedFrames
+            if capturedFrames > capturedFramesAtGrowth {
+                capturedFramesAtGrowth = capturedFrames
+                captureGrewAt = now
+            }
+            if !self.playerService.isPlaying {
+                // A paused page captures no audio; that is not the tap stalling.
+                captureGrewAt = now
+            }
+            if let failure = Self.liveFillFailure(
+                elapsedSeconds: Self.elapsedSeconds(from: fillStartedAt, to: now),
+                capturedSeconds: Double(capturedFrames) / rate,
+                hasSignal: session.hasAudibleAudio,
+                stalledSeconds: Self.elapsedSeconds(from: captureGrewAt, to: now),
+                isPlaying: self.playerService.isPlaying
+            ) {
+                self.logger.info(
+                    "Live vocal capture cannot fill (\(failure.description, privacy: .public)); using the downloaded stream"
+                )
+                session.stop()
+                self.liveSession = nil
+                self.stream = nil
+                self.streamOriginSeconds = 0
+                self.separationFinished = false
+                self.scheduleModelRelease()
+                self.isHoldingPlayback = false
+                self.restoreWebViewVolume()
+                self.clearWebViewClockOffset()
+                self.resetClock()
+                return false
+            }
 
             // Hold the visible clock, lyrics and progress where the song stopped until the mix
             // starts, so nothing jumps back when the first delayed segment is ready.

@@ -164,6 +164,7 @@ final class VocalLivePCMBuffer: @unchecked Sendable {
     private struct State: @unchecked Sendable {
         var left: [Float] = []
         var right: [Float] = []
+        var audible = false
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -173,11 +174,23 @@ final class VocalLivePCMBuffer: @unchecked Sendable {
         self.state.withLock { $0.left.count }
     }
 
+    /// Whether any captured sample is not zero.
+    ///
+    /// A tap without the system audio recording permission still runs but delivers only silence,
+    /// so this tells a tap that carries no sound apart from a song that has not started yet.
+    var hasAudibleSamples: Bool {
+        self.state.withLock { $0.audible }
+    }
+
     func append(left: [Float], right: [Float]) {
         guard !left.isEmpty else { return }
+        let audible = left.contains { $0 != 0 } || right.contains { $0 != 0 }
         self.state.withLock { state in
             state.left.append(contentsOf: left)
             state.right.append(contentsOf: right)
+            if audible {
+                state.audible = true
+            }
         }
     }
 
@@ -235,6 +248,7 @@ final class VocalLiveCaptureSession {
     let originSeconds: Double
 
     private let gain: VocalLiveCaptureGain
+    private let buffer: VocalLivePCMBuffer
     private let tap: AudioProcessTap
     private let videoId: String
     private let trackDurationSeconds: Double
@@ -279,6 +293,7 @@ final class VocalLiveCaptureSession {
 
         self.tap = tap
         self.stream = stream
+        self.buffer = buffer
         self.originSeconds = originSeconds
         self.trackDurationSeconds = trackDurationSeconds
         self.videoId = videoId
@@ -332,6 +347,17 @@ final class VocalLiveCaptureSession {
     /// Sets the tap scale (1 / WebView element volume) after the WebView volume changes.
     func setGain(_ value: Float) {
         self.gain.set(value)
+    }
+
+    /// Frames the tap has captured so far, at the model's sample rate.
+    var capturedFrames: Int {
+        self.buffer.count
+    }
+
+    /// Whether the capture has carried any sound (a tap without audio recording permission
+    /// delivers only silence).
+    var hasAudibleAudio: Bool {
+        self.buffer.hasAudibleSamples
     }
 
     /// Stops the tap and both tasks, keeping the finished stems when the capture covered the

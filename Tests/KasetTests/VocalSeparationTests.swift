@@ -99,6 +99,57 @@ struct VocalSeparationTests {
         #expect(padded[1] == [50, 0, 0])
     }
 
+    @Test("Live fill gives up on a silent tap, a stalled tap and a page that never fills in time")
+    func liveFillFailure() {
+        func failure(
+            elapsed: Double = 1,
+            captured: Double = 0,
+            signal: Bool = true,
+            stalled: Double = 0,
+            playing: Bool = true
+        ) -> VocalSeparationService.LiveFillFailure? {
+            VocalSeparationService.liveFillFailure(
+                elapsedSeconds: elapsed,
+                capturedSeconds: captured,
+                hasSignal: signal,
+                stalledSeconds: stalled,
+                isPlaying: playing
+            )
+        }
+        // A healthy fill is still waiting for its first segment.
+        #expect(failure() == nil)
+        #expect(failure(elapsed: 5, captured: 5) == nil)
+        // The tap delivers only digital silence: the page's sound never reached it.
+        #expect(failure(captured: 3.5, signal: false) == .silentCapture)
+        // The tap stopped delivering audio while the page played.
+        #expect(failure(stalled: 3) == .stalledCapture)
+        // A paused page captures nothing and is not a broken tap until the deadline.
+        #expect(failure(captured: 10, signal: false, stalled: 10, playing: false) == nil)
+        // No usable stems before the deadline.
+        #expect(failure(elapsed: 30.5, captured: 30) == .timedOut)
+        #expect(failure(elapsed: 31, playing: false) == .timedOut)
+    }
+
+    @Test("Live seek detection ignores a repeated page position")
+    func liveSeekDetection() {
+        // A fresh report near the extrapolated clock is not a seek.
+        #expect(!VocalSeparationService.isLiveSeek(rawMs: 70_100, previousRawMs: 70_000, expectedSeconds: 70.0))
+        // A fresh report far from the clock is a seek.
+        #expect(VocalSeparationService.isLiveSeek(rawMs: 20_000, previousRawMs: 70_000, expectedSeconds: 70.0))
+        // The same position repeated is not new: a stopped poll must not look like a seek.
+        #expect(!VocalSeparationService.isLiveSeek(rawMs: 70_000, previousRawMs: 70_000, expectedSeconds: 90.0))
+        #expect(!VocalSeparationService.isLiveSeek(rawMs: 70_000, previousRawMs: nil, expectedSeconds: 90.0))
+    }
+
+    @Test("Live PCM buffer tells silence from sound")
+    func livePCMBufferAudible() {
+        let buffer = VocalLivePCMBuffer()
+        buffer.append(left: [0, 0], right: [0, 0])
+        #expect(!buffer.hasAudibleSamples)
+        buffer.append(left: [0, 0.01], right: [0, 0])
+        #expect(buffer.hasAudibleSamples)
+    }
+
     @Test("Live hold offset freezes the clock at the stop position until the delay is reached")
     func liveHoldOffset() {
         let delay = Int(VocalSeparationService.liveDelaySeconds * 1000)
