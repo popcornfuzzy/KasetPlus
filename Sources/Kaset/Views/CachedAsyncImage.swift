@@ -124,8 +124,10 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
                 self.content(Image(nsImage: image))
                     .opacity(self.isLoaded ? 1 : 0)
                     .animation(self.shouldAnimate ? .easeIn(duration: 0.25) : nil, value: self.isLoaded)
+                    .transition(.opacity)
             } else {
                 self.placeholder()
+                    .transition(.opacity)
             }
         }
         .task(id: self.loadTaskID) {
@@ -157,8 +159,10 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
             guard !Task.isCancelled else { return }
 
             if let loadedImage = await self.loadImage(), !Task.isCancelled {
-                self.image = loadedImage
-                self.isLoaded = true
+                withAnimation(self.shouldAnimate ? .easeInOut(duration: 0.25) : nil) {
+                    self.image = loadedImage
+                    self.isLoaded = true
+                }
                 return
             }
             guard !Task.isCancelled else { return }

@@ -2,6 +2,44 @@ import AppKit
 import SwiftUI
 import UserNotifications
 
+// MARK: - KasetMainWindow
+
+/// The app's main window.
+///
+/// The minimum content size is stored here rather than left to `NSWindow.contentMinSize`. The root
+/// hosting controller opts out of content sizing (`sizingOptions = []`, ADR-0049), and AppKit writes
+/// that view's zero minimum back over `contentMinSize` on every layout pass — so the property the app
+/// used to rely on was always zero and the window could be dragged smaller than its content. The shell
+/// states the minimum in `minimumContentSize`, and the window delegate enforces it during a resize
+/// (ADR-0086).
+@MainActor
+final class KasetMainWindow: NSWindow {
+    /// Smallest content size (the `contentLayoutRect`, excluding the titlebar) the window may have.
+    var minimumContentSize = NSSize(width: 900, height: 600)
+
+    /// Clamps a proposed frame size to the minimum content size plus the window's chrome.
+    ///
+    /// The minimum is narrowed to the visible screen, so a display smaller than the app's stated
+    /// minimum can still hold the window. The origin is not changed: AppKit carries it through the
+    /// resize, and the shell's growth corrects a window that sits off the screen.
+    func constrainedFrameSize(_ frameSize: NSSize) -> NSSize {
+        var minimumFrame = self.minimumContentSize
+        let content = self.contentLayoutRect.size
+        if self.frame.width > 0, self.frame.height > 0, content.width > 0, content.height > 0 {
+            minimumFrame.width += self.frame.width - content.width
+            minimumFrame.height += self.frame.height - content.height
+        }
+        if let visible = (self.screen ?? NSScreen.main)?.visibleFrame.size {
+            minimumFrame.width = min(minimumFrame.width, visible.width)
+            minimumFrame.height = min(minimumFrame.height, visible.height)
+        }
+        return NSSize(
+            width: max(frameSize.width, minimumFrame.width),
+            height: max(frameSize.height, minimumFrame.height)
+        )
+    }
+}
+
 // MARK: - AppDelegate
 
 /// App delegate to control application lifecycle behavior.
@@ -227,7 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // and the Now Playing column's artwork reach the window's top edge — the layout Settings uses.
         // The window itself stays opaque: a transparent window was tried and made AppKit's glass and
         // materials composite against nothing, which is what produced the stray rectangle.
-        let window = NSWindow(
+        let window = KasetMainWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -248,18 +286,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // the shell re-states it on every install in case something else puts a title back
         // ([ADR-0053](../../docs/adr/0053-toolbar-row-placement.md)).
         window.titleVisibility = .hidden
-        window.contentMinSize = NSSize(width: 900, height: 600)
+        // The minimum is the app's, not the content's: `KasetMainWindow.minimumContentSize` is stated here
+        // and kept in step with the panes by `WindowShellController.applyWindowMinimumSize()`. Left to
+        // itself, the hosting view derives a minimum (and a maximum) by measuring the whole page on every
+        // constraint pass; on the reported podcast page that walked the page and the sidebar and left the
+        // main thread in `NSHostingView.minSize` for the length of a 17.9 s hang (2026-11-11). A hosting
+        // view with no sizing options still fills the window, and nothing asks it for a size the app has
+        // already decided. `NSWindow.contentMinSize` is not usable for it: the hosting controller's empty
+        // sizing options reset it to zero on every layout pass (ADR-0086).
+        window.minimumContentSize = NSSize(width: 900, height: 600)
         // The delegate hides the window on close instead of closing it; a programmatically created
         // window is released on close by default, which would leave the shell's controller without a view.
         window.isReleasedWhenClosed = false
         window.delegate = self
-        // The window's minimum is the app's, not the content's: `window.contentMinSize` is stated here and
-        // kept in step with the panes by `WindowShellController.applyWindowMinimumSize()`. Left to itself,
-        // the hosting view derives a minimum (and a maximum) by measuring the whole page on every
-        // constraint pass; on the reported podcast page that walked the page and the sidebar and left the
-        // main thread in `NSHostingView.minSize` for the length of a 17.9 s hang (2026-11-11). A
-        // hosting view with no sizing options still fills the window, and nothing asks it for a size the
-        // app has already decided.
         let hostingController = NSHostingController(rootView: rootView)
         hostingController.sizingOptions = []
         window.contentViewController = hostingController
@@ -507,6 +546,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 // MARK: NSWindowDelegate
 
 extension AppDelegate: NSWindowDelegate {
+    /// Holds the main window at the app's minimum content size during a live resize.
+    ///
+    /// `NSWindow.contentMinSize` cannot carry the minimum while the root hosting controller opts out of
+    /// sizing (ADR-0086); the shell states it on the window and this clamps every resize to it.
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        guard let mainWindow = sender as? KasetMainWindow else { return frameSize }
+        return mainWindow.constrainedFrameSize(frameSize)
+    }
+
     /// Intercept window close and hide instead, keeping WebView alive for background audio.
     /// In UI test mode, close normally to avoid process conflicts.
     func windowShouldClose(_ sender: NSWindow) -> Bool {

@@ -30,6 +30,13 @@ struct ArtistHeaderView: View {
     /// the words get. Measured off the layout rather than read from the window: the page is a pane.
     @State private var width: CGFloat = 960
 
+    /// True once the reader asked for the whole biography; the description is folded to a few lines
+    /// until then, with a control under it when the text is longer than those lines.
+    @State private var isDescriptionExpanded = false
+
+    /// Small bounce on the Subscribe button when its state changes.
+    @State private var subscribeScale: CGFloat = 1
+
     /// Below this the header tightens: a smaller name and one description line fewer.
     private static let compactWidth: CGFloat = 820
 
@@ -62,11 +69,7 @@ struct ArtistHeaderView: View {
                 }
 
                 if let description = self.description, !description.isEmpty {
-                    Text(description)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(self.isCompact ? 2 : 3)
-                        .fixedSize(horizontal: false, vertical: true)
+                    self.descriptionView(description)
                 }
 
                 self.actions
@@ -78,6 +81,80 @@ struct ArtistHeaderView: View {
             guard abs(newWidth - self.width) > 0.5 else { return }
             self.width = newWidth
         }
+        .onChange(of: self.description) { _, _ in
+            self.isDescriptionExpanded = false
+        }
+    }
+
+    // MARK: - Description
+
+    /// The biography, folded to a few lines with a Show more control when the text does not fit.
+    private func descriptionView(_ description: String) -> some View {
+        let isOverflowing = self.descriptionOverflows(description)
+
+        return VStack(alignment: .leading, spacing: Spacing.xs) {
+            Text(description)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(self.isDescriptionExpanded ? nil : self.collapsedDescriptionLines)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if isOverflowing {
+                Button {
+                    withAnimation(self.descriptionToggleAnimation) {
+                        self.isDescriptionExpanded.toggle()
+                    }
+                } label: {
+                    Text(self.isDescriptionExpanded ? String(localized: "Show less") : String(localized: "Show more"))
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(self.isDescriptionExpanded
+                    ? String(localized: "Show less of the artist description")
+                    : String(localized: "Show the full artist description"))
+            }
+        }
+    }
+
+    /// The lines the folded description shows: three, or two on a compact page.
+    private var collapsedDescriptionLines: Int {
+        self.isCompact ? 2 : 3
+    }
+
+    /// The width the description's column gets: the header minus the portrait and the gap beside it.
+    private var descriptionColumnWidth: CGFloat {
+        max(0, self.width - Self.artworkSize - (self.isCompact ? 16 : 24))
+    }
+
+    private var descriptionToggleAnimation: Animation? {
+        AccessibilityMotion.shared.reduceMotion ? nil : .easeInOut(duration: 0.2)
+    }
+
+    /// Whether `text` needs more lines than the folded description shows at this width.
+    ///
+    /// Laid out with the same callout font the text draws in, at one point less than the column so a
+    /// line that only just fits still offers the control rather than ending in an ellipsis with no way
+    /// to read the rest.
+    private func descriptionOverflows(_ text: String) -> Bool {
+        let width = self.descriptionColumnWidth - 1
+        guard width > 0 else { return false }
+
+        let font = NSFont.preferredFont(forTextStyle: .callout)
+        let storage = NSTextStorage(string: text, attributes: [.font: font])
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.lineBreakMode = .byWordWrapping
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        manager.ensureLayout(for: container)
+
+        var lines = 0
+        manager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: manager.numberOfGlyphs)) { _, _, _, _, _ in
+            lines += 1
+        }
+        return lines > self.collapsedDescriptionLines
     }
 
     // MARK: - Artwork
@@ -186,22 +263,35 @@ struct ArtistHeaderView: View {
 
     private var subscribeButton: some View {
         let button = Button(action: self.onSubscribe) {
-            if self.isSubscribing {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(width: 16, height: 16)
-            } else {
-                Text(self.isSubscribed ? String(localized: "Subscribed") : String(localized: "Subscribe"))
-            }
+            Text(self.isSubscribed ? String(localized: "Subscribed") : String(localized: "Subscribe"))
         }
         .controlSize(.large)
-        .disabled(self.isSubscribing)
 
         return Group {
             if self.isSubscribed {
                 button.buttonStyle(.bordered)
             } else {
                 button.buttonStyle(.borderedProminent)
+            }
+        }
+        .scaleEffect(self.subscribeScale)
+        .animation(.easeInOut(duration: 0.18), value: self.isSubscribed)
+        .sensoryFeedback(.selection, trigger: self.isSubscribed)
+        .onChange(of: self.isSubscribed) { _, _ in
+            self.playSubscribeBounce()
+        }
+    }
+
+    /// A small bounce so the instant toggle feels like a like button.
+    private func playSubscribeBounce() {
+        guard !AccessibilityMotion.shared.reduceMotion else { return }
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.55)) {
+            self.subscribeScale = 1.07
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(110))
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                self.subscribeScale = 1
             }
         }
     }

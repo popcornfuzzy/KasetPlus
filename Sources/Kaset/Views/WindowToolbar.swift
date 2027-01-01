@@ -85,6 +85,9 @@ struct WindowToolbarItems {
     /// window's own title stays hidden in every state, so no titlebar text can ever hold the back
     /// control's slot again.
     var pageTitle: String
+    /// Whether the page's name is shown in the toolbar. A page that draws its own header title hides
+    /// it until that title scrolls under the bar (see `PageTitleModel.showsInToolbar`).
+    var showsPageTitle: Bool = true
     /// The page's own controls (search, sort, refresh), or `nil` while the page on screen has none.
     var pageControls: PageToolbarContribution?
     /// The Now Playing column's header, or `nil` while the column is closed or is showing its overview:
@@ -215,6 +218,11 @@ struct WindowToolbarTitleView: View {
     /// See `WindowToolbarItems.pageTitleLeadingInset`: the name needs its own inset when it leads the
     /// page's region, because nothing ahead of it does.
     var leadingInset: CGFloat = 0
+    /// Whether the name is in the toolbar. Hidden it keeps its width — only its opacity and offset
+    /// change — so the controls beside it never shift.
+    var showsTitle: Bool = true
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Text(self.title)
@@ -222,7 +230,21 @@ struct WindowToolbarTitleView: View {
             .foregroundStyle(.primary)
             .lineLimit(1)
             .padding(.leading, self.leadingInset)
+            .opacity(self.showsTitle ? 1 : 0)
+            // The name rises into the toolbar as the header's title leaves it.
+            .offset(y: self.titleOffset)
+            .animation(self.reduceMotion ? nil : .easeOut(duration: 0.2), value: self.showsTitle)
+            // Identity by name: a page change that renames the toolbar title starts a fresh view at its
+            // stated visibility. Without this, the previous page's visible name animated out while the
+            // new one was already drawn, so a page that hides its title at the top flashed it on open.
+            .id(self.title)
+            .accessibilityHidden(!self.showsTitle)
             .accessibilityIdentifier(AccessibilityID.Toolbar.pageTitle)
+    }
+
+    private var titleOffset: CGFloat {
+        guard !self.reduceMotion else { return 0 }
+        return self.showsTitle ? 0 : 5
     }
 }
 
@@ -355,6 +377,7 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
         // page a back control returns to, and a cached root view would keep the old inset.
         let pageTitleChanged = items.pageTitle != self.items.pageTitle
             || items.pageTitleLeadingInset != self.items.pageTitleLeadingInset
+            || items.showsPageTitle != self.items.showsPageTitle
         let sidebarHeaderChanged = items.sidebarHeader?.title != self.items.sidebarHeader?.title
         self.items = items
         if pageControlsChanged {
@@ -374,7 +397,8 @@ final class WindowToolbarController: NSObject, NSToolbarDelegate {
         AnyView(
             WindowToolbarTitleView(
                 title: items.pageTitle,
-                leadingInset: items.pageTitleLeadingInset
+                leadingInset: items.pageTitleLeadingInset,
+                showsTitle: items.showsPageTitle
             )
         )
     }

@@ -546,6 +546,7 @@ struct MainWindow: View {
                 showsNowPlayingToggle: self.playerService.isNowPlayingSidebarEnabled,
                 canGoBack: self.pageNavigation.canGoBack,
                 pageTitle: self.pageTitle.title,
+                showsPageTitle: self.pageTitle.showsInToolbar,
                 pageControls: self.pageToolbar.contribution,
                 sidebarHeader: self.nowPlayingSidebarToolbarHeader,
                 onBack: { self.pageNavigation.goBack() },
@@ -667,6 +668,7 @@ struct MainWindow: View {
             minContentWidth: Layout.pageMinWidth,
             contentSqueezeWidth: Layout.pageSqueezeWidth,
             minWindowWidth: Layout.detailMinWidth,
+            minimumContentHeight: Layout.minimumContentHeight,
             minInspectorWidth: Layout.nowPlayingSidebarMinWidth,
             maxInspectorWidth: Layout.nowPlayingSidebarMaxWidth
         )

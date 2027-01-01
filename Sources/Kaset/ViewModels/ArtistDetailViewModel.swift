@@ -104,6 +104,7 @@ final class ArtistDetailViewModel {
 
     /// Toggles subscription status for the artist.
     func toggleSubscription() async {
+        guard !self.isSubscribing else { return }
         guard let detail = artistDetail,
               let channelId = detail.channelId
         else {
@@ -111,19 +112,23 @@ final class ArtistDetailViewModel {
             return
         }
 
+        let wasSubscribed = detail.isSubscribed
+        let target = !wasSubscribed
+
+        // Optimistic: show the new state at once, like a like button.
         self.isSubscribing = true
         self.subscriptionError = nil
+        self.artistDetail?.isSubscribed = target
         defer { isSubscribing = false }
 
         do {
-            if detail.isSubscribed {
+            if wasSubscribed {
                 try await SongActionsHelper.unsubscribeFromArtist(
                     detail.artist,
                     channelId: channelId,
                     client: self.client,
                     libraryViewModel: self.libraryViewModel
                 )
-                self.artistDetail?.isSubscribed = false
             } else {
                 try await SongActionsHelper.subscribeToArtist(
                     detail.artist,
@@ -131,9 +136,11 @@ final class ArtistDetailViewModel {
                     client: self.client,
                     libraryViewModel: self.libraryViewModel
                 )
-                self.artistDetail?.isSubscribed = true
             }
+            self.artistDetail?.isSubscribed = target
         } catch {
+            // The server did not accept it: put the button back.
+            self.artistDetail?.isSubscribed = wasSubscribed
             self.subscriptionError = "Failed to update subscription. Please try again."
             self.logger.error("Failed to toggle subscription: \(error.localizedDescription)")
         }

@@ -58,6 +58,13 @@ struct WindowShellLayoutTests {
         #expect(roomyFloor.minimumWindowWidth(tracksColumn: true) == 902)
     }
 
+    @Test("The window's minimum size pairs the panes' width with the height floor")
+    func minimumWindowSizeIncludesHeight() {
+        let layout = self.appLayout
+        #expect(layout.minimumWindowSize(tracksColumn: false) == NSSize(width: 967, height: 600))
+        #expect(layout.minimumWindowSize(tracksColumn: true) == NSSize(width: 1267, height: 600))
+    }
+
     @Test("The column has its whole range at the window's own minimum width")
     func columnHasItsWholeRangeAtTheWindowMinimum() {
         let layout = self.appLayout

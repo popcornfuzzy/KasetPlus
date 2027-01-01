@@ -25,6 +25,11 @@ struct NowPlayingSidebarCredits {
     /// Every credited artist, in the order the track credits them.
     let artists: [ArtistCredit]
 
+    /// The first credited artist that has a page to open: whose "About the artist" card the overview draws.
+    var leadArtist: Artist? {
+        self.artists.first(where: \.opensPage)?.artist
+    }
+
     /// Whether there is a track at all, which is what tells an uncredited song from an idle column.
     let hasSong: Bool
 
@@ -562,6 +567,8 @@ struct NowPlayingSidebarView: View {
             self.lyricsSection
                 .padding(.horizontal, NowPlayingSidebarLayout.padding)
 
+            self.artistCardSection
+
             self.upNextSection
                 .padding(.horizontal, NowPlayingSidebarLayout.padding)
                 .padding(.top, 10)
@@ -843,8 +850,8 @@ struct NowPlayingSidebarView: View {
                 // removal ran unanimated.)
                 self.sectionHeader(
                     title: String(localized: "Lyrics"),
-                    systemImage: "quote.bubble",
                     expandLabel: String(localized: "Open the full lyrics"),
+                    chevron: "arrow.up.left.and.arrow.down.right",
                     identifier: AccessibilityID.NowPlayingSidebar.lyricsSection,
                     action: { self.expand(to: .lyrics) }
                 )
@@ -881,7 +888,6 @@ struct NowPlayingSidebarView: View {
             VStack(alignment: .leading, spacing: 8) {
                 self.sectionHeader(
                     title: String(localized: "Transcript"),
-                    systemImage: "text.bubble",
                     trailing: self.transcriptCaption,
                     expandLabel: self.isTranscriptOpen
                         ? String(localized: "Hide the episode transcript")
@@ -1044,6 +1050,25 @@ struct NowPlayingSidebarView: View {
         }
     }
 
+    // MARK: - Artist Card Section
+
+    /// The lead artist's card, under the lyric window, when the track credits a page to open.
+    @ViewBuilder
+    private var artistCardSection: some View {
+        if let artist = self.credits.leadArtist,
+           let client = self.libraryViewModel?.client ?? self.playerService.ytMusicClient
+        {
+            NowPlayingSidebarArtistCard(
+                artist: artist,
+                client: client,
+                libraryViewModel: self.libraryViewModel,
+                onOpen: self.onOpen
+            )
+            .padding(.horizontal, NowPlayingSidebarLayout.padding)
+            .padding(.top, 10)
+        }
+    }
+
     // MARK: - Up Next Section
 
     private var upNextSection: some View {
@@ -1051,9 +1076,9 @@ struct NowPlayingSidebarView: View {
             VStack(alignment: .leading, spacing: 8) {
                 self.sectionHeader(
                     title: String(localized: "Up Next"),
-                    systemImage: "list.bullet",
                     trailing: self.upNextCountText,
                     expandLabel: String(localized: "Open the queue"),
+                    chevron: "arrow.up.left.and.arrow.down.right",
                     identifier: AccessibilityID.NowPlayingSidebar.upNextSection,
                     action: { self.expand(to: .queue) }
                 )
@@ -1248,7 +1273,6 @@ struct NowPlayingSidebarView: View {
     /// click, so this stays the quiet part of the row — the way a sidebar noun behaves.
     private func sectionHeader(
         title: String,
-        systemImage: String,
         trailing: String? = nil,
         expandLabel: String,
         chevron: String = "chevron.right",
@@ -1257,7 +1281,6 @@ struct NowPlayingSidebarView: View {
     ) -> some View {
         NowPlayingSidebarSectionHeader(
             title: title,
-            systemImage: systemImage,
             trailing: trailing,
             expandLabel: expandLabel,
             chevron: chevron,

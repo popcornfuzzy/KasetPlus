@@ -67,4 +67,24 @@ struct PageTitleModelTests {
 
         #expect(model.title == "My Playlist 1")
     }
+
+    @Test("A page can hide its title in the toolbar, and the page underneath decides again on pop")
+    func toolbarVisibilityFollowsThePage() {
+        let model = PageTitleModel()
+        // Every page shows its title in the toolbar unless it says otherwise.
+        #expect(model.showsInToolbar)
+
+        model.publish(id: "home", title: "Home")
+        model.publish(id: "playlist-1", title: "My Playlist 1", showsInToolbar: false)
+        #expect(!model.showsInToolbar)
+
+        // The header title scrolled away: the name goes into the toolbar.
+        model.publish(id: "playlist-1", title: "My Playlist 1", showsInToolbar: true)
+        #expect(model.showsInToolbar)
+
+        model.publish(id: "playlist-1", title: "My Playlist 1", showsInToolbar: false)
+        model.retract(id: "playlist-1")
+        #expect(model.title == "Home")
+        #expect(model.showsInToolbar)
+    }
 }

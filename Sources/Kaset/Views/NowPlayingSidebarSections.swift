@@ -34,6 +34,9 @@ enum NowPlayingSidebarLayout {
     /// Side of the small artwork on the up-next row.
     static let rowArtworkSide: CGFloat = 40
 
+    /// Height of the "About the artist" card under the lyric window.
+    static let artistCardHeight: CGFloat = 188
+
     /// What the content below the artwork needs at rest — title block, both section headers, the lyric
     /// preview, the up-next row and the spacing between them — so the artwork can take what is left of
     /// the column and the rest scrolls rather than overflowing it.
@@ -686,8 +689,8 @@ struct NowPlayingSidebarQueuePage: View {
 
 // MARK: - NowPlayingSidebarSectionHeader
 
-/// A card's label row: the section's icon and name, the count it carries at rest, and the chevron that
-/// says the card opens.
+/// A card's label row: the section's name, the count it carries at rest, and the chevron that says the
+/// card opens.
 ///
 /// Shared by the column's cards so every one of them states itself the same way — the lyric window's
 /// "Lyrics", the queue's "Up Next" and the comments card under it. The *content* of a card is what
@@ -695,7 +698,6 @@ struct NowPlayingSidebarQueuePage: View {
 @available(macOS 26.0, *)
 struct NowPlayingSidebarSectionHeader: View {
     let title: String
-    let systemImage: String
     var trailing: String?
     let expandLabel: String
     var chevron: String = "chevron.right"
@@ -705,8 +707,6 @@ struct NowPlayingSidebarSectionHeader: View {
     var body: some View {
         Button(action: self.action) {
             HStack(spacing: 6) {
-                Image(systemName: self.systemImage)
-                    .font(.system(size: 11, weight: .semibold))
                 Text(self.title)
                     .font(.system(size: 11, weight: .semibold))
                 if let trailing {

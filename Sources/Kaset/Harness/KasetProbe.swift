@@ -19,6 +19,8 @@ import Foundation
 ///     --probe render <path.png> [width]
 ///     --probe launch <path.png> [width] [height]
 ///     --probe design-system <path.png> [light|dark]
+///     --probe artist-card <path.png> [light|dark] [photo]
+///     --probe artist-card-window [light|dark] [photo]
 ///     --probe scenario feed|draws
 ///     --probe transition <directory> [rounds] [lyricsDelayMs] [noclock]
 @MainActor
@@ -74,6 +76,41 @@ enum KasetProbe {
             let url = URL(fileURLWithPath: path)
             do {
                 try LaunchScreenProbe.render(to: url, width: width, height: height)
+                self.emit(["path": url.path, "bytes": (try? Data(contentsOf: url).count) ?? 0])
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("probe: \(error)\n".utf8))
+                exit(1)
+            }
+        }
+
+        // The sidebar artist card in a real window, so the system glass effect renders.
+        if arguments.first == "artist-card-window" {
+            let rest = Array(arguments.dropFirst())
+            let appearance = rest.first == "system" ? nil : rest.first
+            let photo = rest.count > 1 ? URL(fileURLWithPath: rest[1]) : nil
+            NSApp.setActivationPolicy(.accessory)
+            do {
+                try ArtistCardProbe.show(appearance: appearance, photoURL: photo)
+            } catch {
+                FileHandle.standardError.write(Data("probe: \(error)\n".utf8))
+                exit(1)
+            }
+            exit(0)
+        }
+
+        // The sidebar artist card alone: no harness, no services, no app window.
+        if arguments.first == "artist-card" {
+            let rest = Array(arguments.dropFirst())
+            guard let path = rest.first else {
+                print(self.help)
+                exit(2)
+            }
+            let appearance = rest.count > 1 ? rest[1] : "light"
+            let photo = rest.count > 2 ? URL(fileURLWithPath: rest[2]) : nil
+            let url = URL(fileURLWithPath: path)
+            do {
+                try ArtistCardProbe.render(to: url, appearance: appearance, photoURL: photo)
                 self.emit(["path": url.path, "bytes": (try? Data(contentsOf: url).count) ?? 0])
                 exit(0)
             } catch {
@@ -225,6 +262,8 @@ enum KasetProbe {
       render <path.png> [width]      draw the window to a PNG offscreen
       launch <path.png> [width] [height] [light|dark]  draw the launch screen alone to a PNG offscreen
       design-system <path.png> [light|dark]  draw the design-system gallery alone to a PNG offscreen
+      artist-card <path.png> [light|dark] [photo]  draw the sidebar artist card alone to a PNG offscreen
+      artist-card-window [light|dark] [photo]  show the sidebar artist card in a small window
       player <directory>             open and close the fullscreen player, draw it, report the layout
       swap <directory>              swap the track in the fullscreen player, draw frames of the move
       transition <directory> [rounds]  frame pacing through a fullscreen track change with lyrics

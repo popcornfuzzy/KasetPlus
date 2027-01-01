@@ -30,7 +30,7 @@ struct NowPlayingSidebarCommentsCard: View {
         }
     }
 
-    /// The card's own label row: the bubble, "Comments" at the size its name deserves, and the count at
+    /// The card's own label row: "Comments" at the size its name deserves, and the count at
     /// the right once a page has spoken.
     ///
     /// Deliberately not `NowPlayingSidebarSectionHeader`. The other cards keep a quiet name beside a
@@ -40,10 +40,6 @@ struct NowPlayingSidebarCommentsCard: View {
     private var header: some View {
         Button(action: self.action) {
             HStack(spacing: 7) {
-                Image(systemName: "bubble.left.and.bubble.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
                 Text(String(localized: "Comments"))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)

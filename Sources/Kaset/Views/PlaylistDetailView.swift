@@ -83,6 +83,16 @@ struct PlaylistDetailView: View {
     /// passing under a stationary pointer don't animate their background mid-flick.
     @State private var isScrolling: Bool = false
 
+    /// Whether the toolbar shows the playlist's name. Hidden while the header's own title is on
+    /// screen, so the name arrives in the toolbar as the header title scrolls under the bar.
+    @State private var showsToolbarTitle = false
+
+    /// How far the page scrolls, from its resting top edge, before the toolbar shows the name: the
+    /// header title has then slid under the bar. The header row starts 8pt in, then the uppercase type
+    /// label, 8pt spacing and the title's own line — the title's bottom edge is 56pt below the
+    /// content's top, and the content starts below the 52pt bar.
+    private static let toolbarTitleRevealDistance: CGFloat = 56
+
     /// Video IDs of recommendations whose add request is in flight.
     @State private var addingRecommendationVideoIds: Set<String> = []
 
@@ -314,7 +324,11 @@ struct PlaylistDetailView: View {
             }
         }
         .accentBackground(from: self.viewModel.playlistDetail?.thumbnailURL?.highQualityThumbnailURL)
-        .pageTitle(id: "playlist-\(self.playlist.id)", title: self.viewModel.playlistDetail?.title ?? self.playlist.title)
+        .pageTitle(
+            id: "playlist-\(self.playlist.id)",
+            title: self.viewModel.playlistDetail?.title ?? self.playlist.title,
+            showsInToolbar: self.showsToolbarTitle
+        )
         // The controls are real toolbar items now: the window shell's inspector tracking separator bounds
         // the page's region by the column's divider, so they stop where the column begins instead of
         // landing on top of it. This page publishes them; see `PageToolbarContribution`.
@@ -485,6 +499,16 @@ struct PlaylistDetailView: View {
                 let isScrolling = newPhase != .idle
                 if isScrolling != self.isScrolling {
                     self.isScrolling = isScrolling
+                }
+            }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                // The distance scrolled from rest: SwiftUI offsets the content by the bar's height, so
+                // the resting offset is negative.
+                let scrolled = geometry.contentOffset.y + geometry.contentInsets.top
+                return scrolled > Self.toolbarTitleRevealDistance
+            } action: { _, isRevealed in
+                if self.showsToolbarTitle != isRevealed {
+                    self.showsToolbarTitle = isRevealed
                 }
             }
             .onScrollGeometryChange(for: Int.self) { geometry in

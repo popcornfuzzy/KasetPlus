@@ -76,6 +76,9 @@ enum AccessibilityID {
             "nowPlayingSidebar.trackArtist.\(artistId)"
         }
         static let lyricsSection = "nowPlayingSidebar.lyricsSection"
+        /// The "About the artist" card and its Subscribe control.
+        static let artistSection = "nowPlayingSidebar.artistSection"
+        static let artistSubscribeButton = "nowPlayingSidebar.artistSubscribe"
         /// The podcast episode's transcript card and the transcript it opens into.
         static let transcriptSection = "nowPlayingSidebar.transcriptSection"
         static let transcript = "nowPlayingSidebar.transcript"

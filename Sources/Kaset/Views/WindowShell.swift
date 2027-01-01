@@ -47,6 +47,15 @@ struct WindowShellLayout: Equatable {
     /// raise it when they genuinely need the room.
     var minWindowWidth: CGFloat = 900
 
+    /// Minimum content height of the window, in `contentLayoutRect` points (the titlebar excluded).
+    ///
+    /// 600 is the floor the app has always stated and every short-window layout is measured against:
+    /// the fullscreen podcast's media column fits at 600 exactly, the Now Playing column's artwork
+    /// floor plus its reserved rows is 466, and the page's player bar band is 64. The window used to
+    /// rely on `NSWindow.contentMinSize` for this, which the root hosting controller's empty sizing
+    /// options reset to zero on every layout pass (ADR-0086), so the window had no floor at all.
+    var minimumContentHeight: CGFloat = 600
+
     /// The width AppKit's split view puts between two panes.
     ///
     /// `dividerStyle = .thin` is one point. Stated here so the window's minimum and the panes' limits are
@@ -66,6 +75,15 @@ struct WindowShellLayout: Equatable {
         let column = tracksColumn ? self.minInspectorWidth : 0
         let panes = self.minSidebarWidth + self.minContentWidth + column + (2 * Self.dividerThickness)
         return max(self.minWindowWidth, panes)
+    }
+
+    /// The window's minimum **content** size: the panes' width sum at this column state and the
+    /// height floor. This is what `KasetMainWindow` enforces and what the shell grows to.
+    func minimumWindowSize(tracksColumn: Bool) -> NSSize {
+        NSSize(
+            width: self.minimumWindowWidth(tracksColumn: tracksColumn),
+            height: self.minimumContentHeight
+        )
     }
 
     /// How wide the navigation sidebar may be at a given split width.
@@ -1006,35 +1024,47 @@ final class WindowShellController: NSSplitViewController {
         self.applyPaneLimits()
     }
 
-    /// Grows the window to the minimum the panes need, when it is narrower than that.
+    /// Grows the window to the minimum the panes need, when it is smaller than that.
     ///
     /// Opening the Now Playing column adds a 300pt pane, and a frame restored from a build whose arithmetic
-    /// was different can be narrower than the panes need either way. The alternative to growing is a split
-    /// view drawn past the window's edge (see `applyPaneLimits`), so the window is resized to its own
-    /// minimum, keeping its top-left corner. It only ever *grows*, and only to that minimum: a frame the
-    /// reader chose that is wide enough is left exactly as they left it, and a reader's divider drag never
-    /// resizes the window under them.
+    /// was different can be narrower or shorter than the panes need either way. The alternative to growing
+    /// is a split view drawn past the window's edge (see `applyPaneLimits`) or content cut off at the
+    /// bottom, so the window is resized to its own minimum, keeping its top-left corner. It only ever
+    /// *grows*, and only to that minimum: a frame the reader chose that is big enough is left exactly as
+    /// they left it, and a reader's divider drag never resizes the window under them.
     private func growWindowToMinimumIfNeeded() {
         guard let window = self.view.window else { return }
-        let minimum = self.layout.minimumWindowWidth(
+        let minimum = self.layout.minimumWindowSize(
             tracksColumn: self.inspectorItem?.isCollapsed == false
         )
-        guard window.contentLayoutRect.width < minimum - 0.5 else { return }
+        let content = window.contentLayoutRect.size
+        guard content.width < minimum.width - 0.5 || content.height < minimum.height - 0.5 else { return }
 
         var frame = window.frame
-        let chrome = window.frame.width - window.contentLayoutRect.width
-        frame.size.width = minimum + chrome
-        // Narrowed to the space the screen actually has, so a small display gets the width it can rather
+        let chrome = NSSize(
+            width: window.frame.width - content.width,
+            height: window.frame.height - content.height
+        )
+        frame.size.width = max(frame.size.width, minimum.width + chrome.width)
+        frame.size.height = max(frame.size.height, minimum.height + chrome.height)
+        // Narrowed to the space the screen actually has, so a small display gets the size it can rather
         // than a window hanging off the edge.
         if let screen = window.screen ?? NSScreen.main {
             let visible = screen.visibleFrame
             frame.origin.x -= max(0, frame.maxX - visible.maxX)
+            frame.origin.y -= max(0, frame.maxY - visible.maxY)
             frame.size.width = min(frame.size.width, visible.width)
+            frame.size.height = min(frame.size.height, visible.height)
         }
+        // A minimum larger than the screen leaves the window alone: repeating the same resize would
+        // only loop the layout pass.
+        guard frame.size != window.frame.size else { return }
         MainThreadStallReporter.shared.note("the window is being grown to the panes' minimum")
         window.setFrame(frame, display: true, animate: false)
-        let message = "Shell window widened to its minimum: content=\(Int(window.contentLayoutRect.width)) "
-            + "minimum=\(Int(minimum)) columnOpen=\(self.inspectorItem?.isCollapsed == false)"
+        let message = "Shell window grown to its minimum: content="
+            + "\(Int(window.contentLayoutRect.width))x\(Int(window.contentLayoutRect.height)) "
+            + "minimum=\(Int(minimum.width))x\(Int(minimum.height)) "
+            + "columnOpen=\(self.inspectorItem?.isCollapsed == false)"
         self.logger.info("\(message, privacy: .public)")
     }
 
@@ -1118,25 +1148,35 @@ final class WindowShellController: NSSplitViewController {
 
     /// Keeps the window's own minimum at what the panes that are open need.
     ///
-    /// `WindowShellLayout.minimumWindowWidth(tracksColumn:)` is the one statement of it — the panes'
-    /// minimums plus the dividers, never below the width the app's owner stated — and `MainWindow` states
-    /// the same rule on the content it hands the shell, so the two agree instead of fighting. The window
-    /// can therefore never be dragged to a width at which a pane has to give up its minimum.
+    /// `WindowShellLayout.minimumWindowSize(tracksColumn:)` is the one statement of it — the panes'
+    /// minimums plus the dividers and the height floor — and `MainWindow` states the same rule on the
+    /// content it hands the shell, so the two agree instead of fighting. The window can therefore never be
+    /// dragged to a size at which a pane has to give up its minimum or the content is cut off.
+    ///
+    /// The main window stores it in `KasetMainWindow.minimumContentSize`, not in
+    /// `NSWindow.contentMinSize`: the root hosting controller's empty sizing options reset AppKit's own
+    /// property to zero on every layout pass, which is why the minimum used to have no effect at all
+    /// (ADR-0086). Windows that are not the app's own (tests, the offscreen harness) still use
+    /// `contentMinSize`.
     private func applyWindowMinimumSize() {
         guard let window = self.view.window else { return }
 
-        let minimum = self.layout.minimumWindowWidth(
+        let minimum = self.layout.minimumWindowSize(
             tracksColumn: self.inspectorItem?.isCollapsed == false
         )
-        guard window.contentMinSize.width != minimum else { return }
-
-        window.contentMinSize = NSSize(
-            width: minimum,
-            height: window.contentMinSize.height
-        )
-        let message = "Shell minimum window width: \(Int(minimum)) "
-            + "(columnOpen=\(self.inspectorItem?.isCollapsed == false))"
-        self.logger.info("\(message, privacy: .public)")
+        let changed: Bool
+        if let mainWindow = window as? KasetMainWindow {
+            changed = mainWindow.minimumContentSize != minimum
+            mainWindow.minimumContentSize = minimum
+        } else {
+            changed = window.contentMinSize != minimum
+            window.contentMinSize = minimum
+        }
+        if changed {
+            let message = "Shell minimum window size: \(Int(minimum.width))x\(Int(minimum.height)) "
+                + "(columnOpen=\(self.inspectorItem?.isCollapsed == false))"
+            self.logger.info("\(message, privacy: .public)")
+        }
         // A minimum the window is already below — a restored frame, or one from a build with different
         // arithmetic — is corrected here rather than left to the next resize.
         self.growWindowToMinimumIfNeeded()
@@ -1190,6 +1230,8 @@ final class WindowShellController: NSSplitViewController {
         let panes = self.splitView.arrangedSubviews
         let sidebarWidth = panes.first?.frame.width ?? 0
         let inspectorWidth = panes.count > 2 ? panes[2].frame.width : 0
+        let minWidth = (self.view.window as? KasetMainWindow)?.minimumContentSize.width
+            ?? self.view.window?.contentMinSize.width ?? 0
 
         let message = "Shell layout: split=\(Int(splitWidth)) "
             + "window=\(Int(self.view.window?.frame.width ?? 0)) "
@@ -1197,7 +1239,7 @@ final class WindowShellController: NSSplitViewController {
             + "sidebarCollapsed=\(self.sidebarItem?.isCollapsed ?? false) "
             + "inspectorCollapsed=\(inspectorCollapsed) "
             + "liveResize=\(isLiveResize) resizeEnded=\(resizeEnded) "
-            + "minWidth=\(Int(self.view.window?.contentMinSize.width ?? 0))"
+            + "minWidth=\(Int(minWidth))"
         self.logger.debug("\(message, privacy: .public)")
     }
 

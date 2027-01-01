@@ -128,18 +128,24 @@ final class PageTitleModel {
     /// slot, for the same reason as `PageToolbarModel.stack`: a pushed destination retracts on pop while
     /// the root underneath never left, so the window falls back to the root's title instead of keeping
     /// the popped page's — which is what left the album's name in the titlebar after going back home.
-    private var stack: [(id: String, title: String)] = []
+    private var stack: [(id: String, title: String, showsInToolbar: Bool)] = []
 
     /// The title of the page on screen. The window starts with the app's name until a page states one.
     var title: String {
         self.stack.last?.title ?? "Kaset"
     }
 
-    func publish(id: String, title: String) {
+    /// Whether the toolbar draws that title. A page whose own header already shows the name hides it
+    /// until the header title scrolls under the bar (`PlaylistDetailView`); every other page shows it.
+    var showsInToolbar: Bool {
+        self.stack.last?.showsInToolbar ?? true
+    }
+
+    func publish(id: String, title: String, showsInToolbar: Bool = true) {
         // A re-publication (a detail's title arriving with its header, a remount) moves the page back
         // on top rather than stacking a duplicate of it that a single retraction could never clear.
         self.stack.removeAll { $0.id == id }
-        self.stack.append((id: id, title: title))
+        self.stack.append((id: id, title: title, showsInToolbar: showsInToolbar))
     }
 
     /// Takes this page's title away, revealing whatever page underneath published its own.
@@ -157,20 +163,28 @@ private struct PageTitleModifier: ViewModifier {
 
     let id: String
     let title: String
+    let showsInToolbar: Bool
 
     func body(content: Content) -> some View {
         content
             .onAppear {
-                self.pageTitle?.publish(id: self.id, title: self.title)
+                self.publish()
             }
             // Detail titles arrive after the page does — an album's name comes with its header — so
             // the window follows the title rather than the snapshot from when the page appeared.
-            .onChange(of: self.title) { _, newTitle in
-                self.pageTitle?.publish(id: self.id, title: newTitle)
+            .onChange(of: self.title) { _, _ in
+                self.publish()
+            }
+            .onChange(of: self.showsInToolbar) { _, _ in
+                self.publish()
             }
             .onDisappear {
                 self.pageTitle?.retract(id: self.id)
             }
+    }
+
+    private func publish() {
+        self.pageTitle?.publish(id: self.id, title: self.title, showsInToolbar: self.showsInToolbar)
     }
 }
 
@@ -181,8 +195,8 @@ extension View {
     /// The window has one titlebar, so a page does not *declare* a title — it states what it should be
     /// for as long as it is the page on screen (see `PageTitleModel`). This replaces `.navigationTitle`
     /// for pages inside the window shell, which must not ask SwiftUI for toolbar-managed content.
-    func pageTitle(id: String, title: String) -> some View {
-        self.modifier(PageTitleModifier(id: id, title: title))
+    func pageTitle(id: String, title: String, showsInToolbar: Bool = true) -> some View {
+        self.modifier(PageTitleModifier(id: id, title: title, showsInToolbar: showsInToolbar))
     }
 }
 

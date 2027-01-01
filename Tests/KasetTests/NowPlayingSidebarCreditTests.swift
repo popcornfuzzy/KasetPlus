@@ -129,4 +129,33 @@ struct NowPlayingSidebarCreditTests {
         #expect(credits.artists.isEmpty)
         #expect(credits.hasSong == false)
     }
+
+    @Test("The artist card uses the first credited artist that has a page")
+    func leadArtistSkipsNonNavigableNames() {
+        let artists = [
+            Self.artist("7B2C4C1E-0000-0000-0000-000000000000", "Inline Reference"),
+            Self.artist("UCone", "One"),
+            Self.artist("UCtwo", "Two"),
+        ]
+        let credits = NowPlayingSidebarCredits(song: Self.song(artists: artists), isPodcast: false)
+
+        #expect(credits.leadArtist?.id == "UCone")
+    }
+
+    @Test("A podcast episode has no artist card")
+    func podcastHasNoLeadArtist() {
+        let credits = NowPlayingSidebarCredits(
+            song: Self.song(artists: [Self.artist("UCone", "One")]),
+            isPodcast: true
+        )
+
+        #expect(credits.leadArtist == nil)
+    }
+
+    @Test("No track means no artist card")
+    func noTrackHasNoLeadArtist() {
+        let credits = NowPlayingSidebarCredits(song: nil, isPodcast: false)
+
+        #expect(credits.leadArtist == nil)
+    }
 }
